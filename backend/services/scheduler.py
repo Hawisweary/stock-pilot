@@ -407,8 +407,11 @@ def run_morning_tasks() -> str:
             msg += f"开盘执行跳过({r['reason']}) "
         else:
             msg += "开盘执行(无待办) "
+        if r.get("cancelled"):
+            msg += f"作废孤儿卖单{len(r['cancelled'])} "
         if r.get("errors"):
-            msg += f"错误{len(r['errors'])} "
+            first = r["errors"][0]
+            msg += f"错误{len(r['errors'])}(首个:{first.get('kind')}#{first.get('order_id')} {str(first.get('error'))[:40]}) "
     except Exception as e:
         msg += f"开盘执行:{e} "
     logger.info("[Scheduler] %s", msg.strip())

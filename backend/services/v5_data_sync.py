@@ -335,6 +335,7 @@ def sync_v5_data_sources(
             stock_ids=sids,
             days=opts["tushare_event_days"],
             skip_per_stock=opts.get("skip_per_stock", True),
+            log=log,
         ))
 
     t_cov = time.time()
@@ -366,88 +367,62 @@ def sync_v5_nightly_fetch(stock_ids: list[int] | None = None, log=None) -> dict:
     return result
 
 
-def sync_v5_weekly(stock_ids: list[int] | None = None) -> dict:
-    """每周：EPS 修正 + 行业上修 + v5_metrics + 宏观 + 主力流 + V5 分数 + L2 矩阵。"""
-    result = sync_v5_data_sources(stock_ids=stock_ids, mode="weekly")
-    extra: dict = {}
-    try:
+def _run_backend_script(name: str, timeout: int, pick: str = "first") -> str:
+    """运行 backend/scripts 下的脚本;非 0 退出抛异常(由 _StepRunner 记为失败),返回首行或末行输出。"""
+    import os
+    import subprocess
+    import sys
+
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", name)
+    r = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=timeout)
+    lines = [ln for ln in (r.stdout or "").strip().split("\n") if ln.strip()]
+    if r.returncode != 0:
+        raise RuntimeError(f"exit={r.returncode} {(r.stderr or '')[-160:]}")
+    if not lines:
+        return ""
+    return (lines[0] if pick == "first" else lines[-1])[:120]
+
+
+def _astock_health() -> Any:
+    """A股实时接口健康巡检。返回码非 0 = 有接口失效:记为警告,不算作业失败(和原来一致)。"""
+    import os
+    import subprocess
+    import sys
+
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "health_check_astock.py")
+    r = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=600)
+    tail = ((r.stdout or "").strip().split("\n") or [""])[-1][:120]
+    return tail if r.returncode == 0 else {"warning": f"⚠️接口失效 {tail}"}
+
+
+def sync_v5_weekly(stock_ids: list[int] | None = None, log=None) -> dict:
+    """每周:先跑轻量步骤(龙虎榜、ETF、接口巡检),再跑 V5 主流程(宏观 / 主力流 / v5_metrics /
+    EPS / 情绪 / V5 分数 / Tushare 事件含逐股)。
+
+    P15:原来主流程在前,逐股循环拖到 6 小时被强杀,排在后面的龙虎榜和 ETF 从没跑到。
+    现在轻量步骤在前,主流程里最慢的 Tushare 逐股段本来就在最后。每步记日志。
+    """
+    log = log or noop_log
+    extra_result: dict = {"steps": {}}
+    step = _StepRunner(extra_result, log)
+
+    def _lhb():
         from services.lhb_sync import sync_lhb_watchlist
 
-        extra["lhb_watchlist"] = sync_lhb_watchlist(stock_ids)
-    except Exception as e:
-        extra["lhb_watchlist"] = {"error": str(e)}
+        return sync_lhb_watchlist(stock_ids)
 
-    # ETF 池清洗(一级分类 + 相关性聚类去重)。周频足够——ETF 列表变动少,daily 已滚动
-    # 累积行情;失败不阻塞。子进程隔离(脚本自带 pandas 聚类,可能较重)。
-    try:
-        import os
-        import subprocess
-        import sys
+    step("lhb_watchlist", _lhb)
+    # ETF:池清洗(分类 + 聚类去重)→ 资金流 → 持仓加权估值 → 分层打分。顺序有依赖:
+    # 打分只对 is_repr=1 的代表打,要在池清洗和资金流之后。各自子进程隔离,失败不阻塞。
+    step("etf_pool", lambda: _run_backend_script("etf_build_pool.py", 600, pick="last"))
+    step("etf_flow", lambda: _run_backend_script("etf_flow_calc.py", 600))
+    step("etf_valuation", lambda: _run_backend_script("etf_valuation_calc.py", 900))
+    step("etf_score", lambda: _run_backend_script("etf_scoring.py", 600))
+    step("astock_health", _astock_health)
 
-        script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "etf_build_pool.py")
-        r = subprocess.run(
-            [sys.executable, script], capture_output=True, text=True, timeout=600
-        )
-        if r.returncode == 0:
-            extra["etf_pool"] = (r.stdout or "").strip().split("\n")[-1][:120]
-        else:
-            extra["etf_pool"] = {"error": (r.stderr or "")[-120:]}
-    except Exception as e:
-        extra["etf_pool"] = {"error": str(e)}
-
-    # ETF 资金流计算(地基,行业/主题打分权重最高)。在打分之前跑,让 score_flow 拿到最新值。
-    try:
-        import os
-        import subprocess
-        import sys
-
-        script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "etf_flow_calc.py")
-        r = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=600)
-        extra["etf_flow"] = (r.stdout or "").strip().split("\n")[0][:120] if r.returncode == 0 else {"error": (r.stderr or "")[-120:]}
-    except Exception as e:
-        extra["etf_flow"] = {"error": str(e)}
-
-    # ETF 持仓加权估值(填宽基/主题估值桩)。持仓季度缓存,拉一次约2-3分钟;失败不阻塞。
-    try:
-        import os
-        import subprocess
-        import sys
-
-        script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "etf_valuation_calc.py")
-        r = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=900)
-        extra["etf_valuation"] = (r.stdout or "").strip().split("\n")[0][:120] if r.returncode == 0 else {"error": (r.stderr or "")[-120:]}
-    except Exception as e:
-        extra["etf_valuation"] = {"error": str(e)}
-
-    # ETF 分层打分(第二步)。必须在池清洗+资金流之后——只对 is_repr=1 的代表打分。失败不阻塞。
-    try:
-        import os
-        import subprocess
-        import sys
-
-        script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "etf_scoring.py")
-        r = subprocess.run(
-            [sys.executable, script], capture_output=True, text=True, timeout=600
-        )
-        if r.returncode == 0:
-            extra["etf_score"] = (r.stdout or "").strip().split("\n")[0][:120]
-        else:
-            extra["etf_score"] = {"error": (r.stderr or "")[-120:]}
-    except Exception as e:
-        extra["etf_score"] = {"error": str(e)}
-
-    # A股实时接口健康巡检(akshare/东财常悄改接口→静默返空)。返回码非0=有失效。不阻塞。
-    try:
-        import os
-        import subprocess
-        import sys
-
-        script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "health_check_astock.py")
-        r = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=600)
-        tail = (r.stdout or "").strip().split("\n")[-1][:120]
-        extra["astock_health"] = tail if r.returncode == 0 else {"⚠️失效": tail}
-    except Exception as e:
-        extra["astock_health"] = {"error": str(e)}
-
-    result["weekly_extra"] = extra
+    result = sync_v5_data_sources(stock_ids=stock_ids, mode="weekly", log=log)
+    result["weekly_extra"] = extra_result["steps"]
+    result["ok"] = bool(result.get("ok")) and all(
+        "error" not in (v if isinstance(v, dict) else {}) for v in extra_result["steps"].values()
+    )
     return result

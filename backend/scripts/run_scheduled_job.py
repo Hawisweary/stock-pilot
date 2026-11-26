@@ -103,35 +103,58 @@ def main() -> int:
 
         summary = str(global_policy_scan())[:300]
     elif args.job == "weekly":
-        from services.v5_data_sync import sync_v5_weekly
+        import time
 
-        r = sync_v5_weekly()
-        steps = r.get("steps") or {}
-        errs = {k: str(v.get("error"))[:80] for k, v in steps.items() if isinstance(v, dict) and v.get("error")}
-        summary = f"ok={r.get('ok')} steps={list(steps.keys())} errors={errs or '无'}"
+        import config
+        from services.job_log import JobLog
+        from services.v5_data_sync import _StepRunner, sync_v5_weekly
 
-        # 日志保留期 90 天(P4)
-        try:
+        # 分步日志 + 调整顺序(P15):周度任务长期跑满 6 小时被强杀,原来排在最后的日志清理和
+        # 周频 Tushare 脚本从没跑到。现在先跑这些轻量步骤,再跑慢的 V5 主流程(逐股循环在最后)。
+        log = JobLog("weekly")
+        t_all = time.time()
+        log("════ weekly 开始 ════")
+        pre: dict = {"steps": {}}
+        step = _StepRunner(pre, log)
+
+        def _prune():
             from database import prune_cache_logs
 
-            summary += f" pruned={prune_cache_logs(90)}"
-        except Exception as e:
-            summary += f" prune_err:{str(e)[:40]}"
+            return str(prune_cache_logs(90))  # 日志保留期 90 天(P4)
 
-        # 周频 Tushare 数据：业绩预告/快报 + 财报披露计划
-        for script_name, label, extra_args in [
+        step("prune_logs", _prune)
+
+        # 周频 Tushare 数据:业绩预告/快报 + 财报披露计划;美股 ETF profile(持仓/费率/类别/板块,变动慢)
+        weekly_scripts = [
             ("tushare_sync_earnings_alerts.py", "earnings_alerts", ["--years", "1"]),
             ("tushare_sync_disclosure_dates.py", "disclosure_dates", []),
-            # 美股 ETF profile(持仓/费率/类别/板块)—— 变动慢,周频刷新
             ("us_etf_sync.py", "us_etf_profile", ["--profiles-only"]),
-            # ETF 中文简介(DeepSeek)—— 仅补缺, 给新增 ETF 生成
-            ("us_etf_intros.py", "us_etf_intros", []),
-        ]:
-            try:
-                last = _run_script_subprocess(script_name, extra_args, timeout_sec=1800)
-                summary += f" {label}={last[:60]}"
-            except Exception as e:
-                summary += f" {label}_err:{str(e)[:40]}"
+        ]
+        if config.WEEKLY_ETF_INTROS:
+            # ETF 中文简介(DeepSeek)—— 仅补缺;默认关闭(AFR_WEEKLY_ETF_INTROS)
+            weekly_scripts.append(("us_etf_intros.py", "us_etf_intros", []))
+        else:
+            log("· us_etf_intros 跳过:AFR_WEEKLY_ETF_INTROS 未开启(LLM)")
+        for script_name, label, extra_args in weekly_scripts:
+            if not os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), script_name)):
+                log(f"· {label} 跳过:{script_name} 不存在")
+                continue
+            step(label, lambda s=script_name, a=extra_args: _run_script_subprocess(s, a, timeout_sec=1800)[:120])
+
+        r = sync_v5_weekly(log=log)
+        groups = [pre["steps"], r.get("steps") or {}, r.get("weekly_extra") or {}]
+        errs = {
+            k: str(v.get("error"))[:80]
+            for g in groups for k, v in g.items()
+            if isinstance(v, dict) and v.get("error")
+        }
+        ok = not errs
+        summary = f"ok={ok} errors={errs or '无'}"
+        for k in ("earnings_alerts", "disclosure_dates", "us_etf_profile"):
+            if k in pre["steps"] and isinstance(pre["steps"][k], str):
+                summary += f" {k}={pre['steps'][k][:60]}"
+        log(f"════ weekly 结束 {time.time() - t_all:.0f}s ok={ok} ════")
+        log.close()
     elif args.job == "morning":
         from services.scheduler import run_morning_tasks
 

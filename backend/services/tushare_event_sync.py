@@ -315,8 +315,22 @@ def sync_tushare_event_data(
     skip_per_stock: bool = True,  # 默认跳过慢速逐股接口
     broker_recommend: bool = False,
     broker_month: str | None = None,
+    log=None,
 ) -> dict[str, Any]:
-    """供 V5 sync 编排调用的统一入口。默认只跑事件类 + 融资融券，不跑逐股。"""
+    """供 V5 sync 编排调用的统一入口。默认只跑事件类 + 融资融券，不跑逐股。
+
+    log:可选的分步日志器(P15),每个子项记录耗时;逐股子项(质押统计 / 股东户数 / 筹码)很慢,
+    周度任务被强杀时靠它看出卡在哪一项。
+    """
+    _log = log or (lambda _t: None)
+
+    def _part(name: str, fn):
+        _log(f"   · tushare {name} 开始")
+        t0 = time.time()
+        out = fn()
+        _log(f"   · tushare {name} {time.time() - t0:.0f}s {str(out)[:100]}")
+        return out
+
     close_conn = conn is None
     if conn is None:
         conn = sqlite3.connect(config.DB_PATH)
@@ -339,26 +353,26 @@ def sync_tushare_event_data(
     result: dict[str, Any] = {"range": f"{start}~{end}", "active_stocks": len(stocks)}
 
     if not skip_pledge:
-        result["pledge_detail"] = sync_pledge_detail(conn, code_map, start, end)
+        result["pledge_detail"] = _part("pledge_detail", lambda: sync_pledge_detail(conn, code_map, start, end))
     if not skip_pledge_stat and not skip_per_stock:
-        result["pledge_stat"] = sync_pledge_stat(conn, stocks, end)
+        result["pledge_stat"] = _part("pledge_stat(逐股)", lambda: sync_pledge_stat(conn, stocks, end))
     if not skip_share_float:
-        result["share_float"] = sync_share_float(conn, code_map, start, end)
+        result["share_float"] = _part("share_float", lambda: sync_share_float(conn, code_map, start, end))
     if not skip_repurchase:
-        result["repurchase"] = sync_repurchase(conn, code_map, start, end)
+        result["repurchase"] = _part("repurchase", lambda: sync_repurchase(conn, code_map, start, end))
     if not skip_holder_trade:
-        result["holder_trade"] = sync_holder_trade(conn, code_map, start, end)
+        result["holder_trade"] = _part("holder_trade", lambda: sync_holder_trade(conn, code_map, start, end))
     if not skip_holdernumber and not skip_per_stock:
-        result["holdernumber"] = sync_holdernumber(conn, stocks, start, end)
+        result["holdernumber"] = _part("holdernumber(逐股)", lambda: sync_holdernumber(conn, stocks, start, end))
     if not skip_cyq_perf and not skip_per_stock:
-        result["cyq_perf"] = sync_cyq_perf(conn, stocks, start, end)
+        result["cyq_perf"] = _part("cyq_perf(逐股)", lambda: sync_cyq_perf(conn, stocks, start, end))
     if not skip_margin:
-        result["margin_detail"] = sync_margin_detail(conn, code_map, start, end)
+        result["margin_detail"] = _part("margin_detail", lambda: sync_margin_detail(conn, code_map, start, end))
     if broker_recommend:
         if broker_month is None:
             last_month = date.today().replace(day=1) - timedelta(days=1)
             broker_month = last_month.strftime("%Y%m")
-        result["broker_recommend"] = sync_broker_recommend(conn, code_map, broker_month)
+        result["broker_recommend"] = _part("broker_recommend", lambda: sync_broker_recommend(conn, code_map, broker_month))
 
     if close_conn:
         conn.close()

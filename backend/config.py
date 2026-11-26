@@ -272,6 +272,9 @@ NIGHTLY_GLOBAL_POLICY_SCAN = env_bool("AFR_NIGHTLY_GLOBAL_POLICY_SCAN", False)
 V5_WEEKLY_WEEKDAY = int(os.getenv("AFR_V5_WEEKLY_WEEKDAY", "6"))
 V5_WEEKLY_HOUR = int(os.getenv("AFR_V5_WEEKLY_HOUR", "3"))
 V5_WEEKLY_MINUTE = int(os.getenv("AFR_V5_WEEKLY_MINUTE", "0"))
+# 周度任务里的美股 ETF 中文简介(DeepSeek,只补缺)。P15 把它挪到慢步骤前面后会真正开始调用 LLM
+# (以前周度任务从没跑到这一步),按"大模型先不跑"默认关闭,需要时设为 1。
+WEEKLY_ETF_INTROS = env_bool("AFR_WEEKLY_ETF_INTROS", False)
 
 # --- 新股票 onboard（见 docs/ONBOARDING_AND_DATA_SOURCE_PROPOSAL.md §11）---
 # 单加 / onboard 完成后是否自动 batch-fill

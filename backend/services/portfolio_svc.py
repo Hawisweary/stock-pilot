@@ -104,6 +104,57 @@ def _ensure_pending_orders_table(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _has_pending_sell(conn: sqlite3.Connection, portfolio_id: int, code: str) -> bool:
+    """同组合同股票是否还有任何未执行的卖单(不论执行日、不论海龟还是动量)。
+
+    P15:原来只查"同一执行日",而开盘执行比信号晚一天,中间的每日任务会再扫一次、
+    以新的执行日再入队一张,孪生单成交后它就成了永远卖不出去的孤儿单。
+    """
+    return conn.execute(
+        """SELECT 1 FROM portfolio_pending_orders
+           WHERE portfolio_id=? AND code=? AND status='pending'
+             AND kind IN ('turtle_sell', 'momentum_sell') LIMIT 1""",
+        (portfolio_id, code),
+    ).fetchone() is not None
+
+
+def _orphan_sell_reason(conn: sqlite3.Connection, row: sqlite3.Row) -> Optional[str]:
+    """待执行卖单是否已成孤儿:持仓为 0,或现有持仓全是信号日之后才买的(不是信号针对的那笔)。
+
+    返回作废原因;None 表示正常执行。
+    """
+    stock = conn.execute(
+        "SELECT id FROM stocks WHERE code=? AND is_active=1", (row["code"],),
+    ).fetchone()
+    if not stock:
+        return None  # 交给 trade() 报"股票不在跟踪列表"
+    pid, sid = int(row["portfolio_id"]), int(stock[0])
+    total = conn.execute(
+        "SELECT COALESCE(SUM(shares),0) FROM portfolio_lots WHERE portfolio_id=? AND stock_id=? AND shares>0",
+        (pid, sid),
+    ).fetchone()[0]
+    if int(total or 0) <= 0:
+        return "持仓为0(孪生单已成交或已被调仓卖出)"
+    old = conn.execute(
+        """SELECT COALESCE(SUM(shares),0) FROM portfolio_lots
+           WHERE portfolio_id=? AND stock_id=? AND shares>0 AND buy_date<=?""",
+        (pid, sid, row["signal_date"]),
+    ).fetchone()[0]
+    if int(old or 0) <= 0:
+        return "现有持仓均在信号日之后买入,不是该信号针对的仓位"
+    return None
+
+
+def _cancel_pending(conn: sqlite3.Connection, order_id: int, why: str) -> None:
+    conn.execute(
+        """UPDATE portfolio_pending_orders
+           SET status='cancelled', executed_at=datetime('now', 'localtime'),
+               reason=COALESCE(reason, '') || ' | 自动作废:' || ?
+           WHERE id=? AND status='pending'""",
+        (why, order_id),
+    )
+
+
 def _exec_date_after_signal(signal: date | None = None) -> str:
     from services.trade_calendar import next_trading_day
 
@@ -906,10 +957,11 @@ def trade(
             conn, portfolio_id, sid, apply_t1, as_of_date=get_effective_trade_date(ctx),
         )
         if shares > sellable:
+            held = _sellable_shares(conn, portfolio_id, sid, False) if apply_t1 else sellable
             _close(conn, external)
-            if apply_t1 and sellable < shares:
+            if apply_t1 and held >= shares:
                 return {"error": f"T+1：可卖 {sellable} 股（当日买入不可卖）"}
-            return {"error": "持仓不足"}
+            return {"error": f"持仓不足（持有 {held} 股，要卖 {shares} 股）"}
         try:
             _sell_from_lots(conn, portfolio_id, sid, shares, apply_t1)
         except ValueError:
@@ -1435,13 +1487,7 @@ def queue_turtle_exits(portfolio_id: int | None = None) -> dict:
             sell_sh = min(int(sig["shares"]), int(sig.get("sellable_shares") or 0))
             if sell_sh < LOT_SIZE:
                 continue
-            dup = conn.execute(
-                """SELECT 1 FROM portfolio_pending_orders
-                   WHERE portfolio_id=? AND kind='turtle_sell' AND execute_date=? AND code=?
-                     AND status='pending'""",
-                (pid, execute_date, sig["code"]),
-            ).fetchone()
-            if dup:
+            if _has_pending_sell(conn, pid, sig["code"]):
                 continue
             conn.execute(
                 """INSERT INTO portfolio_pending_orders
@@ -1603,13 +1649,7 @@ def queue_momentum_crashes(portfolio_id: int | None = None) -> dict:
             sell_sh = min(int(sig["shares"]), int(sig.get("sellable_shares") or 0))
             if sell_sh < LOT_SIZE:
                 continue
-            dup = conn.execute(
-                """SELECT 1 FROM portfolio_pending_orders
-                   WHERE portfolio_id=? AND kind='momentum_sell' AND execute_date=? AND code=?
-                     AND status='pending'""",
-                (pid, execute_date, sig["code"]),
-            ).fetchone()
-            if dup:
+            if _has_pending_sell(conn, pid, sig["code"]):
                 continue
             conn.execute(
                 """INSERT INTO portfolio_pending_orders
@@ -2211,11 +2251,17 @@ def execute_pending_orders_at_open(as_of: str | None = None, *, force: bool = Fa
     exit_done: list[dict] = []
     rebalance_rows: list[sqlite3.Row] = []
     errors: list[dict] = []
+    cancelled: list[dict] = []
 
     for row in rows:
         if row["kind"] in ("turtle_sell", "momentum_sell"):
             pid = int(row["portfolio_id"])
             exec_date = row["execute_date"]
+            orphan = _orphan_sell_reason(conn, row)
+            if orphan:
+                _cancel_pending(conn, int(row["id"]), orphan)
+                cancelled.append({"order_id": row["id"], "kind": row["kind"], "code": row["code"], "reason": orphan})
+                continue
             try:
                 res = trade(
                     pid,
@@ -2275,7 +2321,7 @@ def execute_pending_orders_at_open(as_of: str | None = None, *, force: bool = Fa
         elif row["kind"] == "rebalance":
             rebalance_rows.append(row)
 
-    if exit_done:
+    if exit_done or cancelled:
         conn.commit()
 
     rebalance_done: list[dict] = []
@@ -2334,6 +2380,7 @@ def execute_pending_orders_at_open(as_of: str | None = None, *, force: bool = Fa
         "rebalances": len(rebalance_done),
         "details": {"turtle": turtle_done, "momentum": momentum_done, "rebalance": rebalance_done},
         "errors": errors,
+        "cancelled": cancelled,
     }
 
 
