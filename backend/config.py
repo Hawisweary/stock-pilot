@@ -1,5 +1,6 @@
 """全局配置 — 统一数据库路径、API密钥、模型参数"""
 import os
+import time as _time
 
 # 手动加载 .env（独立脚本直接 import config 时也能拿到密钥，不依赖 app.py 先跑）
 _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
@@ -10,6 +11,16 @@ if os.path.exists(_env_path):
             if _line and not _line.startswith("#") and "=" in _line:
                 _k, _v = _line.split("=", 1)
                 os.environ.setdefault(_k.strip(), _v.strip())
+
+# 进程时区(P15):主机在美西,裸 date.today() / datetime.now() / SQLite 'localtime' 都按太平洋时间算。
+# 北京 15:30 跑的每日任务拿到的"今天"是北京的昨天:行情同步的结束日、行情就绪检查、
+# 模拟盘信号日/执行日、公告日期换算全都晚一天。A 股系统一律按北京时间;
+# 美股调度在 scheduler 里显式用美东时区,不受影响。几乎所有模块和脚本都 import config,
+# 由后端拉起的子进程会继承 TZ。设 AFR_PROCESS_TZ= (空)可关闭。
+PROCESS_TZ = os.getenv("AFR_PROCESS_TZ", "Asia/Shanghai")
+if PROCESS_TZ and hasattr(_time, "tzset"):
+    os.environ["TZ"] = PROCESS_TZ
+    _time.tzset()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.path.dirname(BASE_DIR), "data")

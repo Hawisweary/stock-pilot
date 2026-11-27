@@ -37,7 +37,8 @@ jobs:
             tests/test_trading_costs.py \
             tests/test_baseline_common.py \
             tests/test_p14_nightly.py \
-            tests/test_p15_weekly.py
+            tests/test_p15_weekly.py \
+            tests/test_p15_timezone.py
 
   frontend:
     runs-on: ubuntu-latest
