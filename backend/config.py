@@ -30,7 +30,7 @@ TUSHARE_TOKEN = os.getenv("TUSHARE_TOKEN", "")
 TIINGO_TOKEN = os.getenv("TIINGO_TOKEN", "")  # 美股主源(日线+基本面);yfinance 兜底
 # 日线 EOD 批量行情主源(#60):tencent(默认)| tushare。实时现价始终走腾讯,不受此开关影响。
 QUOTE_SOURCE = os.getenv("AFR_QUOTE_SOURCE", "tencent").lower()
-LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-v4-pro")
+LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-flash")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
 
 # LLM Client 统一变量（兼容旧命名）

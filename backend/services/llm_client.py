@@ -111,7 +111,7 @@ def _chat_completion_once(
         return _chat_openai_compatible(
             api_key=DEEPSEEK_API_KEY,
             base_url=DEEPSEEK_BASE_URL,
-            model=resolved_model if "deepseek" in resolved_model else "deepseek-v4-pro",
+            model=resolved_model if "deepseek" in resolved_model else "deepseek-flash",
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             max_tokens=max_tokens,
