@@ -38,7 +38,8 @@ jobs:
             tests/test_baseline_common.py \
             tests/test_p14_nightly.py \
             tests/test_p15_weekly.py \
-            tests/test_p15_timezone.py
+            tests/test_p15_timezone.py \
+            tests/test_p15_lhb.py
 
   frontend:
     runs-on: ubuntu-latest

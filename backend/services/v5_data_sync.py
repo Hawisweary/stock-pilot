@@ -407,11 +407,12 @@ def sync_v5_weekly(stock_ids: list[int] | None = None, log=None) -> dict:
     step = _StepRunner(extra_result, log)
 
     def _lhb():
-        from services.lhb_sync import sync_lhb_watchlist
+        # P15 第二批:按日拉最近 10 天全市场(约 8 个请求),不再逐只股票拉历史(2 小时以上)
+        from services.lhb_sync import sync_lhb_recent_days
 
-        return sync_lhb_watchlist(stock_ids)
+        return sync_lhb_recent_days(days=10)
 
-    step("lhb_watchlist", _lhb)
+    step("lhb_recent", _lhb)
     # ETF:池清洗(分类 + 聚类去重)→ 资金流 → 持仓加权估值 → 分层打分。顺序有依赖:
     # 打分只对 is_repr=1 的代表打,要在池清洗和资金流之后。各自子进程隔离,失败不阻塞。
     step("etf_pool", lambda: _run_backend_script("etf_build_pool.py", 600, pick="last"))

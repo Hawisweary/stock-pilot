@@ -30,7 +30,8 @@ def weekly(monkeypatch):
 
     import services.lhb_sync as lhb
 
-    monkeypatch.setattr(lhb, "sync_lhb_watchlist", lambda ids: calls.append("lhb") or {"count": 3})
+    monkeypatch.setattr(lhb, "sync_lhb_recent_days", lambda days: calls.append("lhb") or {"days_with_data": 3})
+    monkeypatch.setattr(lhb, "sync_lhb_watchlist", lambda *a, **k: pytest.fail("周度不应再逐只拉龙虎榜"))
     monkeypatch.setattr(vds, "sync_v5_data_sources", fake_main)
     monkeypatch.setattr(vds, "_run_backend_script", fake_script)
     monkeypatch.setattr(vds, "_astock_health", lambda: calls.append("health") or "全部正常")
@@ -46,7 +47,7 @@ def test_weekly_light_steps_run_before_slow_main(weekly):
         "health", "main",
     ]
     assert r["ok"] is True
-    assert set(r["weekly_extra"]) == {"lhb_watchlist", "etf_pool", "etf_flow", "etf_valuation", "etf_score", "astock_health"}
+    assert set(r["weekly_extra"]) == {"lhb_recent", "etf_pool", "etf_flow", "etf_valuation", "etf_score", "astock_health"}
     assert any(ln.startswith("✓ etf_score") for ln in lines)
 
 

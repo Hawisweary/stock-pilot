@@ -208,13 +208,53 @@ def sync_lhb_market_days(
     }
 
 
+def sync_lhb_recent_days(*, days: int = 10, sleep_ms: int = 200, today: date | None = None) -> dict:
+    """周度用:最近 N 个自然日每天拉一次全市场龙虎榜,写 lhb_market_daily 和跟踪池 lhb_daily。
+
+    P15 第二批:原来周度跑 sync_lhb_watchlist(逐只股票拉历史上榜日期,每个日期再拉一次全市场),
+    每周 5000+ 次请求、2 小时以上,把整个周度任务拖到 6 小时被强杀。每日行情同步已经入库最近一个
+    有榜日(sync_lhb_latest_market_day),这里每周扫一遍最近 N 天,补上漏掉的日子。周末没有榜,跳过。
+    """
+    today = today or date.today()
+    days_scanned = days_hit = rows_written = 0
+    errors: list[str] = []
+    for i in range(days):
+        day = today - timedelta(days=i)
+        if day.weekday() >= 5:
+            continue
+        d = day.strftime("%Y-%m-%d")
+        days_scanned += 1
+        try:
+            items = _fetch_daily_eastmoney(d)
+            if items:
+                days_hit += 1
+                rows_written += save_lhb_market_to_db(d, items, source="eastmoney")
+        except Exception as e:  # noqa: BLE001 —— 单日失败不影响其他日子
+            errors.append(f"{d}:{e}")
+        if sleep_ms > 0:
+            time.sleep(sleep_ms / 1000)
+    if days_hit == 0 and errors:
+        # 一天都没拉到且有报错(接口挂了):抛出,让周度步骤记 ✗ / partial
+        raise RuntimeError(f"龙虎榜 {days_scanned} 天全部失败: {errors[0][:120]}")
+    return {
+        "days_scanned": days_scanned,
+        "days_with_data": days_hit,
+        "rows_written": rows_written,
+        "errors": errors[:10],
+    }
+
+
 def sync_lhb_watchlist(
     stock_ids: list[int] | None = None,
     *,
     max_dates_per_stock: int = 80,
     sleep_ms: int = 150,
 ) -> dict:
-    """跟踪池个股历史上榜记录（按股拉日期列表）。"""
+    """跟踪池个股历史上榜记录(按股拉日期列表)。只用于手动补历史,周度任务用 sync_lhb_recent_days。
+
+    同一日期的全市场榜单本轮只拉一次(多只股票同一天上榜时复用);lhb_daily 里已有的
+    (股票, 日期)跳过,不再请求。
+    """
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     ensure_lhb_table(conn)
@@ -228,8 +268,12 @@ def sync_lhb_watchlist(
         stocks = conn.execute(
             "SELECT id, code FROM stocks WHERE is_active=1 ORDER BY id"
         ).fetchall()
+    have: dict[int, set[str]] = {}
+    for r in conn.execute("SELECT stock_id, trade_date FROM lhb_daily"):
+        have.setdefault(int(r[0]), set()).add(r[1])
 
-    synced = rows_written = 0
+    day_cache: dict[str, dict[str, dict]] = {}  # 日期 -> {代码: 当日榜单行}
+    synced = rows_written = skipped = day_fetches = 0
     errors: list[str] = []
     for row in stocks:
         sid, code = int(row["id"]), _norm_code(row["code"])
@@ -237,14 +281,20 @@ def sync_lhb_watchlist(
             dates = _list_dates_eastmoney(code, max_dates_per_stock)
             if not dates:
                 continue
+            done = have.get(sid, set())
             for d in dates:
-                for item in _fetch_daily_eastmoney(d):
-                    if item.get("code") != code:
-                        continue
-                    item["source"] = "eastmoney"
-                    _upsert_lhb_row(conn, sid, item)
-                    rows_written += 1
-                    break
+                if d in done:
+                    skipped += 1
+                    continue
+                if d not in day_cache:
+                    day_cache[d] = {it.get("code"): it for it in _fetch_daily_eastmoney(d)}
+                    day_fetches += 1
+                item = day_cache[d].get(code)
+                if item is None:
+                    continue
+                item["source"] = "eastmoney"
+                _upsert_lhb_row(conn, sid, item)
+                rows_written += 1
             synced += 1
         except Exception as e:
             errors.append(f"{code}:{e}")
@@ -256,6 +306,8 @@ def sync_lhb_watchlist(
         "synced": synced,
         "total": len(stocks),
         "rows_written": rows_written,
+        "skipped_existing": skipped,
+        "day_fetches": day_fetches,
         "errors": errors[:10],
     }
 
