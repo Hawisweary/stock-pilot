@@ -2253,6 +2253,21 @@ def execute_pending_orders_at_open(as_of: str | None = None, *, force: bool = Fa
     errors: list[dict] = []
     cancelled: list[dict] = []
 
+    # P15 第二批:执行日为今天的单要用今天的开盘价。库里还没有当日行情、实时行情也拿不到时,
+    # 这批单留在 pending,下次开盘任务当过期单按当日开盘价补执行;不再按上一交易日价格成交。
+    # (调仓里单只股票拿不到价会被静默跳过,整批顺延比"标记已执行但没成交"安全。)
+    if any(r["execute_date"] == today_str for r in rows):
+        from services.trade_pricing import open_prices_ready
+
+        if not open_prices_ready(conn, today_str):
+            deferred = [r for r in rows if r["execute_date"] == today_str]
+            rows = [r for r in rows if r["execute_date"] != today_str]
+            errors.append({
+                "order_id": None,
+                "kind": "deferred",
+                "error": f"{today_str} 开盘价未就绪,{len(deferred)} 笔顺延到下次开盘任务按当日开盘价执行",
+            })
+
     for row in rows:
         if row["kind"] in ("turtle_sell", "momentum_sell"):
             pid = int(row["portfolio_id"])

@@ -196,8 +196,17 @@ def _days_between(a: str, b: str) -> int:
 
 
 def _get_open_price(
-    conn: sqlite3.Connection, stock_id: int, prefer_date: Optional[str] = None
+    conn: sqlite3.Connection,
+    stock_id: int,
+    prefer_date: Optional[str] = None,
+    *,
+    strict: bool = False,
 ) -> Optional[tuple[float, str]]:
+    """库内开盘价。strict=True 时只认 prefer_date 当天,没有就返回 None(成交用)。
+
+    P15 第二批:开盘任务北京 09:35 执行,当天行情 15:30 才入库;非 strict 会退回"库内最新一天",
+    模拟盘因此一直按上一交易日的开盘价成交(trade_journal.quote_date 早一个交易日)。
+    """
     if prefer_date:
         row = conn.execute(
             """SELECT open, trade_date FROM stock_daily_quotes
@@ -206,6 +215,8 @@ def _get_open_price(
         ).fetchone()
         if row and row[0] is not None:
             return float(row[0]), row[1]
+        if strict:
+            return None
     row = conn.execute(
         """SELECT open, trade_date FROM stock_daily_quotes
            WHERE stock_id=? AND open IS NOT NULL AND open > 0
@@ -267,6 +278,33 @@ def _fetch_realtime(code: str) -> Optional[dict]:
         return None
 
 
+def _realtime_is_for(rt: dict, trade_date: str, calendar_date: str) -> bool:
+    """实时行情是不是 trade_date 当天的。带行情时间就按时间比;没带(旧缓存)只在 trade_date 是今天时接受。"""
+    qt = str(rt.get("quote_time") or "")
+    if len(qt) >= 8 and qt[:8].isdigit():
+        return qt[:8] == trade_date.replace("-", "")
+    return trade_date == calendar_date
+
+
+def open_prices_ready(conn: sqlite3.Connection, trade_date: str) -> bool:
+    """trade_date 的开盘价能不能拿到:库内已有当日行情,或(当天)腾讯实时行情已有当日开盘价。
+
+    开盘任务用它决定执行日为今天的单是现在执行,还是顺延(下次按当日开盘价补执行)。
+    """
+    row = conn.execute(
+        "SELECT 1 FROM stock_daily_quotes WHERE trade_date=? AND open > 0 LIMIT 1", (trade_date,)
+    ).fetchone()
+    if row:
+        return True
+    if trade_date != _now_cn().date().isoformat():
+        return False
+    for probe in ("600519", "000001"):
+        rt = _fetch_realtime(probe)
+        if rt and float(rt.get("open") or 0) > 0 and _realtime_is_for(rt, trade_date, trade_date):
+            return True
+    return False
+
+
 def _stale_error(quote_date: str, latest: str) -> Optional[str]:
     gap = _days_between(quote_date, latest)
     if gap > STALE_QUOTE_DAYS:
@@ -318,7 +356,8 @@ def resolve_trade_price(
     rt: Optional[dict] = None
     if use_open:
         prefer = as_of_trade_date or ctx.calendar_date
-        opened = _get_open_price(conn, stock_id, prefer_date=prefer)
+        # 成交只认执行日当天的开盘价:库内 → 当天实时行情 → 都没有就拒绝(不再退回别的日子的价格)
+        opened = _get_open_price(conn, stock_id, prefer_date=prefer, strict=not for_display)
         if opened:
             raw, quote_date = opened
             source = "open"
@@ -326,6 +365,8 @@ def resolve_trade_price(
             rt = (realtime_cache or {}).get(code) if realtime_cache is not None else None
             if rt is None and prefer == ctx.calendar_date:
                 rt = _fetch_realtime(code)
+            if rt and not _realtime_is_for(rt, prefer, ctx.calendar_date):
+                rt = None
             if rt:
                 open_px = float(rt.get("open") or 0)
                 if open_px > 0:
@@ -334,6 +375,14 @@ def resolve_trade_price(
                     source = "open"
                     limit_up = float(rt.get("limit_up") or 0) or None
                     limit_down = float(rt.get("limit_down") or 0) or None
+        if raw <= 0 and not for_display:
+            if not external:
+                conn.close()
+            return TradeQuote(
+                0, 0, "", "open", ctx.mode, 0, trade_date, None, None,
+                "开盘价未就绪",
+                f"{prefer} 开盘价未就绪(库内无当日行情,实时行情无当日开盘价或停牌),不按其他日期价格成交",
+            )
         if raw <= 0:
             eod = _get_eod_close(conn, stock_id, prefer_date=prefer)
             if eod:

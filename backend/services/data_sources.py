@@ -95,6 +95,7 @@ def _tencent_quote_batch(codes: list[str]) -> dict[str, dict]:
             "limit_down": float(vals[48]) if vals[48] else 0,
             "vol_ratio": float(vals[49]) if vals[49] else 0,
             "pe_static": float(vals[52]) if vals[52] else 0,
+            "quote_time": vals[30],  # 行情时间 YYYYMMDDhhmmss(休市日是最后交易日的)
         }
     return result
 

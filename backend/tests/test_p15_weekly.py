@@ -180,6 +180,9 @@ def executor(pf_db, monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(ps, "get_market_context", lambda conn: SimpleNamespace(mode="open", session_label="盘中"))
+    import services.trade_pricing as tp
+
+    monkeypatch.setattr(tp, "open_prices_ready", lambda conn, d: True)  # 开盘价就绪检查见 test_p15_open_price
     return db, ps, traded
 
 
