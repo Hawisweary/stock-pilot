@@ -558,11 +558,19 @@ def run_daily_tasks():
         scripts_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts")
         for attempt in range(1, 5):
             _dlog(_fh, f"▶ ①行情同步[tushare] 第{attempt}次")
-            result = subprocess.run(
-                [sys.executable, os.path.join(scripts_dir, "tushare_bulk_backfill.py"),
-                 "--quotes-days", "3", "--skip-financials", "--fund-flow-days", "3"],
-                capture_output=True, text=True, timeout=1200,
-            )
+            try:
+                result = subprocess.run(
+                    [sys.executable, "-u", os.path.join(scripts_dir, "tushare_bulk_backfill.py"),
+                     "--quotes-days", "3", "--skip-financials", "--fund-flow-days", "3"],
+                    capture_output=True, text=True, timeout=1200,
+                )
+            except subprocess.TimeoutExpired as te:
+                # 子进程被 kill 后 stdout 会被吞掉:把已输出的末几行落到分步日志,才看得出卡在哪
+                out = te.stdout or b""
+                out = out.decode("utf-8", "replace") if isinstance(out, bytes) else out
+                tail = " | ".join(out.strip().splitlines()[-3:])
+                _dlog(_fh, f"· tushare 超时 {te.timeout}s,最后输出: {tail[-300:]}")
+                raise RuntimeError(f"tushare 超时{te.timeout:.0f}s 最后输出:{tail[-60:]}") from te
             if result.returncode != 0:
                 raise RuntimeError(f"tushare exit={result.returncode} {(result.stderr or '')[-120:]}")
             if _todays_quotes_ready():

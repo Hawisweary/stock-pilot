@@ -188,6 +188,39 @@ def backfill_financials(conn: sqlite3.Connection, ts_to_id: dict[str, int], year
     return {"periods": len(periods), "fin_rows": total_fin, "indicator_rows": total_ind}
 
 
+def _update_main_net_5d(conn: sqlite3.Connection, stock_ids: list[int]) -> None:
+    """滚动算 main_net_5d（近5个交易日主力净流入汇总）—— capital_tier_v5 读的是这个
+    聚合字段，不是单日 main_net_inflow，之前批量写入漏了这一步导致 capital_score
+    覆盖率长期只有个位数百分比。
+
+    必须用 UPDATE … FROM 连接：原写法 SET = (SELECT … FROM ranked WHERE rid=rowid) 是
+    逐行全表扫的相关子查询(O(N²))，表到 ~40 万行后单这一步就超过 20 分钟，
+    每日任务的 Tushare 步因此一直超时(见 P15 第二批·每日行情)。
+    """
+    if not stock_ids:
+        return
+    ph = ",".join("?" * len(stock_ids))
+    conn.execute(
+        f"""
+        WITH ranked AS (
+            SELECT rowid AS rid,
+                   SUM(main_net_inflow) OVER (
+                       PARTITION BY stock_id ORDER BY trade_date
+                       ROWS BETWEEN 4 PRECEDING AND CURRENT ROW
+                   ) AS net5
+            FROM stock_fund_flow_daily
+            WHERE stock_id IN ({ph})
+        )
+        UPDATE stock_fund_flow_daily
+        SET main_net_5d = ranked.net5
+        FROM ranked
+        WHERE ranked.rid = stock_fund_flow_daily.rowid
+        """,
+        stock_ids,
+    )
+    conn.commit()
+
+
 def backfill_fund_flow(conn: sqlite3.Connection, ts_to_id: dict[str, int], days: int) -> dict:
     from services.tushare_adapter import fetch_market_fund_flow
 
@@ -221,30 +254,7 @@ def backfill_fund_flow(conn: sqlite3.Connection, ts_to_id: dict[str, int], days:
         _bound_wal(conn, i)
         print(f"  [{i+1}/{len(trading_days)}] {d}: {len(rows)} 只")
 
-    # 滚动算 main_net_5d（近5个交易日主力净流入汇总）—— capital_tier_v5 读的是这个
-    # 聚合字段，不是单日 main_net_inflow，之前批量写入漏了这一步导致 capital_score
-    # 覆盖率长期只有个位数百分比。
-    stock_ids = list(ts_to_id.values())
-    if stock_ids:
-        ph = ",".join("?" * len(stock_ids))
-        conn.execute(
-            f"""
-            WITH ranked AS (
-                SELECT rowid AS rid,
-                       SUM(main_net_inflow) OVER (
-                           PARTITION BY stock_id ORDER BY trade_date
-                           ROWS BETWEEN 4 PRECEDING AND CURRENT ROW
-                       ) AS net5
-                FROM stock_fund_flow_daily
-                WHERE stock_id IN ({ph})
-            )
-            UPDATE stock_fund_flow_daily
-            SET main_net_5d = (SELECT net5 FROM ranked WHERE ranked.rid = stock_fund_flow_daily.rowid)
-            WHERE rowid IN (SELECT rid FROM ranked)
-            """,
-            stock_ids,
-        )
-        conn.commit()
+    _update_main_net_5d(conn, list(ts_to_id.values()))
     print("main_net_5d 滚动汇总已更新")
 
     return {"trading_days": len(trading_days), "rows": total_rows}
