@@ -132,6 +132,9 @@ def morning(tmp_path, monkeypatch):
     traded: list[str] = []
     monkeypatch.setattr(ps, "trade", lambda pid, code, action, shares, **kw: traded.append(kw["as_of_trade_date"]) or {"price": 10.0})
     monkeypatch.setattr(ps, "_orphan_sell_reason", lambda conn, row: None)
+    import services.trade_calendar as tc
+
+    monkeypatch.setattr(tc, "_open_dates", set())  # 不读真实库(CI 无 afr.db):空日历退化为周一到周五
     return db, ps, traded
 
 

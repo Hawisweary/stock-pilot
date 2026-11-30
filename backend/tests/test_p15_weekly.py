@@ -183,6 +183,9 @@ def executor(pf_db, monkeypatch):
     import services.trade_pricing as tp
 
     monkeypatch.setattr(tp, "open_prices_ready", lambda conn, d: True)  # 开盘价就绪检查见 test_p15_open_price
+    import services.trade_calendar as tc
+
+    monkeypatch.setattr(tc, "_open_dates", set())  # 不读真实库(CI 无 afr.db):空日历退化为周一到周五
     return db, ps, traded
 
 
