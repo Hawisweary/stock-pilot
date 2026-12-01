@@ -179,6 +179,9 @@ def executor(pf_db, monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(ps, "get_market_context", lambda conn: SimpleNamespace(mode="open", session_label="盘中"))
+    import services.trade_calendar as tc
+
+    monkeypatch.setattr(tc, "_open_dates", set())  # 不读真实库(CI 无 afr.db):空日历退化为周一到周五
     return db, ps, traded
 
 
