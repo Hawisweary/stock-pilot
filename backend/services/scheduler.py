@@ -633,6 +633,8 @@ def run_daily_tasks():
             ("compute_alpha_factors_v1.py", "资金共振", ["--days", "5", "--skip-surprise"], 900),
             ("akshare_sync_market_breadth.py", "市场广度", [], 300),
             ("tushare_sync_etf.py", "ETF", ["--quotes-days", "3", "--flow-days", "3"], 600),
+            # 波动率温度(D28 第 4 条):上交所 ETF 期权日线 + 隐含波动率;当天期权日线可能还没发布,5 天窗口次日补
+            ("tushare_sync_options.py", "期权波动率", ["--days", "5"], 600),
             # 美股/ETF 已拆到「us_daily」按美东时间盘后触发,不再挂在 A股 daily 里。
         ]:
             try:
