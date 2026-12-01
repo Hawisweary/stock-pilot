@@ -39,7 +39,8 @@ jobs:
             tests/test_p14_nightly.py \
             tests/test_p15_weekly.py \
             tests/test_p15_timezone.py \
-            tests/test_p15_fundflow_5d.py
+            tests/test_p15_fundflow_5d.py \
+            tests/test_vol_temperature.py
 
   frontend:
     runs-on: ubuntu-latest

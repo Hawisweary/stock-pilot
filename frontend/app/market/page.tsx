@@ -22,6 +22,7 @@ import { RegimeLayersCompareCard } from "@/components/RegimeLayersCompareCard";
 import { RegimeValidationCard } from "@/components/RegimeValidationCard";
 import { StrategyRegimeMatrixCard } from "@/components/StrategyRegimeMatrixCard";
 import { MarketBreadthCard } from "@/components/MarketBreadthCard";
+import { VolTemperatureCard } from "@/components/VolTemperatureCard";
 
 export default function MarketPage() {
   const toast = useToast();
@@ -96,6 +97,7 @@ export default function MarketPage() {
               四格划分、策略矩阵与验证报告（L1→L3 研究视图）
             </p>
           </div>
+          <VolTemperatureCard />
           <MarketRegimeTimelineCard />
           <MarketRegimeCard />
           <RegimeLayersCompareCard />

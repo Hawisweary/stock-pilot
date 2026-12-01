@@ -298,6 +298,24 @@ async def market_breadth(days: int = Query(30, ge=1, le=250, description="创新
     }
 
 
+@router.get("/vol-temperature")
+async def vol_temperature(days: int = Query(260, ge=20, le=1500, description="历史序列天数")):
+    """波动率温度:ETF 期权 30 天平值隐含波动率、一年分位、20 日已实现波动、VRP、期限斜率(D28 第 4 条)。
+
+    只作风险状态和仓位参考,不是涨跌信号。
+    """
+    import sqlite3
+
+    from services.vol_temperature import load_vol_temperature
+
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        items = load_vol_temperature(conn, days=days)
+    finally:
+        conn.close()
+    return {"items": items}
+
+
 def _fetch_sw_boards_with_fallback(trade_date: str, max_back: int = 5) -> tuple[list[dict], str | None]:
     """按交易日回溯拉申万一级板块，避免当日 sw_daily 尚未发布时返回空并污染缓存。"""
     from services.tushare_adapter import _pro, _throttle, fetch_sw_l1_boards
