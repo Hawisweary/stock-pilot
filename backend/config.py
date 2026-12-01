@@ -167,11 +167,29 @@ V5_PROFILE_WEIGHTS: dict = {
 }
 
 def latest_trading_date(db_path: str = None) -> str:
-    """获取最近交易日"""
+    """最近一个行情完整的交易日。
+
+    以前直接取 MAX(trade_date):11/30 行情同步失败只写进 13 行,下游评分全按 11/30 算(P15)。
+    现在看库里最近 5 个交易日,行数不到其中最多那天一半的日子跳过,退回上一个完整交易日。
+    """
     import sqlite3
-    path = db_path or DB_PATH
-    row = sqlite3.connect(path).execute("SELECT MAX(trade_date) FROM stock_daily_quotes WHERE close IS NOT NULL").fetchone()
-    return row[0] if row and row[0] else __import__('datetime').date.today().strftime("%Y-%m-%d")
+    from datetime import date
+
+    conn = sqlite3.connect(db_path or DB_PATH, timeout=30)
+    try:
+        rows = conn.execute(
+            """SELECT trade_date, COUNT(close) FROM stock_daily_quotes
+               WHERE trade_date IN (SELECT DISTINCT trade_date FROM stock_daily_quotes
+                                    ORDER BY trade_date DESC LIMIT 5)
+               GROUP BY trade_date ORDER BY trade_date DESC"""
+        ).fetchall()
+    finally:
+        conn.close()
+    full = max((n for _, n in rows), default=0)
+    for d, n in rows:
+        if n > 0 and n * 2 >= full:
+            return d
+    return date.today().strftime("%Y-%m-%d")
 
 # API 元信息
 API_VERSION = "4.0"

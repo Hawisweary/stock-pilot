@@ -204,9 +204,11 @@ def main() -> int:
         ]
         summary = " | ".join(outs)[:600]
     else:  # daily
-        from services.scheduler import run_daily_tasks
+        from services.scheduler import daily_ok, run_daily_tasks
 
-        summary = str(run_daily_tasks())[:600]
+        summary = str(run_daily_tasks())
+        ok = daily_ok(summary)  # 行情步失败 / 当天行情不全 → partial
+        summary = summary[:600]
 
     # ok=False 表示作业跑完了但有步骤失败(调度器记为 partial)
     print(json.dumps({"job": args.job, "ok": ok, "summary": summary}, ensure_ascii=False))

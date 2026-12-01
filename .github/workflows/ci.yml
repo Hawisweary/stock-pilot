@@ -41,7 +41,8 @@ jobs:
             tests/test_p15_timezone.py \
             tests/test_p15_lhb.py \
             tests/test_p15_open_price.py \
-            tests/test_p15_fundflow_5d.py
+            tests/test_p15_fundflow_5d.py \
+            tests/test_p15_quotes_partial.py
 
   frontend:
     runs-on: ubuntu-latest

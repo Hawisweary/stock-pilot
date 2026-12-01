@@ -506,6 +506,33 @@ def _todays_quotes_ready() -> bool:
         conn.close()
 
 
+DAILY_PARTIAL_MARKERS = ("行情tushare失败", "当日行情不全")
+
+
+def daily_ok(msg: str) -> bool:
+    """每日任务摘要 → 是否完整成功。行情步失败或当天行情不全记 partial(P15,以前一律记 ok)。"""
+    return not any(m in (msg or "") for m in DAILY_PARTIAL_MARKERS)
+
+
+def _quotes_incomplete(target: str, today=None) -> int | None:
+    """今天是交易日、但最近一个行情完整的交易日(target)不是今天 → 返回今天已入库的行数;否则 None。"""
+    import sqlite3
+    from datetime import date as dt_date
+
+    from services.trade_calendar import is_trading_day
+
+    today = today or dt_date.today()
+    if target >= today.isoformat() or not is_trading_day(today):
+        return None
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    try:
+        return conn.execute(
+            "SELECT COUNT(*) FROM stock_daily_quotes WHERE trade_date=?", (today.isoformat(),)
+        ).fetchone()[0]
+    finally:
+        conn.close()
+
+
 def _open_daily_log():
     """分步日志落盘 → 子进程被 kill/超时后仍能看到卡在哪一步(stdout 被 capture 吞掉)。"""
     from datetime import date as dt_date
@@ -637,9 +664,19 @@ def run_daily_tasks():
     except Exception as e:
         msg += f"同花顺热点:{str(e)[:40]} "
 
-    # 目标日期必须在行情同步之后解析，否则全流程按旧交易日计算
+    # 目标日期必须在行情同步之后解析，否则全流程按旧交易日计算。
+    # latest_trading_date 只认行情完整的日子:当天行情不全时下游退回上一个完整交易日,
+    # 当天也不入队新单(上一交易日的单已在它自己的每日任务里入过队),状态记 partial。
     today = latest_trading_date()
-    msg = f"{dt_date.today()}→{today} 自动任务: " + msg
+    try:
+        today_n = _quotes_incomplete(today)
+    except Exception as e:  # 查不了就按原流程走,不让整个每日任务挂掉
+        today_n = None
+        _dlog(_fh, f"· 行情完整性检查失败 {e}")
+    warn = f"⚠️当日行情不全({today_n}行),按上一完整交易日计算,不入队新单 " if today_n is not None else ""
+    if warn:
+        _dlog(_fh, f"· {warn}")
+    msg = f"{dt_date.today()}→{today} 自动任务: " + warn + msg
 
     try:
         _dlog(_fh, "▶ 估值")
@@ -890,18 +927,19 @@ def run_daily_tasks():
 
         r = snapshot_all_portfolios()
         msg += f"模拟盘快照({r.get('updated', 0)}) "
-        te = queue_turtle_exits()
-        if te.get("queued"):
-            msg += f"海龟出场入队({te['queued']}→{te.get('execute_date')}) "
-        tn = queue_turtle_entries()
-        if tn.get("queued"):
-            msg += f"海龟入场入队({tn['queued']}→{tn.get('execute_date')}) "
-        mc = queue_momentum_crashes()
-        if mc.get("queued"):
-            msg += f"动量崩溃入队({mc['queued']}→{mc.get('execute_date')}) "
-        rb = queue_scheduled_rebalances()
-        if rb.get("queued"):
-            msg += f"调仓入队({rb['queued']}→{rb.get('execute_date')}) "
+        if today_n is None:
+            te = queue_turtle_exits()
+            if te.get("queued"):
+                msg += f"海龟出场入队({te['queued']}→{te.get('execute_date')}) "
+            tn = queue_turtle_entries()
+            if tn.get("queued"):
+                msg += f"海龟入场入队({tn['queued']}→{tn.get('execute_date')}) "
+            mc = queue_momentum_crashes()
+            if mc.get("queued"):
+                msg += f"动量崩溃入队({mc['queued']}→{mc.get('execute_date')}) "
+            rb = queue_scheduled_rebalances()
+            if rb.get("queued"):
+                msg += f"调仓入队({rb['queued']}→{rb.get('execute_date')}) "
         # 积压哨兵:调仓单超期未执行 → 显形告警(时区/锁/选股静默故障的兜底探针)
         st = stale_pending_orders(max_age_days=3)
         if st["stale_count"]:
