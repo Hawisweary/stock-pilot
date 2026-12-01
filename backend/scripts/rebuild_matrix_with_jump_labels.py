@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import config
 from migrations import run_migrations
-from services.regime_jump import fit_and_persist_full_sample
+from services.regime_jump import backfill_jump_walkforward
 from services.regime_validation import load_jump_regime_rows
 from services.strategy_regime_performance import (
     JUMP_MATRIX_SOURCE,
@@ -52,7 +52,7 @@ def main() -> int:
         "--jump-penalty",
         type=float,
         default=25.0,
-        help="--persist-jump 使用的 λ（默认 25）",
+        help="已不用:--persist-jump 改为逐日重算,λ 取当天及以前选出的值",
     )
     parser.add_argument(
         "--refresh-rules",
@@ -80,18 +80,10 @@ def main() -> int:
             )
             conn.close()
             return 1
-        print(f"Jump 标签不足 ({len(jump_rows)} 天)，执行全样本落库 λ={args.jump_penalty}…")
-        persist = fit_and_persist_full_sample(
-            conn,
-            days=args.lookback_days,
-            jump_penalty=args.jump_penalty,
-            backend="simple",
-        )
-        if persist.get("error"):
-            print(persist["error"], file=sys.stderr)
-            conn.close()
-            return 1
-        print(f"  落库 {persist.get('persisted')} 天 · backend={persist.get('backend')}")
+        # 以前这里做全样本落库(标签含未来数据,已停用);改为按日频口径逐日重算
+        print(f"Jump 标签不足 ({len(jump_rows)} 天)，按日频口径逐日重算历史标签…")
+        persist = backfill_jump_walkforward(conn, apply=True)
+        print(f"  落库 {persist.get('persisted')} 天(与旧标签相同 {persist.get('same_as_old_pct')}%)")
         jump_rows = load_jump_regime_rows(conn, days=args.lookback_days)
 
     print(

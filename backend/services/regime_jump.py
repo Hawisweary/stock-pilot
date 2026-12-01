@@ -31,6 +31,7 @@ WF_TRAIN_DAYS = 500
 WF_VAL_DAYS = 60
 WF_STEP_DAYS = 20
 WF_LAMBDA_CANDIDATES = tuple(range(5, 45, 5))  # 5..40 step 5
+LIVE_WINDOW_DAYS = 560  # 日频预测:最近 560 个交易日的特征,训练用当天之前的部分
 
 
 @dataclass
@@ -88,18 +89,11 @@ def _viterbi_jump(dist: np.ndarray, jump_penalty: float) -> np.ndarray:
     dp = np.full((t_len, k_len), np.inf)
     prev = np.zeros((t_len, k_len), dtype=int)
     dp[0] = dist[0]
+    pen = jump_penalty * (1.0 - np.eye(k_len))  # pen[j, k]:从 j 切到 k 的惩罚
     for t in range(1, t_len):
-        for k in range(k_len):
-            best_val = np.inf
-            best_j = 0
-            for j in range(k_len):
-                pen = 0.0 if j == k else jump_penalty
-                v = dp[t - 1, j] + pen + dist[t, k]
-                if v < best_val:
-                    best_val = v
-                    best_j = j
-            dp[t, k] = best_val
-            prev[t, k] = best_j
+        cand = dp[t - 1][:, None] + pen  # [j, k]
+        prev[t] = np.argmin(cand, axis=0)  # 并列时取最小的 j,与原逐项比较一致
+        dp[t] = cand[prev[t], np.arange(k_len)] + dist[t]
     states = np.zeros(t_len, dtype=int)
     states[-1] = int(np.argmin(dp[-1]))
     for t in range(t_len - 2, -1, -1):
@@ -271,6 +265,22 @@ def predict_jump_buckets(
     return rows
 
 
+def predict_jump_buckets_causal(
+    fit: JumpFitResult,
+    dates: list[str],
+    X: np.ndarray,
+) -> list[dict[str, Any]]:
+    """逐日单点预测:每天的标签只看当天特征(模型已在之前的数据上拟合)。
+
+    predict_jump_buckets 对整段做 DP 解码,某天的状态会参考之后的日子(平滑),
+    只能用于训练段描述,不能当"当时能知道的标签"。日频生产用的是本函数的口径。
+    """
+    rows: list[dict[str, Any]] = []
+    for i, td in enumerate(dates):
+        rows.extend(predict_jump_buckets(fit, [td], X[i : i + 1]))
+    return rows
+
+
 def jump_rows_as_regime_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"trade_date": r["trade_date"], "bucket": r["regime_bucket"]} for r in rows]
 
@@ -288,8 +298,8 @@ def _single_penalty_report(
     backend: Literal["auto", "jumpmodels", "simple"],
 ) -> dict[str, Any]:
     fit = fit_jump(X[:split], jump_penalty=jump_penalty, backend=backend)
-    all_rows = predict_jump_buckets(fit, dates, X)
-    test_rows = [r for r in all_rows if r["trade_date"] in set(test_dates)]
+    all_rows = predict_jump_buckets(fit, dates, X)  # 整段解码:只用于分布 / 停留天数描述
+    test_rows = predict_jump_buckets_causal(fit, dates[split:], X[split:])  # 样本外一致率按当时能知道的标签算
 
     agree = total = 0
     for r in test_rows:
@@ -457,22 +467,14 @@ def fit_and_persist_full_sample(
     jump_penalty: float = 50.0,
     backend: Literal["auto", "jumpmodels", "simple"] = "auto",
 ) -> dict[str, Any]:
-    dates, X = load_hmm_features(conn, days=days)
-    if len(dates) < 60:
-        return {"error": "样本不足", "persisted": 0}
-    fit = fit_jump(X, jump_penalty=jump_penalty, backend=backend)
-    rows = predict_jump_buckets(fit, dates, X)
-    n = persist_jump_buckets(conn, rows)
+    """已停用:全样本拟合 + 整段解码的标签每天都参考了之后的数据,不能写进标签表。
+
+    以前写入的 729 天(jump_model_v1)让 Jump L2 矩阵和"规则 vs Jump"对照偏向 Jump。
+    历史标签改用 backfill_jump_walkforward(与日频同一口径逐日重算)。
+    """
     return {
-        "persisted": n,
-        "jump_penalty": jump_penalty,
-        "backend": fit.backend,
-        "model_version": JUMP_MODEL_VERSION,
-        "state_to_bucket": fit.state_to_bucket,
-        "state_stats": fit.state_stats,
-        "distribution": {
-            b: sum(1 for r in rows if r["regime_bucket"] == b) for b in REGIME_BUCKET_ORDER
-        },
+        "error": "全样本落库已停用(标签含未来数据);改用 scripts/backfill_jump_walkforward.py",
+        "persisted": 0,
     }
 
 
@@ -772,15 +774,93 @@ def predict_jump_with_dynamic_lambda(
         return {"error": "无特征", "jump_penalty": lam}
 
     idx = all_dates.index(trade_date)
-    if idx < 60:
+    row = _predict_day_causal(all_dates, X, idx, lam, backend=backend, window=days)
+    if row is None:
         return {"error": "历史不足", "jump_penalty": lam}
-
-    train_dates = all_dates[:idx]
-    X_train = X[:idx]
-    fit = fit_jump(X_train, jump_penalty=lam, backend=backend)
-    row = predict_jump_buckets(fit, [trade_date], X[idx : idx + 1])[0]
     row["jump_penalty_source"] = "walkforward"
     return row
+
+
+def _predict_day_causal(
+    all_dates: list[str],
+    X: np.ndarray,
+    idx: int,
+    lam: float,
+    *,
+    backend: Literal["auto", "jumpmodels", "simple"] = "simple",
+    window: int = LIVE_WINDOW_DAYS,
+) -> dict[str, Any] | None:
+    """日频口径:取截至当天的最近 window 个交易日,用当天之前的部分拟合,只预测当天。"""
+    w0 = max(0, idx - (window - 1))
+    if idx - w0 < 60:
+        return None
+    fit = fit_jump(X[w0:idx], jump_penalty=lam, backend=backend)
+    return predict_jump_buckets(fit, [all_dates[idx]], X[idx : idx + 1])[0]
+
+
+def _lambda_asof(conn: sqlite3.Connection, trade_date: str, default: float) -> tuple[float, str]:
+    """当天及以前选出的 λ;更早没有就用默认值(不借用之后才选出的 λ)。"""
+    row = conn.execute(
+        """SELECT jump_penalty FROM jump_lambda_walkforward
+           WHERE trade_date <= ? ORDER BY trade_date DESC LIMIT 1""",
+        (trade_date,),
+    ).fetchone()
+    if row and row[0] is not None:
+        return float(row[0]), "walkforward"
+    return float(default), "default"
+
+
+def backfill_jump_walkforward(
+    conn: sqlite3.Connection,
+    *,
+    dates: list[str] | None = None,
+    default_penalty: float = 25.0,
+    backend: Literal["auto", "jumpmodels", "simple"] = "simple",
+    apply: bool = False,
+) -> dict[str, Any]:
+    """按日频口径逐日重算历史 Jump 标签,替换全样本标签(jump_model_v1)。
+
+    dates 缺省 = 表里所有 jump_model_v1 的日期。apply=False 只算不写。
+    """
+    if dates is None:
+        dates = [
+            r[0] for r in conn.execute(
+                "SELECT trade_date FROM market_regime_jump_daily WHERE model_version=? ORDER BY trade_date",
+                (JUMP_MODEL_VERSION,),
+            ).fetchall()
+        ]
+    old = dict(conn.execute("SELECT trade_date, regime_bucket FROM market_regime_jump_daily").fetchall())
+    all_dates, X = load_hmm_features(conn, days=100_000)
+    pos = {d: i for i, d in enumerate(all_dates)}
+    rows: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    for td in dates:
+        idx = pos.get(td)
+        if idx is None:
+            skipped.append(td)
+            continue
+        lam, src = _lambda_asof(conn, td, default_penalty)
+        row = _predict_day_causal(all_dates, X, idx, lam, backend=backend)
+        if row is None:
+            skipped.append(td)
+            continue
+        row["jump_penalty_source"] = src
+        rows.append(row)
+    same = sum(1 for r in rows if old.get(r["trade_date"]) == r["regime_bucket"])
+    persisted = persist_jump_buckets(conn, rows, model_version=JUMP_DAILY_MODEL_VERSION) if apply else 0
+    return {
+        "requested": len(dates),
+        "computed": len(rows),
+        "skipped": skipped,
+        "same_as_old_pct": round(same / len(rows) * 100, 1) if rows else None,
+        "distribution_new": {b: sum(1 for r in rows if r["regime_bucket"] == b) for b in REGIME_BUCKET_ORDER},
+        "distribution_old": {
+            b: sum(1 for r in rows if old.get(r["trade_date"]) == b) for b in REGIME_BUCKET_ORDER
+        },
+        "lambda_default_days": sum(1 for r in rows if r["jump_penalty_source"] == "default"),
+        "persisted": persisted,
+        "rows": rows,
+    }
 
 
 def sync_jump_regime_daily(

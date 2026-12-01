@@ -42,7 +42,8 @@ jobs:
             tests/test_p15_lhb.py \
             tests/test_p15_open_price.py \
             tests/test_p15_fundflow_5d.py \
-            tests/test_p15_quotes_partial.py
+            tests/test_p15_quotes_partial.py \
+            tests/test_p15_jump_causal.py
 
   frontend:
     runs-on: ubuntu-latest

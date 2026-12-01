@@ -121,7 +121,10 @@ def load_jump_regime_rows(
     *,
     days: int = 730,
 ) -> list[dict[str, Any]]:
-    """从 market_regime_jump_daily 加载四格标签（与 load_regime_rows 同结构）。"""
+    """从 market_regime_jump_daily 加载四格标签（与 load_regime_rows 同结构）。
+
+    排除 jump_model_v1:全样本拟合 + 整段解码,每天的标签都参考了之后的数据(见 backfill_jump_walkforward)。
+    """
     if not conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='market_regime_jump_daily'",
     ).fetchone():
@@ -131,6 +134,7 @@ def load_jump_regime_rows(
         """SELECT trade_date, regime_bucket AS bucket, jump_penalty, backend, model_version
            FROM market_regime_jump_daily
            WHERE regime_bucket IS NOT NULL AND regime_bucket != ''
+             AND COALESCE(model_version, '') != 'jump_model_v1'
            ORDER BY trade_date DESC LIMIT ?""",
         (days,),
     ).fetchall()
