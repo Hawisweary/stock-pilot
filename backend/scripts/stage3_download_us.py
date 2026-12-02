@@ -214,6 +214,23 @@ def download_yf(out: Path, respect: bool, batch: int = 40, limit: int | None = N
             got += 1
         log(f"[yfinance] {min(i + batch, len(todo))}/{len(todo)} · 新写 {got} · 无数据 {len(missing)}")
         time.sleep(2)
+    # 批量下载偶尔整批漏掉在市股票(限流 / 超时),无数据的逐只再试一次
+    if missing:
+        retry, missing = missing, []
+        for t in retry:
+            wait_scheduler(respect)
+            sub = yf.download(t, start=PRICE_START, progress=False, auto_adjust=False, actions=True)
+            if sub is None or sub.dropna(how="all").empty:
+                missing.append(t)
+                continue
+            if getattr(sub.columns, "nlevels", 1) > 1:
+                sub.columns = sub.columns.get_level_values(0)
+            sub = sub.dropna(how="all").reset_index().rename(columns=str)
+            sub.insert(0, "ticker", t)
+            write_parquet(sub, d / f"{t}.parquet")
+            got += 1
+            time.sleep(0.5)
+        log(f"[yfinance] 逐只重试 {len(retry)} 个 · 补到 {len(retry) - len(missing)} · 仍无数据 {len(missing)}")
     (d.parent / "yf_missing.json").write_text(json.dumps(sorted(set(missing)), indent=0), encoding="utf-8")
     return {"tickers": len(tickers), "written": got, "missing": len(missing)}
 
