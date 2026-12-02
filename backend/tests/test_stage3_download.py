@@ -99,3 +99,55 @@ def test_check_reports_missing(tmp_path, capsys):
     assert s3.check(tmp_path, "20150101", "20150107") == 0
     out = capsys.readouterr().out
     assert "daily: 2/3 天,缺 1" in out and "20150106" in out
+
+
+# ── 第二批 ───────────────────────────────────────────────────────────
+
+
+class PagedFn:
+    """模拟单次上限 cap 行的接口,按 offset 翻页。"""
+
+    def __init__(self, total, cap):
+        self.total, self.cap, self.calls = total, cap, []
+
+    def __call__(self, offset=0, **kw):
+        self.calls.append(offset)
+        n = max(0, min(self.cap, self.total - offset))
+        return pd.DataFrame({"ts_code": [f"{offset + i:06d}.SZ" for i in range(n)], "v": 1.0})
+
+
+def test_fetch_all_pages_until_empty():
+    fn = PagedFn(total=8278, cap=7000)
+    df = s3.fetch_all(fn, respect=False, period="20141231")
+    assert len(df) == 8278 and fn.calls == [0, 7000, 8278]
+
+
+def test_fetch_all_stop_below_saves_call():
+    fn = PagedFn(total=300, cap=7000)
+    assert len(s3.fetch_all(fn, respect=False, stop_below=2000)) == 300
+    assert fn.calls == [0]
+
+
+def test_quarter_ends():
+    assert s3.quarter_ends("20141231", "20150815") == ["20141231", "20150331", "20150630"]
+
+
+def test_fin_full_fields_and_skip(tmp_path):
+    seen = {}
+
+    class FinPro:
+        def __getattr__(self, name):
+            def fn(period, fields=None, offset=0):
+                if fields:
+                    seen[name] = fields.split(",")
+                if offset or period == "20150331":
+                    return pd.DataFrame()
+                return pd.DataFrame({"ts_code": ["000001.SZ"], "ann_date": ["20150430"], "end_date": [period]})
+            return fn
+
+    st = s3.download_fin(FinPro(), tmp_path, "20150630", respect=False)
+    assert "rd_exp" in seen["fina_indicator_vip"] and "lease_liab" in seen["balancesheet_vip"]
+    assert seen["income_vip"][:3] == ["ts_code", "ann_date", "end_date"]  # 默认列在前
+    assert st["income"]["written"] == 2 and st["income"]["empty"] == ["20150331"]
+    st2 = s3.download_fin(FinPro(), tmp_path, "20150630", respect=False)
+    assert st2["cashflow"]["skipped"] == 2

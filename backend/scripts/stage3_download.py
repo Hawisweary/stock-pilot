@@ -7,6 +7,7 @@ ArcticDB(阶段 2 / D7)建好之前先把原始数据落盘,之后由导入脚�
   cd backend && ../venv-quant/bin/python scripts/stage3_download.py                  # 2015-01-01 至最新完整交易日
   cd backend && ../venv-quant/bin/python scripts/stage3_download.py --start 20150105 --end 20150109
   cd backend && ../venv-quant/bin/python scripts/stage3_download.py --check          # 只读:盘点已下载 / 缺失
+  cd backend && ../venv-quant/bin/python scripts/stage3_download.py --sets fin,sw,index_weight,namechange   # 第二批
 
 数据集(第一批):
   trade_cal.parquet                       上交所交易日历
@@ -14,6 +15,15 @@ ArcticDB(阶段 2 / D7)建好之前先把原始数据落盘,之后由导入脚�
   daily/YYYYMMDD.parquet                  日线(未复权)
   adj_factor/YYYYMMDD.parquet             复权因子
   daily_basic/YYYYMMDD.parquet            每日指标(换手、市值、PE/PB 等)
+
+第二批(--sets fin,sw,index_weight,namechange):
+  fin/{income,balancesheet,cashflow,fina_indicator}/YYYYMMDD.parquet
+                                          三大报表 + 财务指标,按报告期整市场拉,全字段(P1 第 5 条);
+                                          含 ann_date / f_ann_date / update_flag,按公告日对齐时用
+  sw/classify_SW2014.parquet、classify_SW2021.parquet   申万行业分类(L1–L3)
+  sw/member_Y.parquet、member_N.parquet   申万行业成分:当前 / 已调出(带 in_date / out_date,P9)
+  index_weight/{指数}/YYYYMM.parquet      沪深 300、中证 500、中证 800、中证 1000 月度成分和权重(P10)
+  namechange/YYYY.parquet                 历史名称变更(含 ST / *ST,P5)
 
 主机上运行时避让调度任务:有调度子进程(run_scheduled_job)在跑,或临近开盘 / 每日 / 夜间 / 技术面重试
 任务的开始时刻,就暂停,不和它们抢 Tushare 每分钟额度。原始数据只在本地使用,不外发(Tushare 条款)。
@@ -37,6 +47,26 @@ import config  # noqa: E402
 CN = ZoneInfo("Asia/Shanghai")
 DEFAULT_OUT = Path(config.DATA_DIR) / "staging" / "tushare"
 DAILY_SETS = ("daily", "adj_factor", "daily_basic")
+ALL_SETS = ("base", "fin", "sw", "index_weight", "namechange")
+INDEXES = ("000300.SH", "000905.SH", "000906.SH", "000852.SH")  # 沪深 300、中证 500、中证 800、中证 1000
+
+# 默认不返回的字段(Tushare 文档"默认显示 = N",2026-12-02 核对);请求时与默认列合并成全字段
+FIN_EXTRA = {
+    "income": "net_after_nr_lp_correct,credit_impa_loss,net_expo_hedging_benefits,oth_impair_loss_assets,"
+              "total_opcost,amodcost_fin_assets,oth_income,asset_disp_income,continued_net_profit,end_net_profit",
+    "balancesheet": "oth_eq_invest,oth_illiq_fin_assets,oth_eq_ppbond,receiv_financing,use_right_assets,lease_liab",
+    "cashflow": "",
+    "fina_indicator": "invturn_days,arturn_days,inv_turn,valuechange_income,interst_income,daa,roe_avg,opincome_of_ebt,"
+                      "investincome_of_ebt,n_op_profit_of_ebt,tax_to_ebt,dtprofit_to_profit,salescash_to_or,ocf_to_or,"
+                      "ocf_to_opincome,capitalized_to_da,ocf_to_interestdebt,ocf_to_netdebt,ebit_to_interest,"
+                      "longdebt_to_workingcapital,ebitda_to_debt,profit_prefin_exp,non_op_profit,op_to_ebt,nop_to_ebt,"
+                      "ocf_to_profit,cash_to_liqdebt,cash_to_liqdebt_withinterest,op_to_liqdebt,op_to_debt,roic_yearly,"
+                      "total_fa_trun,q_opincome,q_investincome,q_dtprofit,q_eps,q_netprofit_margin,q_gsprofit_margin,"
+                      "q_exp_to_sales,q_profit_to_gr,q_adminexp_to_gr,q_finaexp_to_gr,q_impair_to_gr_ttm,q_op_to_gr,"
+                      "q_opincome_to_ebt,q_investincome_to_ebt,q_dtprofit_to_profit,q_salescash_to_or,q_ocf_to_or,"
+                      "q_gr_yoy,q_gr_qoq,q_sales_qoq,q_op_yoy,q_profit_yoy,q_profit_qoq,q_netprofit_yoy,"
+                      "q_netprofit_qoq,rd_exp,update_flag",
+}
 STOCK_BASIC_FIELDS = "ts_code,symbol,name,area,industry,market,exchange,list_status,list_date,delist_date,is_hs"
 
 # 北京时间暂停窗口(开始, 结束),对应调度:夜间 02:00、技术面重试 08:00、开盘 09:35、每日 15:30
@@ -100,6 +130,32 @@ def call(fn, respect: bool, **kw):
     return None
 
 
+def fetch_all(fn, respect: bool, stop_below: int | None = None, **kw):
+    """按 offset 翻页直到取空(各接口单次上限不同,如 balancesheet_vip 7000 行)。
+
+    stop_below:已知单次上限远大于一页可能的行数时(如指数月度成分最多 1000 行),
+    返回行数少于它就不再多调一次确认取空,省一半调用。
+    """
+    import warnings
+
+    import pandas as pd
+
+    frames, offset = [], 0
+    while True:
+        df = call(fn, respect, offset=offset, **kw) if offset else call(fn, respect, **kw)
+        if df is None or df.empty:
+            break
+        frames.append(df)
+        offset += len(df)
+        if stop_below and len(df) < stop_below:
+            break
+    if not frames:
+        return pd.DataFrame()
+    with warnings.catch_warnings():  # 拼接含全空列的分页时 pandas 的 FutureWarning,不影响结果
+        warnings.simplefilter("ignore", FutureWarning)
+        return pd.concat(frames, ignore_index=True).drop_duplicates()
+
+
 def write_parquet(df, path: Path) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".parquet.tmp")
@@ -151,6 +207,96 @@ def download_daily(pro, out: Path, days: list[str], respect: bool) -> dict:
     return stats
 
 
+# ── 第二批 ───────────────────────────────────────────────────────────
+
+
+def quarter_ends(start: str, end: str) -> list[str]:
+    out = []
+    for y in range(int(start[:4]), int(end[:4]) + 1):
+        for md in ("0331", "0630", "0930", "1231"):
+            d = f"{y}{md}"
+            if start <= d <= end:
+                out.append(d)
+    return out
+
+
+def download_fin(pro, out: Path, end: str, respect: bool) -> dict:
+    """三大报表 + 财务指标,2014 年报起(2015 年研究要用上一年年报)。"""
+    periods = quarter_ends("20141231", end)
+    stats = {}
+    for name, extra in FIN_EXTRA.items():
+        fn = getattr(pro, f"{name}_vip")
+        probe = call(fn, respect, period="20231231")  # 取默认列,与 N 字段合并成全字段
+        fields = ",".join(list(probe.columns) + [e for e in extra.split(",") if e and e not in probe.columns])
+        st = {"written": 0, "skipped": 0, "empty": [], "rows": 0, "n_fields": len(fields.split(","))}
+        for p in periods:
+            path = out / "fin" / name / f"{p}.parquet"
+            if path.exists():
+                st["skipped"] += 1
+                continue
+            df = fetch_all(fn, respect, period=p, fields=fields)
+            if df.empty:
+                st["empty"].append(p)
+                continue
+            st["rows"] += write_parquet(df, path)
+            st["written"] += 1
+        log(f"[报表] {name}:{st['n_fields']} 列,新写 {st['written']} 期 / 跳过 {st['skipped']} / 空 {st['empty']}")
+        stats[name] = st
+    return stats
+
+
+def download_sw(pro, out: Path, respect: bool) -> dict:
+    import pandas as pd
+
+    res = {}
+    for src in ("SW2014", "SW2021"):
+        df = pd.concat([call(pro.index_classify, respect, level=lv, src=src) for lv in ("L1", "L2", "L3")],
+                       ignore_index=True)
+        res[f"classify_{src}"] = write_parquet(df, out / "sw" / f"classify_{src}.parquet")
+    for flag in ("Y", "N"):
+        res[f"member_{flag}"] = write_parquet(fetch_all(pro.index_member_all, respect, is_new=flag),
+                                              out / "sw" / f"member_{flag}.parquet")
+    log(f"[申万] {res}")
+    return res
+
+
+def download_index_weight(pro, out: Path, end: str, respect: bool) -> dict:
+    import calendar
+
+    months = [f"{y}{m:02d}" for y in range(2015, int(end[:4]) + 1) for m in range(1, 13) if f"{y}{m:02d}" <= end[:6]]
+    stats = {}
+    for code in INDEXES:
+        st = {"written": 0, "skipped": 0, "empty": []}
+        for ym in months:
+            path = out / "index_weight" / code / f"{ym}.parquet"
+            if path.exists():
+                st["skipped"] += 1
+                continue
+            last = calendar.monthrange(int(ym[:4]), int(ym[4:]))[1]
+            df = fetch_all(pro.index_weight, respect, stop_below=2000,
+                           index_code=code, start_date=f"{ym}01", end_date=f"{ym}{last:02d}")
+            if df.empty:  # 当月还没发布等:不落文件
+                st["empty"].append(ym)
+                continue
+            write_parquet(df, path)
+            st["written"] += 1
+        log(f"[指数成分] {code}:新写 {st['written']} 月 / 跳过 {st['skipped']} / 空 {st['empty'][-3:]}")
+        stats[code] = st
+    return stats
+
+
+def download_namechange(pro, out: Path, end: str, respect: bool) -> dict:
+    res = {}
+    for y in range(2015, int(end[:4]) + 1):
+        path = out / "namechange" / f"{y}.parquet"
+        if path.exists() and str(y) != end[:4]:  # 当年的会继续增加,每次重拉
+            continue
+        df = fetch_all(pro.namechange, respect, start_date=f"{y}0101", end_date=min(end, f"{y}1231"))
+        res[y] = write_parquet(df, path) if not df.empty else 0
+    log(f"[名称变更] {res}")
+    return res
+
+
 # ── 盘点(只读) ───────────────────────────────────────────────────────
 
 
@@ -171,7 +317,24 @@ def check(out: Path, start: str, end: str) -> int:
         miss = [d for d in days if d not in have]
         size += sum(p.stat().st_size for p in (out / name).glob("*.parquet")) if have else 0
         print(f"{name}: {len(have & set(days))}/{len(days)} 天,缺 {len(miss)}" + (f"(如 {miss[:3]})" if miss else ""))
-    print(f"占用 {size / 1e6:.0f} MB")
+    for name in FIN_EXTRA:
+        d = out / "fin" / name
+        if d.exists():
+            have = sorted(p.stem for p in d.glob("*.parquet"))
+            miss = [p for p in quarter_ends("20141231", end) if p not in have]
+            print(f"fin/{name}: {len(have)} 期({have[0] if have else '-'} ~ {have[-1] if have else '-'}),缺 {len(miss)}"
+                  + (f"(如 {miss[-3:]})" if miss else ""))
+    for f in sorted((out / "sw").glob("*.parquet")) if (out / "sw").exists() else []:
+        print(f"sw/{f.name}: {len(pd.read_parquet(f))} 行")
+    for code in INDEXES:
+        d = out / "index_weight" / code
+        if d.exists():
+            have = sorted(p.stem for p in d.glob("*.parquet"))
+            print(f"index_weight/{code}: {len(have)} 月({have[0]} ~ {have[-1]})")
+    if (out / "namechange").exists():
+        print(f"namechange: {sorted(p.stem for p in (out / 'namechange').glob('*.parquet'))}")
+    total = sum(p.stat().st_size for p in out.rglob("*.parquet"))
+    print(f"占用 {size / 1e6:.0f} MB(日线类)· 全部 {total / 1e6:.0f} MB")
     return 0
 
 
@@ -182,6 +345,7 @@ def main() -> int:
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     ap.add_argument("--check", action="store_true", help="只读盘点,不调接口")
     ap.add_argument("--no-respect-schedule", action="store_true", help="开发机测试用:不避让调度任务")
+    ap.add_argument("--sets", default="base", help=f"逗号分隔:{','.join(ALL_SETS)}(默认 base = 第一批)")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -191,21 +355,39 @@ def main() -> int:
 
     from services.tushare_adapter import _pro
 
+    sets = [x.strip() for x in args.sets.split(",") if x.strip()]
+    bad = [x for x in sets if x not in ALL_SETS]
+    if bad:
+        print(f"未知数据集 {bad},可选 {ALL_SETS}")
+        return 2
     respect = not args.no_respect_schedule
     pro = _pro()
     t0 = time.time()
-    log(f"开始:{args.start} ~ {end} → {out}(避让调度:{'是' if respect else '否'})")
-    static = download_static(pro, out, end, respect)
-    log(f"静态表 {static}")
-    days = trading_days(out, args.start, end)
-    stats = download_daily(pro, out, days, respect)
-    summary = {
-        "range": [args.start, end], "trading_days": len(days), "static": static,
-        "daily_sets": {k: {**v, "empty": v["empty"][:20], "n_empty": len(v["empty"])} for k, v in stats.items()},
-        "secs": round(time.time() - t0), "finished_at": datetime.now(CN).isoformat(timespec="seconds"),
-    }
-    (out / "manifest.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    log(f"完成 · {json.dumps({k: {x: v[x] for x in ('written', 'skipped', 'n_empty', 'rows')} for k, v in summary['daily_sets'].items()}, ensure_ascii=False)} · {summary['secs']}s")
+    log(f"开始:{args.start} ~ {end} · {sets} → {out}(避让调度:{'是' if respect else '否'})")
+    summary: dict = {"range": [args.start, end], "sets": sets}
+    if "base" in sets:
+        summary["static"] = download_static(pro, out, end, respect)
+        log(f"静态表 {summary['static']}")
+        days = trading_days(out, args.start, end)
+        stats = download_daily(pro, out, days, respect)
+        summary["trading_days"] = len(days)
+        summary["daily_sets"] = {k: {**v, "empty": v["empty"][:20], "n_empty": len(v["empty"])} for k, v in stats.items()}
+    if "fin" in sets:
+        st = download_fin(pro, out, end, respect)
+        summary["fin"] = {k: {**v, "n_empty": len(v["empty"])} for k, v in st.items()}
+    if "sw" in sets:
+        summary["sw"] = download_sw(pro, out, respect)
+    if "index_weight" in sets:
+        summary["index_weight"] = download_index_weight(pro, out, end, respect)
+    if "namechange" in sets:
+        summary["namechange"] = download_namechange(pro, out, end, respect)
+    summary["secs"] = round(time.time() - t0)
+    summary["finished_at"] = datetime.now(CN).isoformat(timespec="seconds")
+    name = "manifest.json" if sets == ["base"] else f"manifest_{'_'.join(sets)}.json"
+    (out / name).write_text(json.dumps(summary, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    brief = {k: {x: v[x] for x in ("written", "skipped", "n_empty", "rows")} for k, v in summary.get("daily_sets", {}).items()}
+    brief.update({f"fin.{k}": {x: v[x] for x in ("written", "skipped", "n_empty")} for k, v in summary.get("fin", {}).items()})
+    log(f"完成 · {json.dumps(brief, ensure_ascii=False)} · {summary['secs']}s")
     return 0
 
 
