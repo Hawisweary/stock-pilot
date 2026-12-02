@@ -15,6 +15,12 @@ LOG_DIR.mkdir(exist_ok=True)
 LOG_FORMAT = os.getenv("LOG_FORMAT", "json")  # "json" | "text"
 
 
+# LogRecord 自带的实例属性(args / msg / exc_info 等)。以前用 LogRecord.__dict__(类属性)判断,
+# 这些实例属性全被当成 extra 塞进 JSON:参数里有异常、httpx URL 时序列化失败,
+# 日志模块打出 "--- Logging error ---" / "Message: '...'",这一行 JSON 丢失;msg 也被原始模板覆盖
+_STD_ATTRS = frozenset(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | {"message", "asctime", "taskName"}
+
+
 class JsonFormatter(logging.Formatter):
     """每行一个 JSON 对象，机器可读，Datadog/Loki 兼容。"""
 
@@ -27,11 +33,12 @@ class JsonFormatter(logging.Formatter):
         }
         # extra fields from logger.info("x", extra={...})
         for key, val in record.__dict__.items():
-            if key not in logging.LogRecord.__dict__ and not key.startswith("_"):
+            if key not in _STD_ATTRS and key not in payload and not key.startswith("_"):
                 payload[key] = val
         if record.exc_info:
             payload["exc"] = traceback.format_exception(*record.exc_info)[-1].strip()
-        return json.dumps(payload, ensure_ascii=False)
+        # extra 里有不能序列化的对象时转成字符串，不让整行日志丢掉
+        return json.dumps(payload, ensure_ascii=False, default=str)
 
 
 def _make_handler(path: Path, level: int) -> RotatingFileHandler:

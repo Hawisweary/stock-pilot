@@ -44,7 +44,8 @@ jobs:
             tests/test_p15_fundflow_5d.py \
             tests/test_p15_quotes_partial.py \
             tests/test_p15_jump_causal.py \
-            tests/test_vol_temperature.py
+            tests/test_vol_temperature.py \
+            tests/test_p15_json_logger.py
 
   frontend:
     runs-on: ubuntu-latest
