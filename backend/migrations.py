@@ -1298,6 +1298,11 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX IF NOT EXISTS idx_jump_lambda_date
             ON jump_lambda_walkforward(trade_date DESC);
     """),
+    (64, """
+        -- D21 第 0 步:新闻 / 公告存完整发布时间(北京时间 YYYY-MM-DD HH:MM:SS;源只给日期时为 NULL)
+        ALTER TABLE stock_news ADD COLUMN pub_time TEXT;
+        ALTER TABLE stock_announcements ADD COLUMN pub_time TEXT
+    """),
 ]
 
 
@@ -1475,6 +1480,10 @@ def run_migrations(conn: sqlite3.Connection) -> int:
                 except sqlite3.OperationalError as e:
                     if "already exists" not in str(e).lower():
                         raise
+        elif version == 64:
+            # 表可能还不存在(新库),存在且缺列才加
+            _safe_add_column(conn, "stock_news", "pub_time", "pub_time TEXT")
+            _safe_add_column(conn, "stock_announcements", "pub_time", "pub_time TEXT")
         elif version == 26:
             for col, ddl in [
                 ("quality_score", "quality_score REAL"),

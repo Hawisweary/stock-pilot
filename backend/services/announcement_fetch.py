@@ -7,6 +7,7 @@ from typing import Optional
 from config import DB_PATH
 from services.data_processor import normalize_code
 from services.http_client import get, post
+from services.pub_time import CN_TZ, ensure_pub_time_column, normalize_pub_time
 
 
 def ensure_announcements_table(conn: sqlite3.Connection) -> None:
@@ -21,9 +22,11 @@ def ensure_announcements_table(conn: sqlite3.Connection) -> None:
             pdf_url TEXT DEFAULT '',
             source TEXT DEFAULT 'eastmoney',
             art_code TEXT DEFAULT '',
+            pub_time TEXT,
             UNIQUE(stock_id, art_code)
         )"""
     )
+    ensure_pub_time_column(conn, "stock_announcements")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_ann_stock_date ON stock_announcements(stock_id, pub_date DESC)"
     )
@@ -59,6 +62,8 @@ def fetch_announcements_eastmoney(code: str, limit: int = 30) -> list[dict]:
         if not title:
             continue
         pub_date = str(item.get("notice_date") or "")[:10]
+        # notice_date 是归属日(盘后发布算次日,时间恒为 00:00:00);真实发布时刻在 display_time
+        pub_time = normalize_pub_time(item.get("display_time") or item.get("eiTime"))
         ann_type = ""
         cols = item.get("columns") or []
         if cols:
@@ -69,6 +74,7 @@ def fetch_announcements_eastmoney(code: str, limit: int = 30) -> list[dict]:
                 "title": title,
                 "ann_type": ann_type,
                 "pub_date": pub_date,
+                "pub_time": pub_time,
                 "url": detail_url,
                 "pdf_url": "",
                 "source": "eastmoney",
@@ -114,7 +120,8 @@ def fetch_announcements_cninfo(code: str, limit: int = 30) -> list[dict]:
             try:
                 from datetime import datetime
 
-                pub_date = datetime.fromtimestamp(int(ts) / 1000).strftime("%Y-%m-%d")
+                # 按北京时间换算(不依赖进程时区;巨潮时间戳是北京 00:00)
+                pub_date = datetime.fromtimestamp(int(ts) / 1000, CN_TZ).strftime("%Y-%m-%d")
             except Exception:
                 pub_date = str(ts)[:10]
         adjunct = str(a.get("adjunctUrl") or "")
@@ -125,6 +132,7 @@ def fetch_announcements_cninfo(code: str, limit: int = 30) -> list[dict]:
                 "title": title,
                 "ann_type": str(a.get("announcementType") or ""),
                 "pub_date": pub_date,
+                "pub_time": normalize_pub_time(ts),  # 巨潮只到日期,通常为 None
                 "url": pdf_url or f"https://www.cninfo.com.cn/new/disclosure/detail?stockCode={code}",
                 "pdf_url": pdf_url,
                 "source": "cninfo",
@@ -151,12 +159,13 @@ def fetch_announcements_for_stock(code: str, limit: int = 30) -> list[dict]:
 def _insert_announcements(conn: sqlite3.Connection, stock_id: int, articles: list[dict]) -> int:
     """写入一只股票的公告,返回新增条数。不 commit(由调用方决定提交时机)。"""
     added = 0
+    ensure_pub_time_column(conn, "stock_announcements")
     for a in articles or []:
         art_code = a.get("art_code") or a["title"][:40]
         cur = conn.execute(
             """INSERT OR IGNORE INTO stock_announcements
-               (stock_id, title, ann_type, pub_date, url, pdf_url, source, art_code)
-               VALUES (?,?,?,?,?,?,?,?)""",
+               (stock_id, title, ann_type, pub_date, url, pdf_url, source, art_code, pub_time)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
             (
                 stock_id,
                 a["title"][:300],
@@ -166,10 +175,17 @@ def _insert_announcements(conn: sqlite3.Connection, stock_id: int, articles: lis
                 a.get("pdf_url", ""),
                 a.get("source", "eastmoney"),
                 art_code,
+                a.get("pub_time"),
             ),
         )
         if cur.rowcount:
             added += 1
+        elif a.get("pub_time"):
+            # 已有的行(上线前入库)重抓到时补上发布时间;不算新增
+            conn.execute(
+                "UPDATE stock_announcements SET pub_time=? WHERE stock_id=? AND art_code=? AND pub_time IS NULL",
+                (a["pub_time"], stock_id, art_code),
+            )
     return added
 
 

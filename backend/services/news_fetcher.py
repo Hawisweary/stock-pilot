@@ -4,6 +4,7 @@ import json
 from services.llm_client import chat_completion, is_llm_available
 
 from config import DB_PATH, DEFAULT_SCORE
+from services.pub_time import ensure_pub_time_column, normalize_pub_time
 
 _KEYWORD_POSITIVE = (
     "增长", "盈利", "突破", "中标", "回购", "增持", "利好", "创新高", "超预期",
@@ -20,26 +21,42 @@ def _insert_news_rows(stock_id: int, articles: list[dict]) -> int:
         return 0
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        ensure_pub_time_column(conn, "stock_news")
+    except sqlite3.Error:
+        pass
     added = 0
     for a in articles:
         title = str(a.get("title", ""))[:200]
         if not title:
             continue
+        raw = a.get("pub_date", a.get("time", ""))
+        pub_date = str(raw)[:10]
+        pub_time = a.get("pub_time")
+        if not isinstance(pub_time, str) or not pub_time:  # akshare 行里可能是 NaN
+            pub_time = normalize_pub_time(raw)
         try:
             cur = conn.execute(
-                """INSERT OR IGNORE INTO stock_news (stock_id, title, content, source, pub_date, url)
-                   VALUES (?,?,?,?,?,?)""",
+                """INSERT OR IGNORE INTO stock_news (stock_id, title, content, source, pub_date, url, pub_time)
+                   VALUES (?,?,?,?,?,?,?)""",
                 (
                     stock_id,
                     title,
                     str(a.get("content", ""))[:500],
                     str(a.get("source", "")),
-                    str(a.get("pub_date", a.get("time", "")))[:10],
+                    pub_date,
                     str(a.get("url", "")),
+                    pub_time,
                 ),
             )
             if cur.rowcount:
                 added += 1
+            elif pub_time:
+                # 上线前入库的同一条新闻,重抓到时补上发布时间;不算新增
+                conn.execute(
+                    "UPDATE stock_news SET pub_time=? WHERE stock_id=? AND title=? AND pub_date=? AND pub_time IS NULL",
+                    (pub_time, stock_id, title, pub_date),
+                )
         except Exception:
             pass
     conn.commit()
@@ -55,11 +72,13 @@ def _fetch_news_articles(code: str, limit: int = 10) -> list[dict]:
         from services.data_sources import eastmoney_stock_news
 
         for a in eastmoney_stock_news(code, page_size=limit):
+            raw = a.get("pub_date", a.get("time", ""))
             articles.append(
                 {
                     "title": a.get("title", ""),
                     "content": a.get("content", ""),
-                    "pub_date": str(a.get("pub_date", a.get("time", "")))[:10],
+                    "pub_date": str(raw)[:10],
+                    "pub_time": normalize_pub_time(raw),
                     "source": a.get("source", "eastmoney"),
                     "url": a.get("url", ""),
                 }
@@ -83,6 +102,7 @@ def _fetch_news_articles(code: str, limit: int = 10) -> list[dict]:
                 }
                 df = df.rename(columns={k: v for k, v in col_map.items() if k in df.columns})
                 if "pub_date" in df.columns:
+                    df["pub_time"] = df["pub_date"].map(normalize_pub_time)
                     df["pub_date"] = df["pub_date"].astype(str).str[:10]
                 for _, row in df.head(limit).iterrows():
                     articles.append(dict(row))
