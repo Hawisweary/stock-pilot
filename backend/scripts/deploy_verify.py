@@ -5,6 +5,8 @@
   cd backend && ../venv-quant/bin/python scripts/deploy_verify.py --stage post      # 重启后
   cd backend && ../venv-quant/bin/python scripts/deploy_verify.py --stage evening   # 开盘任务之后(北京 09:35 后)
   cd backend && ../venv-quant/bin/python scripts/deploy_verify.py --stage nextday   # 每日任务之后(北京 15:30 后)
+  cd backend && ../venv-quant/bin/python scripts/deploy_verify.py --stage pubtime   # 新闻 / 公告发布时间(迁移 v64)
+  cd backend && ../venv-quant/bin/python scripts/deploy_verify.py --stage jump      # Jump 标签回填写入 + 矩阵重建之后
 
 只用只读连接打开数据库,只发 GET 请求,不改任何东西。退出码:有 FAIL 为 1,否则 0。
 """
@@ -245,12 +247,58 @@ def stage_nextday() -> None:
         check(".pids/backend.log", None, "不存在")
 
 
+def stage_pubtime() -> None:
+    """D21 第 0 步:迁移 v64 已执行、两张表有 pub_time;夜间任务之后应陆续有带时间的新行。"""
+    conn = ro()
+    try:
+        v = conn.execute("SELECT version FROM schema_version WHERE id=1").fetchone()
+        check("schema_version >= 64", bool(v) and v[0] >= 64, v[0] if v else None)
+        for tb in ("stock_news", "stock_announcements"):
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({tb})")}
+            check(f"{tb}.pub_time 列", "pub_time" in cols, sorted(cols & {"pub_date", "pub_time"}))
+            if "pub_time" in cols:
+                r = conn.execute(
+                    f"SELECT COUNT(*), MIN(pub_time), MAX(pub_time) FROM {tb} WHERE pub_time IS NOT NULL"
+                ).fetchone()
+                check(f"{tb} 带发布时间的行", None, f"{r[0]} 行,{r[1]} ~ {r[2]}(上线后第一次夜间任务前为 0 属正常)")
+    finally:
+        conn.close()
+
+
+def stage_jump() -> None:
+    """Jump 历史标签回填写入 + 矩阵重建之后:全样本标签不再被读取,矩阵按新标签重建。"""
+    conn = ro()
+    try:
+        dist = conn.execute(
+            "SELECT COALESCE(model_version,''), COUNT(*), MIN(trade_date), MAX(trade_date) "
+            "FROM market_regime_jump_daily GROUP BY 1"
+        ).fetchall()
+        check("Jump 标签分布", None, dist)
+        left = conn.execute(
+            "SELECT COUNT(*) FROM market_regime_jump_daily WHERE model_version='jump_model_v1' AND trade_date >= '2023-10-20'"
+        ).fetchone()[0]
+        check("2023-10-20 以后不再有全样本标签 jump_model_v1", left == 0,
+              f"{left} 行(2023-07-25 至 2023-10-19 约 57 天窗口不足算不出,保留旧行,读取时已排除)")
+        m = conn.execute(
+            "SELECT COUNT(*), MAX(as_of_date) FROM strategy_regime_metrics WHERE source='backtest_jump'"
+        ).fetchone()
+        latest = conn.execute(
+            "SELECT COUNT(*) FROM strategy_regime_metrics WHERE source='backtest_jump' AND as_of_date=?", (m[1],)
+        ).fetchone()[0] if m[1] else 0
+        ltd = conn.execute("SELECT MAX(trade_date) FROM market_regime_jump_daily").fetchone()[0]
+        check("Jump L2 矩阵按最新标签日重建", m[1] == ltd and latest > 0,
+              f"最新 as_of {m[1]}(Jump 最新标签日 {ltd}),该日 {latest} 格")
+    finally:
+        conn.close()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stage", required=True, choices=["pre", "post", "evening", "nextday"])
+    ap.add_argument("--stage", required=True, choices=["pre", "post", "evening", "nextday", "pubtime", "jump"])
     args = ap.parse_args()
     print(f"== deploy_verify {args.stage} · {datetime.now():%Y-%m-%d %H:%M %Z} · 北京 {cn_today()} · db={config.DB_PATH}")
-    {"pre": stage_pre, "post": stage_post, "evening": stage_evening, "nextday": stage_nextday}[args.stage]()
+    {"pre": stage_pre, "post": stage_post, "evening": stage_evening, "nextday": stage_nextday,
+     "pubtime": stage_pubtime, "jump": stage_jump}[args.stage]()
     n_fail = sum(1 for t, _, _ in _results if t == "FAIL")
     n_pass = sum(1 for t, _, _ in _results if t == "PASS")
     print(f"== 汇总:PASS {n_pass} · FAIL {n_fail} · INFO {len(_results) - n_pass - n_fail}")
