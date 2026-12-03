@@ -28,6 +28,8 @@ DB_PATH = os.path.join(DATA_DIR, "afr.db")
 # 缓存/日志类表独立库：API 高频小写入与主库批任务写锁彻底解耦
 CACHE_DB_PATH = os.getenv("AFR_CACHE_DB_PATH", os.path.join(DATA_DIR, "cache.db"))
 US_DB_PATH = os.getenv("AFR_US_DB_PATH", os.path.join(DATA_DIR, "us.db"))  # 美股独立库,避开主库锁竞争
+# ArcticDB 时序库(D7):日线等大表。本地 LMDB 目录;map_size 只是地址空间上限,文件按实际数据增长
+ARCTIC_URI = os.getenv("AFR_ARCTIC_URI", f"lmdb://{os.path.join(DATA_DIR, 'arctic')}?map_size=200GB")
 
 # API
 # AFR_AUTH_ALL=true 或 AFR_API_KEY_REQUIRED=true 均可启用全路径鉴权（GET 也需 Key）

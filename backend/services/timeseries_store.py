@@ -1,4 +1,4 @@
-"""时序存储抽象 — 当前仅 SQLite；DolphinDB 远期实现"""
+"""时序存储抽象 — SQLite(默认)/ ArcticDB(D7,AFR_DATA_ENGINE=arctic)"""
 from __future__ import annotations
 
 import sqlite3
@@ -61,7 +61,60 @@ class SQLiteStore:
         return rows
 
 
+class ArcticStore:
+    """ArcticDB 日线(原始价,与 SQLite stock_daily_quotes 同单位)。名称、stock_id 从 SQLite stocks 表只读查。"""
+
+    def __init__(self, uri: Optional[str] = None, db_path: Optional[str] = None):
+        self.uri = uri
+        self.path = db_path or DB_PATH
+
+    def _stocks(self) -> dict[str, tuple[int, str]]:
+        conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=30)
+        try:
+            return {code: (sid, name) for sid, code, name in conn.execute("SELECT id, code, name FROM stocks")}
+        finally:
+            conn.close()
+
+    def read_bars(
+        self,
+        codes: Optional[List[str]] = None,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        stock_id: Optional[int] = None,
+        limit: Optional[int] = None,
+    ) -> list[dict]:
+        from services import arctic_store as st
+
+        stocks = self._stocks()
+        if stock_id:
+            code = next((c for c, (sid, _) in stocks.items() if sid == stock_id), None)
+            if code is None:
+                return []
+            codes = [code] if not codes else [c for c in codes if c == code]
+            if not codes:
+                return []
+        df = st.read_daily(start=start, end=end, codes=codes, columns=["open", "high", "low", "close", "volume"],
+                           lib=st.get_library(uri=self.uri))
+        if df.empty:
+            return []
+        df = df[df["close"].notna()].reset_index()
+        df["code"] = df["ts_code"].str[:6]
+        df = df[df["code"].isin(stocks)]  # 与 SQLite 版一致:只返回 stocks 表里有的股票
+        df = df.sort_values(["trade_date", "code"], kind="stable")
+        if limit:
+            df = df.head(limit)
+        rows = []
+        for r in df.itertuples(index=False):
+            sid, name = stocks[r.code]
+            rows.append({"code": r.code, "name": name, "trade_date": r.trade_date.strftime("%Y-%m-%d"),
+                         "open": r.open, "high": r.high, "low": r.low, "close": r.close,
+                         "volume": r.volume, "stock_id": sid})
+        return rows
+
+
 def get_timeseries_store() -> TimeSeriesStore:
     if DATA_ENGINE == "dolphindb":
         raise NotImplementedError("DolphinDB 尚未启用，请保持 AFR_DATA_ENGINE=sqlite")
+    if DATA_ENGINE == "arctic":
+        return ArcticStore()
     return SQLiteStore()

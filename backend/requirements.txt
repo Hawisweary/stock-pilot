@@ -19,3 +19,4 @@ requests>=2.31.0
 APScheduler>=3.10.0
 polars>=1.0.0
 pyarrow>=14.0.0
+arcticdb>=7.1,<8  # D7 时序库(日线等大表)
