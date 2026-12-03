@@ -10,6 +10,12 @@
 - 例行写入不保留旧版本(prune);需要复现时打快照(snapshot)。
 - 逐日追加会产生碎片(500 天后单股读取 0.05s → 0.31s),定期 compact(defragment())。
 
+symbol 约定(库 us_market,见 scripts/arctic_import_us.py):
+- daily:open/high/low/close/volume/dividend/split —— 原始成交价(yfinance 的拆股调整已还原)、原始股数、
+  每股现金分红(除息日)、拆股比例(1 = 无)
+- adj_factor:后复权因子(由分红、拆股算出),用法与 A 股相同
+- universe / instruments:标普 500 成分区间、每只股票的数据来源和覆盖情况(普通表)
+
 symbol 约定(库 cn_market):
 - daily:open/high/low/close/pre_close/change/change_pct/volume(股)/amount(元)
   —— 与 SQLite stock_daily_quotes 同名同单位(Tushare vol 手 ×100、amount 千元 ×1000)
@@ -30,6 +36,7 @@ import pandas as pd
 import config
 
 LIB_CN = "cn_market"
+LIB_US = "us_market"  # 美股(D1):索引同样是 (trade_date, ts_code),ts_code 为 instrument 代码(如 AAPL、BRK.B)
 DAILY, ADJ, BASIC = "daily", "adj_factor", "daily_basic"
 INDEX = ["trade_date", "ts_code"]
 PRICE_COLS = ("open", "high", "low", "close", "pre_close")
@@ -175,6 +182,12 @@ def _ts(d) -> Optional[pd.Timestamp]:
     return None if d is None else pd.Timestamp(d)
 
 
+def _lib_codes(lib, codes: Iterable[str]) -> list[str]:
+    if getattr(lib, "name", LIB_CN) == LIB_CN:
+        return to_ts_codes(codes)
+    return [str(c).strip().upper() for c in codes]
+
+
 def to_ts_codes(codes: Iterable[str]) -> list[str]:
     """6 位代码 → ts_code。已带后缀的原样返回。"""
     out = []
@@ -193,7 +206,7 @@ def to_ts_codes(codes: Iterable[str]) -> list[str]:
 
 def read_panel(symbol: str, start=None, end=None, codes: Optional[Iterable[str]] = None,
                columns: Optional[list[str]] = None, lib=None, as_of: Optional[str] = None) -> pd.DataFrame:
-    """读 (trade_date, ts_code) 面板。codes 可传 6 位代码或 ts_code;as_of 为快照名。"""
+    """读 (trade_date, ts_code) 面板。A 股 codes 可传 6 位代码或 ts_code,美股传 instrument 代码;as_of 为快照名。"""
     lib = lib or get_library()
     if not lib.has_symbol(symbol, as_of=as_of):
         return pd.DataFrame()
@@ -202,7 +215,7 @@ def read_panel(symbol: str, start=None, end=None, codes: Optional[Iterable[str]]
         from arcticdb import QueryBuilder
 
         qb = QueryBuilder()
-        qb = qb[qb["ts_code"].isin(to_ts_codes(codes))]
+        qb = qb[qb["ts_code"].isin(_lib_codes(lib, codes))]
     dr = (_ts(start), _ts(end)) if (start or end) else None
     return lib.read(symbol, date_range=dr, columns=columns, query_builder=qb, as_of=as_of).data
 

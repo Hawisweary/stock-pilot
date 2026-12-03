@@ -4,6 +4,8 @@
   cd backend && ../venv-quant/bin/python scripts/stage3_download_us.py --sets sp500        # 历史成分 + 与 Wikipedia 对账
   cd backend && ../venv-quant/bin/python scripts/stage3_download_us.py --sets us_prices    # yfinance 日线(在市 + 调出但仍交易的)
   cd backend && ../venv-quant/bin/python scripts/stage3_download_us.py --sets us_tiingo    # yfinance 拿不到的退市股,Tiingo 补
+  cd backend && ../venv-quant/bin/python scripts/stage3_download_us.py --sets us_extra     # 调出后才改代码的新代码(yfinance)
+  cd backend && ../venv-quant/bin/python scripts/stage3_download_us.py --sets us_tiingo_fix  # 按导入结果,缺数据的再用 Tiingo 补
   cd backend && ../venv-quant/bin/python scripts/stage3_download_us.py --check             # 只读盘点
 
 输出 data/staging/us/:
@@ -236,6 +238,39 @@ def download_yf(out: Path, respect: bool, batch: int = 40, limit: int | None = N
     return {"tickers": len(tickers), "written": got, "missing": len(missing)}
 
 
+def download_extra(out: Path, respect: bool) -> dict:
+    """调出标普后才改代码的公司(如 GPS → GAP):新代码不在成分里,上面没下载。名单见 services/us_universe.RENAMES。"""
+    import warnings
+
+    import pandas as pd
+    import yfinance as yf
+
+    from services import us_universe as uu
+
+    warnings.filterwarnings("ignore")
+    u = uu.build_universe(pd.read_csv(out / "sp500" / "components.csv"))
+    d = out / "prices_yf"
+    want = [yf_symbol(t) for t in uu.rename_successors_outside(u)]
+    todo = [t for t in want if not (d / f"{t}.parquet").exists()]
+    log(f"[改名新代码] {len(want)} 个:{want};待下载 {todo}")
+    got, missing = [], []
+    for t in todo:
+        wait_scheduler(respect)
+        sub = yf.download(t, start=PRICE_START, progress=False, auto_adjust=False, actions=True)
+        if sub is None or sub.dropna(how="all").empty:
+            missing.append(t)
+            continue
+        if getattr(sub.columns, "nlevels", 1) > 1:
+            sub.columns = sub.columns.get_level_values(0)
+        sub = sub.dropna(how="all").reset_index().rename(columns=str)
+        sub.insert(0, "ticker", t)
+        write_parquet(sub, d / f"{t}.parquet")
+        got.append(f"{t}({sub['Date'].min():%Y-%m-%d}~{sub['Date'].max():%Y-%m-%d})")
+        time.sleep(0.5)
+    log(f"[改名新代码] 新写 {got} · 无数据 {missing}")
+    return {"want": len(want), "written": len(got), "missing": missing}
+
+
 # ── Tiingo 退市股 ────────────────────────────────────────────────────
 
 
@@ -327,6 +362,76 @@ def download_tiingo(out: Path, respect: bool, per_hour: int, limit: int | None =
             "no_record": len(plan["no_record"]), "recycled": len(plan["recycled"])}
 
 
+def download_tiingo_fix(out: Path, respect: bool, per_hour: int, limit: int | None = None) -> dict:
+    """按 arctic_import_us 的拼接规则,仍无数据 / 不完整的股票,用它名下各代码去 Tiingo 补。
+
+    主要是 yfinance 文件其实属于复用同一代码的另一家公司(如 ADT、STI)或只剩一两行(如 AVB、EA)的,
+    第一轮 Tiingo 计划只看了 yfinance 完全没数据的代码,漏掉了它们。只请求 Tiingo 代码表里日期和在册区间重叠的。
+    """
+    import pandas as pd
+    import requests
+    from dotenv import dotenv_values
+
+    from scripts.arctic_import_us import build
+    from services import us_universe as uu
+
+    token = os.getenv("TIINGO_TOKEN") or dotenv_values(Path(config.BASE_DIR) / ".env").get("TIINGO_TOKEN")
+    if not token:
+        raise RuntimeError("没有 TIINGO_TOKEN")
+    b = build(out)
+    inst = b["instruments"]
+    gaps = inst[inst["status"].isin(["none", "partial"])]
+    wins = uu.ticker_windows(b["universe"].replace({"end": {"": None}}))
+    tt = tiingo_tickers()
+    tt["ticker"] = tt["ticker"].astype(str).str.upper()
+    d = out / "prices_tiingo"
+    todo, skipped = [], []
+    for r in gaps.itertuples():
+        g = b["universe"][b["universe"]["instrument"] == r.instrument]
+        lo = max(g["start"].min(), uu.SINCE)
+        hi = g["end"].max() if (g["end"] != "").all() else date.today().isoformat()
+        for t, _ in wins.get(r.instrument, []):
+            y = yf_symbol(t)
+            if (d / f"{y}.parquet").exists() or any(x["ticker"] == y for x in todo):
+                continue
+            rec = tt[tt["ticker"] == y]
+            ok = ((pd.to_datetime(rec["startDate"], errors="coerce").dt.strftime("%Y-%m-%d") <= hi)
+                  & (pd.to_datetime(rec["endDate"], errors="coerce").dt.strftime("%Y-%m-%d") >= lo)).any()
+            (todo if ok else skipped).append({"ticker": y, "instrument": r.instrument, "member": [lo, hi]})
+    log(f"[Tiingo 补缺] 无数据 / 不完整 {len(gaps)} 只;待请求 {len(todo)} 个代码:{[x['ticker'] for x in todo]};"
+        f"Tiingo 代码表无重叠记录 {len(skipped)} 个:{[x['ticker'] for x in skipped]}")
+    todo = todo[:limit]
+    interval = 3600 / max(1, per_hour)
+    hdr = {"Authorization": f"Token {token}", "Content-Type": "application/json", "User-Agent": UA}
+    got, failed = [], []
+    for i, p in enumerate(todo, 1):
+        wait_scheduler(respect)
+        t0 = time.time()
+        try:
+            r = requests.get(f"https://api.tiingo.com/tiingo/daily/{p['ticker']}/prices", headers=hdr,
+                             params={"startDate": PRICE_START, "format": "json"}, timeout=60)
+            if r.status_code == 429:
+                log("· Tiingo 限额,等 1 小时")
+                time.sleep(3600)
+                continue
+            r.raise_for_status()
+            rows = r.json()
+        except Exception as e:  # noqa: BLE001
+            failed.append({"ticker": p["ticker"], "error": str(e)[:100]})
+            rows = []
+        if rows:
+            df = pd.DataFrame(rows)
+            df.insert(0, "ticker", p["ticker"])
+            write_parquet(df, d / f"{p['ticker']}.parquet")
+            got.append(f"{p['ticker']}({str(df['date'].min())[:10]}~{str(df['date'].max())[:10]})")
+        log(f"[Tiingo 补缺] {i}/{len(todo)} · 新写 {len(got)} · 失败 {len(failed)}")
+        time.sleep(max(0.0, interval - (time.time() - t0)))
+    res = {"gaps": len(gaps), "requested": len(todo), "written": got, "failed": failed,
+           "no_overlap": [x["ticker"] for x in skipped]}
+    (out / "tiingo_fix_result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}
+
+
 # ── 盘点(只读) ───────────────────────────────────────────────────────
 
 
@@ -358,7 +463,7 @@ def check(out: Path) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sets", default="sp500,us_prices", help="逗号分隔:sp500, us_prices, us_tiingo")
+    ap.add_argument("--sets", default="sp500,us_prices", help="逗号分隔:sp500, us_prices, us_tiingo, us_extra, us_tiingo_fix")
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--tiingo-per-hour", type=int, default=30)
@@ -377,8 +482,12 @@ def main() -> int:
         res["sp500"] = download_sp500(out)
     if "us_prices" in sets:
         res["us_prices"] = download_yf(out, respect, limit=args.limit)
+    if "us_extra" in sets:
+        res["us_extra"] = download_extra(out, respect)
     if "us_tiingo" in sets:
         res["us_tiingo"] = download_tiingo(out, respect, args.tiingo_per_hour, limit=args.limit)
+    if "us_tiingo_fix" in sets:
+        res["us_tiingo_fix"] = download_tiingo_fix(out, respect, args.tiingo_per_hour, limit=args.limit)
     res["secs"] = round(time.time() - t0)
     (out / f"manifest_{'_'.join(sets)}.json").write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
     log(f"完成 · {json.dumps(res, ensure_ascii=False)}")

@@ -51,6 +51,7 @@ jobs:
             tests/test_stage3_download_us.py \
             tests/test_deploy_verify_weekly.py \
             tests/test_arctic_store.py \
+            tests/test_us_universe.py \
             tests/test_factor_backfill_batch.py
 
   frontend:

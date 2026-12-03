@@ -1,0 +1,189 @@
+"""美股研究池(D1):成分区间、改名归并、代码复用、拼接原始文件、原始价还原、复权、写 ArcticDB。不联网。"""
+from __future__ import annotations
+
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import scripts.arctic_import_us as imp  # noqa: E402
+from services import arctic_store as st  # noqa: E402
+from services import us_universe as uu  # noqa: E402
+
+# fja 风格:每次成分变动一行
+COMPONENTS = pd.DataFrame({
+    "date": ["2015-06-01", "2016-03-01", "2017-05-01", "2018-02-01", "2019-01-02"],
+    "tickers": [
+        "AAA,OLD,IR,ZZZ,FX",
+        "AAA,OLD,IR,ZZZ,FX",
+        "AAA,NEW,IR,ZZZ,FX",       # OLD → NEW 改名
+        "AAA,NEW,IR,TT,FX",        # ZZZ 调出;老 IR 改名 TT、新 IR 同日接手代码(IR 不断)
+        "AAA,NEW,IR,TT,FX,QQQ",
+    ],
+})
+
+
+@pytest.fixture
+def rules(monkeypatch):
+    monkeypatch.setattr(uu, "RENAMES", [("OLD", "NEW", "2017-05-01"), ("ZZZ", "ZNEW", "2019-06-01"),
+                                        ("FX", "FY", "2018-06-01"), ("FY", "FX", "2018-09-01")])
+    monkeypatch.setattr(uu, "IDENTITY_RULES", [("IR", "2018-02-01", "TT"), ("AAA", "2016-06-01", "AAA@X")])
+    monkeypatch.setattr(uu, "POST_FJA_CHANGES", [("2019-03-01", "BBB", "QQQ")])
+    monkeypatch.setattr(uu, "DATA_TICKERS", {"AAA@X": ["AXX"]})
+
+
+def test_member_intervals_end_is_day_before_next_row():
+    m = uu.member_intervals(COMPONENTS, since="2015-01-01")
+    z = m[m.ticker == "ZZZ"].iloc[0]
+    assert (z.start, z.end) == ("2015-06-01", "2018-01-31")
+    assert m[m.ticker == "AAA"].iloc[0].end is None
+
+
+def test_resolve_chain_cycle_and_rules(rules):
+    assert uu.resolve("OLD", "2015-06-01") == "NEW"
+    assert uu.resolve("FX", "2015-06-01") == "FX"     # FX → FY → FX(同一家公司改回原代码)
+    assert uu.resolve("FY", "2018-06-01") == "FX"
+    assert uu.resolve("IR", "2015-06-01") == "TT"
+    assert uu.resolve("IR", "2018-02-01") == "IR"
+    assert uu.resolve("ZZZ", "2015-06-01") == "ZNEW"  # 调出后才改代码
+
+
+def test_build_universe(rules):
+    u = uu.build_universe(COMPONENTS, since="2015-01-01")
+    row = {i: r for i, r in zip(u.instrument, u.itertuples())}
+    assert row["NEW"].member_ticker == "OLD,NEW" and row["NEW"].start == "2015-06-01" and row["NEW"].end is None
+    assert row["TT"].member_ticker == "IR,TT" and row["TT"].start == "2015-06-01"
+    assert row["IR"].start == "2018-02-01"
+    assert (row["AAA@X"].start, row["AAA@X"].end) == ("2015-06-01", "2016-05-31")   # 按复用日切开
+    assert row["AAA"].start == "2016-06-01"
+    assert row["QQQ"].end == "2019-02-28" and row["BBB"].start == "2019-03-01"       # fja 之后的变动
+    assert uu.rename_successors_outside(u) == ["FY", "ZNEW"]
+    assert uu.members_on(u, "2019-03-01") == ["AAA", "BBB", "FX", "IR", "NEW", "TT"]
+    w = uu.ticker_windows(u)
+    assert w["NEW"] == [("NEW", None), ("OLD", "2017-04-30")]
+    assert w["TT"] == [("TT", None)]                 # 归过来的老 IR 不用(现在的 IR 是另一家)
+    assert w["AAA@X"] == [("AXX", None)]
+    assert w["FX"] == [("FX", None)]
+
+
+def test_post_fja_remove_unknown(rules, monkeypatch):
+    monkeypatch.setattr(uu, "POST_FJA_CHANGES", [("2019-03-01", None, "NOPE")])
+    with pytest.raises(ValueError):
+        uu.build_universe(COMPONENTS, since="2015-01-01")
+
+
+# ── 原始文件 → ArcticDB ──────────────────────────────────────────────
+
+
+def _yf(dates, close, splits=None, divs=None):
+    """造一份 yfinance 文件:close 传原始成交价,这里按之后的拆股调整成 yfinance 的样子。"""
+    n = len(dates)
+    sp = np.ones(n) if splits is None else np.asarray(splits, float)
+    dv = np.zeros(n) if divs is None else np.asarray(divs, float)
+    fut = np.cumprod(sp[::-1])[::-1] / sp
+    raw = np.asarray(close, float)
+    adjc = raw / fut
+    # Yahoo 复权收盘:按之后的分红乘 (1 − 分红/前收)
+    mult = np.ones(n)
+    for i in range(1, n):
+        if dv[i] > 0:
+            mult[:i] *= 1 - dv[i] / raw[i - 1]
+    return pd.DataFrame({"ticker": "X", "Date": pd.to_datetime(dates), "Open": adjc, "High": adjc * 1.01,
+                         "Low": adjc * 0.99, "Close": adjc, "Adj Close": adjc * mult, "Volume": 1000.0 * fut,
+                         "Dividends": dv / fut, "Stock Splits": np.where(sp == 1, 0.0, sp)})
+
+
+def _tiingo(dates, close):
+    c = np.asarray(close, float)
+    return pd.DataFrame({"ticker": "X", "date": [f"{d}T00:00:00.000Z" for d in dates], "open": c, "high": c,
+                         "low": c, "close": c, "volume": 500.0, "adjClose": c, "adjOpen": c, "adjHigh": c,
+                         "adjLow": c, "adjVolume": 500.0, "divCash": 0.0, "splitFactor": 1.0})
+
+
+@pytest.fixture
+def staging(tmp_path, rules):
+    s = tmp_path / "us"
+    (s / "sp500").mkdir(parents=True)
+    COMPONENTS.to_csv(s / "sp500" / "components.csv", index=False)
+    (s / "prices_yf").mkdir()
+    (s / "prices_tiingo").mkdir()
+    days = pd.bdate_range("2015-06-01", "2019-06-28")
+    ds = [f"{d:%Y-%m-%d}" for d in days]
+    n = len(ds)
+    base = np.linspace(100, 120, n)
+    # AAA:一次 2:1 拆股 + 一次分红
+    sp = np.ones(n)
+    sp[300] = 2.0
+    raw = base.copy()
+    raw[300:] /= 2
+    dv = np.zeros(n)
+    dv[500] = 1.0
+    _yf(ds, raw, sp, dv).to_parquet(s / "prices_yf" / "AAA.parquet")
+    # NEW 的 yfinance 只从改名日开始;旧代码 OLD 在 Tiingo 有改名前的历史,还多出改名后别家复用的数据
+    cut = ds.index("2017-05-01")
+    _yf(ds[cut:], base[cut:]).to_parquet(s / "prices_yf" / "NEW.parquet")
+    _tiingo(ds[:cut] + ds[cut + 50:], np.r_[base[:cut], base[cut + 50:] * 3]).to_parquet(s / "prices_tiingo" / "OLD.parquet")
+    # IR:yfinance 的 IR 是 2018 年起的新公司;TT 的 yfinance 有全部历史
+    _yf(ds, base).to_parquet(s / "prices_yf" / "TT.parquet")
+    _yf(ds[ds.index("2017-01-03"):], base[ds.index("2017-01-03"):] / 2).to_parquet(s / "prices_yf" / "IR.parquet")
+    # ZZZ:yfinance 文件是复用代码的别家(2019 年才有)→ 不重叠,丢弃;改名后的 ZNEW 有全部历史
+    _yf(ds[-60:], base[-60:]).to_parquet(s / "prices_yf" / "ZZZ.parquet")
+    _yf(ds, base).to_parquet(s / "prices_yf" / "ZNEW.parquet")
+    _yf(ds, base).to_parquet(s / "prices_yf" / "FX.parquet")
+    bad = _yf(ds, base)
+    bad.loc[5, "Close"] = 1e8   # 坏行
+    bad.to_parquet(s / "prices_yf" / "QQQ.parquet")
+    _yf(ds[-90:], base[-90:]).to_parquet(s / "prices_yf" / "BBB.parquet")
+    _tiingo(ds[:200], base[:200]).to_parquet(s / "prices_tiingo" / "AXX.parquet")
+    return s
+
+
+def test_build_and_write(staging):
+    b = imp.build(staging)
+    inst = b["instruments"].set_index("instrument")
+    assert inst.loc["NEW", "status"] == "full"
+    assert inst.loc["NEW", "sources"] == "tiingo:OLD,yf:NEW"
+    assert "丢弃" not in inst.loc["NEW", "notes"]   # 改名后的 OLD 数据在窗口外,直接截掉
+    sp = imp.json.loads(inst.loc["NEW", "splices"])
+    assert len(sp) == 1 and abs(sp[0]["ratio"] - 1) < 0.01
+    assert inst.loc["ZNEW", "status"] == "full" and "yf:ZZZ" not in inst.loc["ZNEW", "sources"]
+    assert "丢弃和在册区间不重叠的数据段" in inst.loc["ZNEW", "notes"]
+    assert inst.loc["TT", "sources"] == "yf:TT"
+    assert "去掉坏行 1" in inst.loc["QQQ", "notes"]
+    assert inst.loc["AAA@X", "sources"] == "tiingo:AXX"
+    assert inst.loc["BBB", "status"] == "full"
+
+    d = b["daily"]
+    aaa = d.xs("AAA", level="ts_code")
+    assert aaa["close"].iloc[0] == pytest.approx(100.0)            # 原始价还原
+    assert aaa["split"].iloc[300] == 2.0
+    assert aaa["volume"].iloc[0] == pytest.approx(1000.0)          # 量还原成当时股数
+    assert aaa["dividend"].iloc[500] == pytest.approx(1.0)
+
+    rec = imp.reconcile_adj(b["adj"], d)
+    assert rec["over_tol"] == 0
+
+    lib = st.get_library(st.LIB_US, uri="mem://us_test")
+    imp.write(b, lib, uri="mem://us_test", snapshot_name="s1")
+    assert imp.check(lib) == 0
+    hfq = st.read_daily(codes=["aaa"], adjust="hfq", lib=lib)
+    r = hfq["close"].pct_change()
+    assert abs(r.iloc[300]) < 0.01                                 # 拆股日后复权价连续
+    assert "s1" in lib.list_snapshots()
+
+
+def test_load_yf_raw_roundtrip(tmp_path):
+    ds = [f"{d:%Y-%m-%d}" for d in pd.bdate_range("2020-01-01", periods=10)]
+    raw = np.array([400, 404, 408, 102, 103, 104, 105, 106, 107, 108.0])
+    sp = np.ones(10)
+    sp[3] = 4
+    p = tmp_path / "x.parquet"
+    _yf(ds, raw, sp).to_parquet(p)
+    d = imp.load_yf(p)
+    assert np.allclose(d["close"].to_numpy(), raw)
+    f = imp.adj_factor(d)
+    assert f.iloc[3] == pytest.approx(4.0)
