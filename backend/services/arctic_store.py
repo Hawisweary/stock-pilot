@@ -21,6 +21,8 @@ symbol 约定(库 cn_market):
   —— 与 SQLite stock_daily_quotes 同名同单位(Tushare vol 手 ×100、amount 千元 ×1000)
 - adj_factor:adj_factor(Tushare 原值;停牌日也有)
 - daily_basic:Tushare daily_basic 原字段名和单位(去掉与 daily 重复的 close)
+- sw_classify / sw_member / index_weight / namechange:申万行业、行业成员区间、指数月度成分权重、
+  名称区间(含 ST)—— 写入和查询见 services/cn_reference.py、scripts/arctic_import_ref.py(P9 / P10)
 """
 from __future__ import annotations
 
