@@ -7,6 +7,7 @@
   cd backend && ../venv-quant/bin/python scripts/deploy_verify.py --stage nextday   # 每日任务之后(北京 15:30 后)
   cd backend && ../venv-quant/bin/python scripts/deploy_verify.py --stage pubtime   # 新闻 / 公告发布时间(迁移 v64)
   cd backend && ../venv-quant/bin/python scripts/deploy_verify.py --stage jump      # Jump 标签回填写入 + 矩阵重建之后
+  cd backend && ../venv-quant/bin/python scripts/deploy_verify.py --stage weekly    # 周度任务(北京周日 03:00 起)进行中 / 结束后
 
 只用只读连接打开数据库,只发 GET 请求,不改任何东西。退出码:有 FAIL 为 1,否则 0。
 """
@@ -292,13 +293,121 @@ def stage_jump() -> None:
         conn.close()
 
 
+WEEKLY_PRE = ["prune_logs", "earnings_alerts", "disclosure_dates", "us_etf_profile"]
+WEEKLY_EXTRA = ["lhb_recent", "etf_pool", "etf_flow", "etf_valuation", "etf_score", "astock_health"]
+WEEKLY_MAIN = ["macro", "regime_pipeline", "stock_fund_flow", "v5_metrics", "impute_v5", "data_quality",
+               "volatility_forecast", "eps_revision", "risk_flags", "policy_v5", "mood_v5", "v5_scores",
+               "tushare_events"]
+
+
+def parse_job_log(path: Path) -> dict:
+    """解析 JobLog 分步日志(时间为北京时间):每步开始时刻、用时、成败;Tushare 子项用时;是否结束。"""
+    import re
+
+    steps: dict[str, dict] = {}
+    subs: dict[str, dict] = {}
+    out = {"start": None, "end": None, "end_line": None, "steps": steps, "subs": subs, "last_line": None}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.match(r"(\d\d:\d\d:\d\d)\s+(.*)$", line)
+        if not m:
+            continue
+        t, text = m.groups()
+        out["last_line"] = line
+        if "weekly 开始" in text:  # 同一天重跑:以最后一次为准
+            steps.clear(); subs.clear(); out.update(start=t, end=None, end_line=None)
+        elif "weekly 结束" in text:
+            out.update(end=t, end_line=text.strip("═ "))
+        elif (r := re.match(r"▶ (\S+) 开始", text)):
+            steps[r.group(1)] = {"start": t, "secs": None, "ok": None}
+        elif (r := re.match(r"([✓✗]) (\S+) (\d+)s ?(.*)", text)):
+            d = steps.setdefault(r.group(2), {"start": None})
+            d.update(secs=int(r.group(3)), ok=r.group(1) == "✓", detail=r.group(4)[:120])
+        elif (r := re.match(r"· tushare (\S+) 开始", text)):
+            subs[r.group(1)] = {"start": t, "secs": None}
+        elif (r := re.match(r"· tushare (\S+) (\d+)s ?(.*)", text)):
+            subs.setdefault(r.group(1), {"start": None}).update(secs=int(r.group(2)), detail=r.group(3)[:100])
+    return out
+
+
+def stage_weekly(day: str | None = None) -> None:
+    """P15 周度任务:分步用时(给 12/12 第三批逐股提速用)、龙虎榜一步 1 分钟内、ETF 四步和接口巡检跑到、状态。
+
+    进行中也可以跑:没结束时只报告到哪一步,不因后面的步骤没跑判 FAIL。
+    """
+    day = day or cn_today()
+    path = ROOT / "data" / "logs" / f"weekly_{day.replace('-', '')}.log"
+    if not path.exists():
+        check("周度分步日志", False, f"{path} 不存在(北京 {day} 03:00 后应生成)")
+        return
+    lg = parse_job_log(path)
+    st = lg["steps"]
+    done = lg["end"] is not None
+    check("周度分步日志", lg["start"] is not None, f"{path.name} · 北京 {lg['start']} 开始 · "
+          + (f"{lg['end']} 结束({lg['end_line']})" if done else f"进行中,最后一行:{lg['last_line']}"))
+    running = [k for k, v in st.items() if v.get("secs") is None]
+    if running:
+        check("正在跑的步骤", None, f"{running[-1]}(北京 {st[running[-1]]['start']} 开始)")
+    for group, names in (("前置", WEEKLY_PRE), ("轻量", WEEKLY_EXTRA), ("V5 主流程", WEEKLY_MAIN)):
+        cells = []
+        for n in names:
+            v = st.get(n)
+            cells.append(f"{n}=未到" if v is None else f"{n}=跑中" if v.get("secs") is None
+                         else f"{n}={'✓' if v['ok'] else '✗'}{v['secs']}s")
+        check(f"用时 · {group}", None, " ".join(cells))
+    if lg["subs"]:
+        check("用时 · Tushare 事件子项", None, " ".join(
+            f"{k}={'跑中' if v.get('secs') is None else str(v['secs']) + 's'}" for k, v in lg["subs"].items()))
+    failed = {k: v.get("detail") for k, v in st.items() if v.get("ok") is False}
+    check("失败的步骤", None, failed or "无")
+
+    lhb = st.get("lhb_recent")
+    if lhb is None or lhb.get("secs") is None:
+        check("lhb_recent 1 分钟内跑完", None if lhb is None and not done else False, "还没跑到" if lhb is None else "进行中")
+    else:
+        check("lhb_recent 1 分钟内跑完", lhb["ok"] and lhb["secs"] <= 60, f"{'✓' if lhb['ok'] else '✗'} {lhb['secs']}s {lhb.get('detail', '')}")
+    reached = [n for n in WEEKLY_EXTRA if st.get(n, {}).get("secs") is not None]
+    if len(reached) == len(WEEKLY_EXTRA) or done or "macro" in st:
+        check("ETF 四步 + 接口巡检都跑到", len(reached) == len(WEEKLY_EXTRA),
+              f"跑完 {reached}" + ("" if len(reached) == len(WEEKLY_EXTRA) else f",缺 {[n for n in WEEKLY_EXTRA if n not in reached]}"))
+    if done or "tushare_events" in st:
+        check("V5 主流程跑到 tushare_events", "tushare_events" in st, "已开始" if "tushare_events" in st else "没跑到")
+
+    conn = ro()
+    try:
+        ltd = conn.execute("SELECT MAX(trade_date) FROM stock_daily_quotes").fetchone()[0]
+        for tb in ("lhb_daily", "lhb_market_daily"):
+            mx = conn.execute(f"SELECT MAX(trade_date) FROM {tb}").fetchone()[0]
+            if lhb and lhb.get("ok"):
+                check(f"{tb} 最新日期跟上最新交易日", (mx or "")[:10] >= (ltd or "")[:10], f"{mx}(最新交易日 {ltd})")
+            else:
+                check(f"{tb} 最新日期", None, f"{mx}(最新交易日 {ltd})")
+        for tb, col in (("earnings_express", "ann_date"), ("earnings_forecast", "ann_date"), ("etf_score", "trade_date")):
+            try:
+                check(f"{tb} 最新 {col}", None, conn.execute(f"SELECT MAX({col}) FROM {tb}").fetchone()[0])
+            except sqlite3.Error as e:
+                check(f"{tb} 最新 {col}", None, e)
+    finally:
+        conn.close()
+
+    s = state()
+    status, at = s.get("last_weekly_status"), s.get("last_weekly_status_at")
+    if done or (at or "") >= f"{day} 03:00":
+        check("last_weekly_status(本次)", status in ("ok", "partial", "timeout"),
+              f"{status} @ {at}(timeout = 撞 6 小时上限,逐股段太慢,属预期;failed 要看)· {str(s.get('last_weekly_detail'))[:200]}")
+    else:
+        check("last_weekly_status(上次)", None, f"{status} @ {at};本次还没结束")
+    check("last_weekly_sync_date", None, s.get("last_weekly_sync_date"))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stage", required=True, choices=["pre", "post", "evening", "nextday", "pubtime", "jump"])
+    ap.add_argument("--stage", required=True, choices=["pre", "post", "evening", "nextday", "pubtime", "jump", "weekly"])
+    ap.add_argument("--date", default=None, help="weekly:北京日期 YYYY-MM-DD(默认北京今天)")
     args = ap.parse_args()
     print(f"== deploy_verify {args.stage} · {datetime.now():%Y-%m-%d %H:%M %Z} · 北京 {cn_today()} · db={config.DB_PATH}")
     {"pre": stage_pre, "post": stage_post, "evening": stage_evening, "nextday": stage_nextday,
-     "pubtime": stage_pubtime, "jump": stage_jump}[args.stage]()
+     "pubtime": stage_pubtime, "jump": stage_jump,
+     "weekly": lambda: stage_weekly(args.date)}[args.stage]()
     n_fail = sum(1 for t, _, _ in _results if t == "FAIL")
     n_pass = sum(1 for t, _, _ in _results if t == "PASS")
     print(f"== 汇总:PASS {n_pass} · FAIL {n_fail} · INFO {len(_results) - n_pass - n_fail}")
