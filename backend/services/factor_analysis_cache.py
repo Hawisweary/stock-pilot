@@ -149,8 +149,13 @@ def factor_health_all(forward_days: int = 20) -> dict:
 def warm_ic_tabs(forward_days: int = 20) -> None:
     """只预热 IC tab 的三个慢端点(IC汇总/热力图/相关矩阵),启动时后台调用。"""
     from services.custom_factor import factor_correlation_matrix
-    from services.ic_engine import analyze_all_score_factors, analyze_ic_heatmap
+    from services.ic_engine import analyze_all_score_factors, analyze_ic_heatmap, shared_loads
 
+    with shared_loads():
+        _warm_ic_tabs(forward_days, factor_correlation_matrix, analyze_all_score_factors, analyze_ic_heatmap)
+
+
+def _warm_ic_tabs(forward_days, factor_correlation_matrix, analyze_all_score_factors, analyze_ic_heatmap) -> None:
     for key, fn in (
         (f"ic:all:60:{forward_days}", lambda: analyze_all_score_factors(forward_days=forward_days, period=60)),
         ("ic:heatmap:60", lambda: analyze_ic_heatmap(period=60)),
@@ -175,6 +180,13 @@ def warm_all(forward_days: int = 20) -> dict:
     finally:
         conn.close()
 
+    from services.ic_engine import shared_loads
+
+    with shared_loads():  # 前瞻收益等只读一次,所有因子共用
+        return _warm_all(fids, forward_days)
+
+
+def _warm_all(fids: list[str], forward_days: int) -> dict:
     warmed = 0
     errors = 0
     for fid in fids:

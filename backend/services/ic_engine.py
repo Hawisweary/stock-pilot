@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import sqlite3
 from collections import defaultdict
+from contextlib import contextmanager
 from typing import Dict, List, Optional, Tuple
 
 from config import DB_PATH
@@ -52,7 +53,53 @@ def rank_ic(x: List[float], y: List[float]) -> Optional[float]:
     return pearson(rank_values(x), rank_values(y))
 
 
+# 批量分析期间共享的只读数据(见 shared_loads)。None = 不共享,每次现读(接口进程默认)。
+_SHARED: Optional[dict] = None
+
+
+@contextmanager
+def shared_loads():
+    """在这个范围里,前瞻收益和上市 / 退市表各只读一次,多个因子共用。
+
+    每日预热要分析几十个因子,每个因子把整张日线表读 3 遍算前瞻收益(每遍 5–10 秒),
+    预热因此要 20 多分钟(P15 12/3 每日任务超时)。范围内数据不变,结果与不共享时相同。
+    调用方只读返回值(都是 .get),不能修改。
+    """
+    global _SHARED
+    outer = _SHARED is not None
+    if not outer:
+        _SHARED = {}
+    try:
+        yield
+    finally:
+        if not outer:
+            _SHARED = None
+
+
+def _shared(key, load):
+    if _SHARED is None:
+        return load()
+    if key not in _SHARED:
+        _SHARED[key] = load()
+    return _SHARED[key]
+
+
+def _shared_latest(slot: str, key, load):
+    """同 _shared,但每个 slot 只留最近一个 key(按因子读的大结果,别把所有因子都攒在内存里)。"""
+    if _SHARED is None:
+        return load()
+    hit = _SHARED.get(slot)
+    if hit is None or hit[0] != key:
+        hit = (key, load())
+        _SHARED[slot] = hit
+    return hit[1]
+
+
 def _load_lifecycle_cache() -> Dict[int, tuple]:
+    return _shared(("lifecycle", DB_PATH), _load_lifecycle_uncached)
+
+
+def _load_lifecycle_uncached() -> Dict[int, tuple]:
     from services.stock_lifecycle import sync_lifecycle_from_stocks
 
     conn = sqlite3.connect(DB_PATH)
@@ -72,6 +119,10 @@ def _is_alive(stock_id: int, as_of_date: str, lifecycle: Dict[int, tuple]) -> bo
 
 def _load_price_forward_returns(forward_days: int = 20) -> Dict[str, Dict[str, float]]:
     """code -> trade_date -> forward return (%)，使用后复权/前复权 adj_close。"""
+    return _shared(("fwd", DB_PATH, forward_days), lambda: _load_price_forward_returns_uncached(forward_days))
+
+
+def _load_price_forward_returns_uncached(forward_days: int) -> Dict[str, Dict[str, float]]:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     from services.data_cleaner import ensure_quote_columns
@@ -239,6 +290,22 @@ def analyze_score_column(
     return out
 
 
+def _load_factor_rows(factor_id: str) -> list:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        return conn.execute(
+            """SELECT fv.stock_id, s.code, fv.date, fv.value
+               FROM factor_values fv
+               JOIN stocks s ON fv.stock_id = s.id
+               WHERE fv.factor_id = ? AND fv.value IS NOT NULL
+               ORDER BY fv.date""",
+            (factor_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
 def build_factor_cross_sections(
     factor_id: str,
     forward_days: int = 20,
@@ -249,17 +316,7 @@ def build_factor_cross_sections(
     返回 (sections, ic_summary)。
     """
     lifecycle = _load_lifecycle_cache()
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    rows = conn.execute(
-        """SELECT fv.stock_id, s.code, fv.date, fv.value
-           FROM factor_values fv
-           JOIN stocks s ON fv.stock_id = s.id
-           WHERE fv.factor_id = ? AND fv.value IS NOT NULL
-           ORDER BY fv.date""",
-        (factor_id,),
-    ).fetchall()
-    conn.close()
+    rows = _shared_latest("factor_rows", (DB_PATH, factor_id), lambda: _load_factor_rows(factor_id))
 
     if not rows:
         return [], {"factor_id": factor_id, "error": "无因子数据", "ic_series": []}
