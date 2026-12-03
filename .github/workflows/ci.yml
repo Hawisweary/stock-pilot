@@ -54,7 +54,8 @@ jobs:
             tests/test_cn_reference.py \
             tests/test_us_universe.py \
             tests/test_factor_backfill_batch.py \
-            tests/test_ic_shared_loads.py
+            tests/test_ic_shared_loads.py \
+            tests/test_cn_fundamentals.py
 
   frontend:
     runs-on: ubuntu-latest
