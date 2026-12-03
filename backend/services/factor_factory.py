@@ -134,8 +134,15 @@ def _compute_technical_factors(conn, sid: int, dt: str, *, code: str | None = No
     return n
 
 
-def _backfill_score_factors(conn) -> int:
-    """从 comprehensive_scores 历史回填 F001-F008"""
+def _backfill_score_factors(conn, commit_every: int = 20000) -> int:
+    """从 comprehensive_scores 历史回填 F001-F008。
+
+    每 commit_every 行评分提交一次:写入不再逐值提交(见 factor_values_wide._ensure_once),
+    分批提交让写锁和 WAL 不会被一个几百万行的事务占住。
+    """
+    from services.factor_quality import fundamental_checker
+
+    f002_check = fundamental_checker(conn)
     fid_map = {
         "composite_score": "F001",
         "fundamental_score": "F002",
@@ -162,7 +169,7 @@ def _backfill_score_factors(conn) -> int:
         "mood_score",
         "val_score",
     ]
-    for row in rows:
+    for n_row, row in enumerate(rows, 1):
         sid, dt = row[0], row[1]
         for i, col in enumerate(cols):
             val = row[i + 2]
@@ -171,15 +178,13 @@ def _backfill_score_factors(conn) -> int:
             fid = fid_map[col]
             quality_flag = None
             if fid == "F002":
-                from services.factor_quality import filter_fundamental_for_backfill, is_factor_value_valid
-
-                filtered = filter_fundamental_for_backfill(sid, dt, float(val))
-                if filtered is None:
+                valid, quality_flag = f002_check(sid, dt)
+                if not valid:
                     continue
-                val = filtered
-                _, quality_flag = is_factor_value_valid("F002", sid, dt)
             _upsert_factor(conn, sid, dt, fid, float(val), quality_flag)
             count += 1
+        if n_row % commit_every == 0:
+            conn.commit()
     return count
 
 

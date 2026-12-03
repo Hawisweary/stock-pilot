@@ -37,6 +37,15 @@ def ensure_tables(conn: Optional[sqlite3.Connection] = None) -> None:
         conn.close()
 
 
+def _ensure_once(conn: sqlite3.Connection) -> None:
+    """表已在就什么都不做。ensure_tables 用 executescript 建表并 commit,
+    以前每写一个值都调一次:全量回填约 340 万个值 = 几百万次提交(P15 12/3 每日任务超时)。"""
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='factor_values_wide'"
+    ).fetchone():
+        ensure_tables(conn)
+
+
 def upsert_wide_factor(
     conn: sqlite3.Connection,
     stock_id: int,
@@ -45,8 +54,8 @@ def upsert_wide_factor(
     value: Optional[float],
     quality_flag: Optional[str] = None,
 ) -> None:
-    """写入单列；与 EAV 双写。"""
-    ensure_tables(conn)
+    """写入单列；与 EAV 双写。调用方负责 commit。"""
+    _ensure_once(conn)
     col = FACTOR_ID_TO_COL.get(factor_id)
     if not col:
         return
@@ -92,7 +101,7 @@ def upsert_wide_row(
     calc_date: str,
     factors: Dict[str, Optional[float]],
 ) -> None:
-    ensure_tables(conn)
+    _ensure_once(conn)
     existing = conn.execute(
         "SELECT 1 FROM factor_values_wide WHERE stock_id=? AND calc_date=?",
         (stock_id, calc_date),

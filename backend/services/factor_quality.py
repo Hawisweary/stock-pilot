@@ -40,6 +40,31 @@ def is_factor_value_valid(
     return True, None
 
 
+def fundamental_checker(conn):
+    """批量版 is_factor_value_valid("F002", …):复用传入连接,不逐行开连接、不逐行建表提交。
+
+    返回 check(stock_id, calc_date) -> (valid, flag),结果与 is_factor_value_valid 相同:
+    无未来函数 → valid;股票没有披露日历 → flag 'unknown_calendar'。
+    """
+    from services.financial_calendar import ensure_tables
+
+    ensure_tables(conn)
+    has_cal = {r[0] for r in conn.execute("SELECT DISTINCT stock_id FROM financial_calendar")}
+
+    def check(stock_id: int, calc_date: str) -> tuple[bool, Optional[str]]:
+        row = conn.execute(
+            """SELECT disclosure_date FROM financial_calendar
+               WHERE stock_id=? AND period_end_date <= ?
+               ORDER BY period_end_date DESC LIMIT 1""",
+            (stock_id, calc_date),
+        ).fetchone()
+        if row and not str(row[0])[:10] <= calc_date[:10]:
+            return False, "look_ahead_fundamental"
+        return True, (None if stock_id in has_cal else "unknown_calendar")
+
+    return check
+
+
 def filter_fundamental_for_backfill(stock_id: int, calc_date: str, value: Optional[float]) -> Optional[float]:
     """回填 F002 时剔除未来函数值。"""
     if value is None:
