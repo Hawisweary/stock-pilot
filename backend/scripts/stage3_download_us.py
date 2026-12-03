@@ -71,7 +71,8 @@ def write_parquet(df, path: Path) -> int:
 
 def _scheduler_busy() -> bool:
     try:
-        out = subprocess.run(["pgrep", "-f", "run_scheduled_job"], capture_output=True, text=True, timeout=10)
+        # 只认脚本文件名,避免匹配到命令里含 "run_scheduled_job" 字样的 shell
+        out = subprocess.run(["pgrep", "-f", r"run_scheduled_job\.py"], capture_output=True, text=True, timeout=10)
         return bool(out.stdout.strip())
     except Exception:  # noqa: BLE001
         return False
