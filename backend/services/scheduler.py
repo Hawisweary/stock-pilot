@@ -506,6 +506,29 @@ def _todays_quotes_ready() -> bool:
         conn.close()
 
 
+def _arctic_daily_sync(timeout: int = 600) -> str:
+    """D7 双写:把最近缺的 Tushare 日线追加进 ArcticDB(scripts/arctic_daily_sync.py,子进程)。
+    返回简短摘要;没有 ArcticDB 库目录时脚本自己跳过。非 0 退出抛异常。"""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "arctic_daily_sync.py")
+    r = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=timeout)
+    lines = [ln for ln in (r.stdout or "").splitlines() if ln.strip()]
+    if r.returncode != 0:
+        raise RuntimeError(f"exit={r.returncode} {(r.stderr or '')[-120:]}")
+    try:
+        s = json.loads(lines[-1])
+    except Exception:
+        return (lines[-1] if lines else "")[:80]
+    if "skipped" in s:
+        return "跳过:没有库"
+    short = {k: len(v) for k, v in (s.get("short") or {}).items()}
+    return f"至{(s.get('last') or {}).get('daily')}" + (f",没发全{short}" if short else "")
+
+
 DAILY_PARTIAL_MARKERS = ("行情tushare失败", "当日行情不全")
 
 
@@ -679,6 +702,14 @@ def run_daily_tasks():
     if warn:
         _dlog(_fh, f"· {warn}")
     msg = f"{dt_date.today()}→{today} 自动任务: " + warn + msg
+
+    try:
+        _dlog(_fh, "▶ ArcticDB日线")
+        r = _arctic_daily_sync()
+        _dlog(_fh, f"· {r}")
+        msg += f"ArcticDB日线({r}) "
+    except Exception as e:  # 只多写一份 ArcticDB,失败不影响后面的步骤
+        msg += f"ArcticDB日线:{str(e)[:60]} "
 
     try:
         _dlog(_fh, "▶ 估值")

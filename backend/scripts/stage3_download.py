@@ -186,9 +186,19 @@ def trading_days(out: Path, start: str, end: str) -> list[str]:
     return sorted(d for d in days if start <= d <= end)
 
 
-def download_daily(pro, out: Path, days: list[str], respect: bool) -> dict:
+def _prev_rows(out: Path, name: str, day: str) -> int | None:
+    """同一数据集里 day 之前最近一个文件的行数;没有返回 None。"""
+    import pyarrow.parquet as pq
+
+    prev = sorted(f for f in (out / name).glob("*.parquet") if f.stem < day)
+    return pq.ParquetFile(prev[-1]).metadata.num_rows if prev else None
+
+
+def download_daily(pro, out: Path, days: list[str], respect: bool, min_ratio: float | None = None) -> dict:
+    """min_ratio:行数不到前一个交易日文件的这个比例就不落文件(当天数据可能还没发全),下次重跑再取。
+    文件一旦写下就会被跳过,所以每日同步(arctic_daily_sync)必须开;历史补下默认不开。"""
     fns = {"daily": pro.daily, "adj_factor": pro.adj_factor, "daily_basic": pro.daily_basic}
-    stats = {k: {"written": 0, "skipped": 0, "empty": [], "rows": 0} for k in DAILY_SETS}
+    stats = {k: {"written": 0, "skipped": 0, "empty": [], "short": [], "rows": 0} for k in DAILY_SETS}
     t0 = time.time()
     for i, d in enumerate(days, 1):
         for name in DAILY_SETS:
@@ -200,6 +210,11 @@ def download_daily(pro, out: Path, days: list[str], respect: bool) -> dict:
             if df is None or df.empty:  # 还没发布或接口异常:不落空文件,下次重跑再取
                 stats[name]["empty"].append(d)
                 continue
+            if min_ratio:
+                prev = _prev_rows(out, name, d)
+                if prev and len(df) < prev * min_ratio:
+                    stats[name]["short"].append(f"{d}:{len(df)}/{prev}")
+                    continue
             stats[name]["rows"] += write_parquet(df, path)
             stats[name]["written"] += 1
         if i % 50 == 0 or i == len(days):
