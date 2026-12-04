@@ -279,6 +279,9 @@ def run_backtest(
     turtle_exit_period = max(10, lookback // 2)
 
     use_next_open = exec_mode == "next_open"
+    # 每只股票最近一个有行情的收盘价:停牌期间的持仓按它估值(不按 0 计)。
+    # 只用于估值/算仓位;成交仍只用当天行情(停牌日 price 取不到或被 trade_allowed 拦下)
+    last_close: Dict[str, float] = {}
     for di, dt in enumerate(dates):
         prev_dt = dates[di - 1] if di > 0 else None
         # available: 收盘价，用于信号计算与净值估算
@@ -287,6 +290,7 @@ def run_backtest(
             for c in quotes
             if dt in quotes[c] and quotes[c][dt]["close"] > 0
         }
+        last_close.update(available)
         # exec_prices: 实际成交价（next_open 模式用开盘价，fallback close）
         if use_next_open:
             exec_prices = {
@@ -369,7 +373,7 @@ def run_backtest(
             candidates = [c for c, sc in ranked if sc >= min_score and c not in holdings][:slots]
             if candidates:
                 total_investable = cash + sum(
-                    holdings.get(c, {}).get("shares", 0) * available.get(c, 0) for c in holdings
+                    holdings.get(c, {}).get("shares", 0) * last_close.get(c, 0) for c in holdings
                 )
                 slot_val = total_investable / top_n if top_n else total_investable
                 for code in candidates:
@@ -460,7 +464,7 @@ def run_backtest(
 
             if selected:
                 total_investable = cash + sum(
-                    holdings.get(c, {}).get("shares", 0) * available.get(c, 0) for c in holdings
+                    holdings.get(c, {}).get("shares", 0) * last_close.get(c, 0) for c in holdings
                 )
                 if pos_style == "weighted":
                     total_w = sum(day_scores[c] for c in selected)
@@ -548,12 +552,13 @@ def run_backtest(
                             }
                         )
 
-        hold_val = sum(holdings.get(c, {}).get("shares", 0) * available.get(c, 0) for c in holdings)
+        hold_val = sum(holdings.get(c, {}).get("shares", 0) * last_close.get(c, 0) for c in holdings)
         daily_values.append(
             {"date": dt, "value": round(cash + hold_val, 2), "cash": round(cash, 2), "holdings": len(holdings)}
         )
 
-    current_holdings = _build_holdings(holdings, available, name_map)
+    # 最后一天停牌的持仓也按最近收盘价展示(原先回退到成本价)
+    current_holdings = _build_holdings(holdings, last_close, name_map)
     result = _calc_metrics(
         daily_values,
         dates,

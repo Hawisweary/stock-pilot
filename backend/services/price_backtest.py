@@ -26,13 +26,19 @@ def run_price_backtest(days=90, top_n=5, lookback=20, pos_style="equal"):
     quotes = {}
     if arctic:
         for code, dt, close, vol in arctic_close_volume_rows(start_str, end_str):
+            if close is None or float(close) <= 0:
+                continue
             quotes.setdefault(code, {})[dt] = {"close": close, "volume": vol}
     else:
         for r in conn.execute("""SELECT s.code, q.trade_date, q.close, q.volume
             FROM stock_daily_quotes q JOIN stocks s ON q.stock_id=s.id
             WHERE s.is_active=1 AND q.trade_date BETWEEN ? AND ? ORDER BY q.trade_date""",
             (start_str, end_str)).fetchall():
-            quotes.setdefault(r["code"], {})[r["trade_date"]] = {"close": r["close"], "volume": r["volume"]}
+            # 收盘价缺失 / 非正的行既不能估值也不能成交,当作当天没有行情
+            if r["close"] is None or float(r["close"]) <= 0:
+                continue
+            quotes.setdefault(r["code"], {})[r["trade_date"]] = {
+                "close": float(r["close"]), "volume": float(r["volume"] or 0)}
 
     name_map = {r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM stocks WHERE is_active=1").fetchall()}
     conn.close()
@@ -50,12 +56,21 @@ def run_price_backtest(days=90, top_n=5, lookback=20, pos_style="equal"):
     trades = []
     rebalance_interval = min(5, max(1, len(dates) // 20))
 
+    # 每只股票最近一个有行情的收盘价:停牌期间的持仓按它估值(不按 0 计)
+    last_close = {}
+
     for di, dt in enumerate(dates):
         available = {c: quotes[c][dt] for c in quotes if dt in quotes[c]}
+        for c, q in available.items():
+            last_close[c] = q["close"]
+        # 可交易 = 当天有行情且有成交量;口径同 trading_rules.trade_allowed
+        # (成交量 ≤ 0 或标了停牌即不能买卖,持仓不动)
+        tradable = {c: q for c, q in available.items()
+                    if q["volume"] > 0 and not q.get("is_suspended")}
 
         if di % rebalance_interval == 0 and di >= lookback:
             scores = {}
-            for code in available:
+            for code in tradable:  # 只在可交易的股票里选,买入价一定取得到
                 factor = calc_factors(quotes[code], dates, di, lookback)
                 if factor:
                     scores[code] = factor
@@ -65,9 +80,12 @@ def run_price_backtest(days=90, top_n=5, lookback=20, pos_style="equal"):
 
             for code in list(holdings):
                 if code not in selected:
-                    cash += holdings[code] * available[code]["close"]
+                    if code not in tradable:
+                        # A 股停牌不能交易:今天卖不掉,继续持有,下个调仓日再处理
+                        continue
+                    cash += holdings[code] * tradable[code]["close"]
                     trades.append({"date": dt, "code": code, "name": name_map.get(code, ""),
-                                   "action": "SELL", "price": round(available[code]["close"], 2),
+                                   "action": "SELL", "price": round(tradable[code]["close"], 2),
                                    "shares": holdings[code]})
                     del holdings[code]
 
@@ -78,7 +96,7 @@ def run_price_backtest(days=90, top_n=5, lookback=20, pos_style="equal"):
                     if total_s > 0:
                         weights = {c: scores[c]/total_s for c in selected}
                 for code in selected:
-                    price = available[code]["close"]
+                    price = tradable[code]["close"]
                     target_val = cash * weights[code]
                     target_shares = max(0, int(target_val / price / 100) * 100)
                     diff = target_shares - holdings.get(code, 0)
@@ -89,7 +107,8 @@ def run_price_backtest(days=90, top_n=5, lookback=20, pos_style="equal"):
                                        "action": "BUY" if diff > 0 else "SELL",
                                        "price": round(price, 2), "shares": abs(diff)})
 
-        hold_val = sum(holdings.get(c, 0) * available.get(c, {}).get("close", 0) for c in holdings)
+        # 停牌持仓按最近一个有行情的收盘价估值
+        hold_val = sum(shares * last_close.get(c, 0) for c, shares in holdings.items())
         total_val = cash + hold_val
         daily_records.append({"date": dt, "value": round(total_val, 2), "cash": round(cash, 2),
                               "holdings": len(holdings)})
