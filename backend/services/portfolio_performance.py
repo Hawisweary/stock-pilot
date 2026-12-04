@@ -59,10 +59,14 @@ def _per_stock_realized(journal: list[dict]) -> dict[str, dict]:
     return out
 
 
-def _latest_adj_close(conn: sqlite3.Connection, stock_id: int) -> float | None:
+def _latest_close(conn: sqlite3.Connection, stock_id: int) -> float | None:
+    """最新一天的原始收盘价(和原始成本价 avg_cost、组合页估值同一口径)。
+
+    以前取 COALESCE(adj_close, close):复权价减原始成本价,列用错了;最新一天的前复权价≈原始价才没出大错。
+    """
     r = conn.execute(
-        """SELECT COALESCE(adj_close, close) FROM stock_daily_quotes
-           WHERE stock_id=? AND COALESCE(adj_close, close) IS NOT NULL
+        """SELECT close FROM stock_daily_quotes
+           WHERE stock_id=? AND close IS NOT NULL
            ORDER BY trade_date DESC LIMIT 1""",
         (stock_id,),
     ).fetchone()
@@ -95,7 +99,7 @@ def compute_attribution(portfolio_id: int, conn: sqlite3.Connection | None = Non
         for p in positions:
             code = p["code"]
             held_codes.add(code)
-            cur = _latest_adj_close(conn, p["stock_id"])
+            cur = _latest_close(conn, p["stock_id"])
             unreal = (cur - float(p["avg_cost"])) * int(p["shares"]) if cur is not None else 0.0
             rows[code] = {
                 "code": code, "name": p["name"], "still_held": True,
@@ -233,10 +237,16 @@ def compute_position_perf(portfolio_id: int, code: str, conn: sqlite3.Connection
         ).fetchall()
         tot_sh = sum(int(b["shares"] or 0) for b in buys)
         avg_cost = (sum(int(b["shares"] or 0) * float(b["price"] or 0) for b in buys) / tot_sh) if tot_sh else base
+        # 和 avg_cost 并排展示的"当前价"用原始收盘价(曲线和收益率仍用复权价)
+        raw = conn.execute(
+            "SELECT close FROM stock_daily_quotes WHERE stock_id=? AND trade_date=? AND close IS NOT NULL",
+            (stock_id, end_date),
+        ).fetchone()
+        cur_raw = float(raw[0]) if raw and raw[0] is not None else cur
         return {
             "code": code, "name": name, "closed": is_closed, "buy_date": buy_date, "end_date": end_date,
             "hold_days": hold_days, "avg_cost": round(avg_cost, 3),
-            "current": round(cur, 3), "stock_return_pct": stock_ret,
+            "current": round(cur_raw, 3), "stock_return_pct": stock_ret,
             "peak_pct": round(peak - 100, 2), "trough_pct": round(trough - 100, 2),
             "drawdown_from_peak_pct": dd_from_peak,
             "csi300_return_pct": csi_ret,

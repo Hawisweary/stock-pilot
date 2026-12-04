@@ -59,7 +59,8 @@ jobs:
             tests/test_arctic_daily_sync.py \
             tests/test_research_quotes.py \
             tests/test_factor_panel.py \
-            tests/test_arctic_factor_backfill.py
+            tests/test_arctic_factor_backfill.py \
+            tests/test_portfolio_price_fixes.py
 
   frontend:
     runs-on: ubuntu-latest

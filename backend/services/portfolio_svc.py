@@ -511,8 +511,11 @@ def get_portfolios(rt_cache: dict[str, dict] | None = None) -> list:
     return rows
 
 
-def _fetch_prev_closes(conn: sqlite3.Connection, stock_ids: list[int]) -> dict[int, float]:
-    """各股票上一交易日收盘价（用于今日盈亏）。"""
+def _fetch_prev_closes(conn: sqlite3.Connection, stock_ids: list[int], before_date: str) -> dict[int, float]:
+    """各股票 before_date(有效交易日)之前最后一个收盘价(用于今日盈亏)。
+
+    以前取"倒数第二条":收盘后库里有当天时没错,盘中库里只到昨天,倒数第二条就成了前天,今日盈亏算错。
+    """
     if not stock_ids:
         return {}
     placeholders = ",".join("?" * len(stock_ids))
@@ -521,9 +524,9 @@ def _fetch_prev_closes(conn: sqlite3.Connection, stock_ids: list[int]) -> dict[i
                SELECT stock_id, close,
                       ROW_NUMBER() OVER (PARTITION BY stock_id ORDER BY trade_date DESC) AS rn
                FROM stock_daily_quotes
-               WHERE stock_id IN ({placeholders}) AND close IS NOT NULL
-            ) WHERE rn = 2""",
-        stock_ids,
+               WHERE stock_id IN ({placeholders}) AND close IS NOT NULL AND trade_date < ?
+            ) WHERE rn = 1""",
+        [*stock_ids, before_date],
     ).fetchall()
     return {int(r[0]): float(r[1]) for r in rows if r[1] is not None}
 
@@ -579,7 +582,7 @@ def get_pnl_summary(rt_cache: dict[str, dict] | None = None) -> dict:
     calendar_date = ctx.calendar_date
     trade_date = get_effective_trade_date(ctx)
     stock_ids = sorted({int(r["stock_id"]) for r in all_positions})
-    prev_closes = _fetch_prev_closes(conn, stock_ids)
+    prev_closes = _fetch_prev_closes(conn, stock_ids, trade_date)
     conn.close()
 
     code_pairs_all = [(r["code"], r["stock_id"]) for r in all_positions]
@@ -734,7 +737,7 @@ def get_portfolio(portfolio_id: int, rt_cache: dict[str, dict] | None = None) ->
         ).fetchall()
     ]
     stock_ids = sorted({int(p["stock_id"]) for p in positions})
-    prev_closes = _fetch_prev_closes(conn, stock_ids)
+    prev_closes = _fetch_prev_closes(conn, stock_ids, trade_date)
     friction_pct = estimated_buy_friction_pct()
     for p in positions:
         sid = p["stock_id"]
@@ -1355,6 +1358,54 @@ def snapshot_all_portfolios() -> dict:
     return {"updated": updated, "date": today}
 
 
+def _ex_rights_multiplier(conn: sqlite3.Connection, stock_id: int, after_date: str, upto_date: str) -> float:
+    """after_date(不含)到 upto_date(含)之间除权除息的价格换算系数连乘:旧价格 × 系数 = 新口径价格。
+
+    公式同 adjust_factor_sync.apply_forward_adj:(除权前收盘 − 每股分红)/ 除权前收盘 × 10 /(10 + 送股 + 转增)。
+    没有除权表或查不到除权前收盘时不调整(返回 1.0)。
+    """
+    try:
+        events = conn.execute(
+            """SELECT ex_date, cash_div, bonus_ratio, transfer_ratio FROM stock_ex_rights
+               WHERE stock_id=? AND ex_date > ? AND ex_date <= ? ORDER BY ex_date""",
+            (stock_id, after_date, upto_date),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return 1.0
+    m = 1.0
+    for ex_date, cash, bonus, transfer in events:
+        prev = conn.execute(
+            """SELECT close FROM stock_daily_quotes WHERE stock_id=? AND trade_date < ? AND close IS NOT NULL
+               ORDER BY trade_date DESC LIMIT 1""",
+            (stock_id, str(ex_date)[:10]),
+        ).fetchone()
+        share_mult = 10.0 / (10.0 + float(bonus or 0) + float(transfer or 0))
+        cash_factor = 1.0
+        if prev and prev[0] and float(prev[0]) > 0:
+            cash_factor = max((float(prev[0]) - float(cash or 0)) / float(prev[0]), 0.0001)
+        m *= cash_factor * share_mult
+    return m
+
+
+def _turtle_stop_on(conn: sqlite3.Connection, portfolio_id: int, stock_id: int, stop: float | None,
+                    as_of: str) -> float | None:
+    """已存的海龟止损价换算到 as_of 的价格口径。
+
+    止损价在每次海龟买入成交后按当时的原始价设置(_set_turtle_stop),之后不再更新;
+    遇到送转 / 分红,原始价跳空会直接跌破旧止损价、误触发卖出。基准日 = 这只股票在本组合最近一次买入的成交日。
+    """
+    if stop is None:
+        return None
+    row = conn.execute(
+        "SELECT MAX(trade_date) FROM trade_journal WHERE portfolio_id=? AND stock_id=? AND action='BUY'",
+        (portfolio_id, stock_id),
+    ).fetchone()
+    basis = row[0] if row and row[0] else None
+    if not basis or basis >= as_of:
+        return stop
+    return round(stop * _ex_rights_multiplier(conn, stock_id, str(basis)[:10], as_of), 4)
+
+
 def _turtle_exit_reason(
     series: dict,
     dates: list[str],
@@ -1416,7 +1467,8 @@ def _scan_turtle_exits_for_portfolio(
     ).fetchall()
     for pos in positions:
         series, dates = _quote_series_for_turtle(conn, int(pos["stock_id"]), need_bars)
-        stop = float(pos["turtle_stop_price"]) if pos["turtle_stop_price"] is not None else None
+        stop_raw = float(pos["turtle_stop_price"]) if pos["turtle_stop_price"] is not None else None
+        stop = _turtle_stop_on(conn, pid, int(pos["stock_id"]), stop_raw, dates[-1]) if dates else stop_raw
         reason = _turtle_exit_reason(
             series, dates, exit_period=exit_period, stop_price=stop,
         )
@@ -1431,6 +1483,7 @@ def _scan_turtle_exits_for_portfolio(
             "sellable_shares": sellable,
             "price": round(price, 2) if price else None,
             "stop_price": stop,
+            "stop_price_set": stop_raw,  # 建仓时存的止损价(除权前口径);stop_price 已按除权换算
             "exit_reason": reason,
         }
         monitored.append(row)
@@ -1820,6 +1873,16 @@ def _count_trading_days(from_date: str, to_date: str) -> int:
     return int(n)
 
 
+def _latest_close_row(conn: sqlite3.Connection, code: str):
+    """这只股票最新一个非空收盘价,返回 (close,) 或 None。
+    以前不滤空值:最新一行 close 为空(如行情同步失败留下的残行)时调仓预览 float(None) 报错。"""
+    return conn.execute(
+        """SELECT q.close FROM stock_daily_quotes q JOIN stocks s ON q.stock_id=s.id
+           WHERE s.code=? AND q.close IS NOT NULL ORDER BY q.trade_date DESC LIMIT 1""",
+        (code,),
+    ).fetchone()
+
+
 def rebalance_preview(portfolio_id: int) -> dict:
     """预告下次自动调仓的买卖计划（不执行交易）。
     返回 due_date、buy/sell 列表，以及 skip_next_rebalance 状态。
@@ -1913,10 +1976,7 @@ def rebalance_preview(portfolio_id: int) -> dict:
         for r in old_positions:
             if r["code"] not in target_codes:
                 continue
-            price_row = conn2.execute(
-                """SELECT q.close FROM stock_daily_quotes q JOIN stocks s ON q.stock_id=s.id
-                   WHERE s.code=? ORDER BY q.trade_date DESC LIMIT 1""", (r["code"],)
-            ).fetchone()
+            price_row = _latest_close_row(conn2, r["code"])
             if not price_row or not price_row[0]:
                 continue
             price = float(price_row[0])
@@ -1945,10 +2005,7 @@ def rebalance_preview(portfolio_id: int) -> dict:
     pf_cash = conn2.execute("SELECT cash FROM portfolios WHERE id=?", (portfolio_id,)).fetchone()
     estimated_cash = float(pf_cash["cash"]) if pf_cash else 0.0
     for s in preview_sell + preview_trim:
-        price_row = conn2.execute(
-            """SELECT q.close FROM stock_daily_quotes q JOIN stocks s ON q.stock_id=s.id
-               WHERE s.code=? ORDER BY q.trade_date DESC LIMIT 1""", (s["code"],)
-        ).fetchone()
+        price_row = _latest_close_row(conn2, s["code"])
         if price_row:
             sh = s.get("shares") or s.get("est_shares") or 0
             estimated_cash += float(price_row[0]) * sh
@@ -1958,10 +2015,7 @@ def rebalance_preview(portfolio_id: int) -> dict:
     if strategy == "sector_rotation":
         for r in selected:
             code = r["code"]
-            price_row = conn2.execute(
-                """SELECT q.close FROM stock_daily_quotes q JOIN stocks s ON q.stock_id=s.id
-                   WHERE s.code=? ORDER BY q.trade_date DESC LIMIT 1""", (code,),
-            ).fetchone()
+            price_row = _latest_close_row(conn2, code)
             if not price_row or float(price_row[0]) <= 0:
                 continue
             price = float(price_row[0])
@@ -1984,10 +2038,7 @@ def rebalance_preview(portfolio_id: int) -> dict:
     else:
         new_stocks = [r for r in selected if r["code"] not in current_codes]
         for r in new_stocks:
-            price_row = conn2.execute(
-                """SELECT q.close FROM stock_daily_quotes q JOIN stocks s ON q.stock_id=s.id
-                   WHERE s.code=? ORDER BY q.trade_date DESC LIMIT 1""", (r["code"],)
-            ).fetchone()
+            price_row = _latest_close_row(conn2, r["code"])
             est_shares = None
             if price_row and float(price_row[0]) > 0:
                 budget = estimated_cash * weights.get(r["code"], 1.0 / len(selected))
