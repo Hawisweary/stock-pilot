@@ -101,6 +101,15 @@ def test_known_date_conservative_when_dates_missing():
     assert r.loc["B.SZ", "known_date"] == pd.Timestamp("2024-10-30")  # 取较晚的那个,宁晚勿早
 
 
+def test_known_date_before_period_end_is_fixed():
+    """公告日早于报告期末是源数据错误(实测 603400.SH 2026 中报):按法定截止日。"""
+    raw = pd.DataFrame([inc("C.SH", "20260630", "20260422", None, 1.0)])
+    df, info = fin.from_tushare_fin(raw, "income")
+    r = df.reset_index().iloc[0]
+    assert r["known_date"] == pd.Timestamp("2026-08-31") and r["known_src"] == "deadline_fix"
+    assert info["known_before_end"] == 1
+
+
 def test_pit_correction_before_and_after(lib, tmp_path):
     load(lib, tmp_path)
     q = lambda d: fin.pit_fundamentals(d, codes=["600519"], fields=["revenue"], period="20231231", lib=lib)  # noqa: E731

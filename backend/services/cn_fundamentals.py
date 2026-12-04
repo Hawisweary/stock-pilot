@@ -15,6 +15,7 @@ known_date 规则(防未来函数,宁晚勿早):
 - 取 ann_date 和 f_ann_date 中较晚的一个(Tushare:ann_date 公告日期,f_ann_date 实际公告日期;
   更正后的版本 f_ann_date 是更正公告日)
 - 两个都缺:用法定披露截止日(一季报 4/30、半年报 8/31、三季报 10/31、年报次年 4/30),known_src='deadline'
+- 公告日早于报告期末(源数据错误):同样用法定披露截止日,known_src='deadline_fix'
 - fina_indicator 没有 f_ann_date:update_flag=1 的行借用同一报告期利润表(report_type 1)最晚的
   known_date(晚于自身 ann_date 时),known_src='income';否则更正后的指标会在原公告日就"被知道"
 
@@ -133,6 +134,12 @@ def from_tushare_fin(raw: pd.DataFrame, statement: str) -> tuple[pd.DataFrame, d
     if none.any():
         known[none] = statutory_deadline(df.loc[none, "end_date"])
         src[none] = "deadline"
+    # 公告日早于报告期末是源数据错误(实测 603400.SH 2026 中报指标 ann_date=20260422),按缺失处理
+    early = known < df["end_date"]
+    info["known_before_end"] = int(early.sum())
+    if early.any():
+        known[early] = statutory_deadline(df.loc[early, "end_date"])
+        src[early] = "deadline_fix"
     df["known_date"] = known.astype("datetime64[ns]")
     df["known_src"] = src
 
