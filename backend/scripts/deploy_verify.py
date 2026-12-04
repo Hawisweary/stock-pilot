@@ -211,6 +211,22 @@ def stage_evening() -> None:
         conn.close()
 
 
+def job_summary(detail: str) -> str:
+    """调度状态里的作业详情:子进程最后一行 JSON({"job":…,"ok":…,"summary":"日期→日期 …"}),
+    可能被截断在 300 字而解析不了;取 summary,取不到就原样返回(老格式是纯文本)。"""
+    try:
+        v = json.loads(detail)
+        if isinstance(v, dict) and "summary" in v:
+            return str(v.get("summary") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    i = detail.find('"summary"')
+    if i >= 0:
+        rest = detail[i + len('"summary"'):].lstrip(" :")
+        return rest[1:] if rest.startswith('"') else rest
+    return detail
+
+
 def stage_nextday() -> None:
     """每日任务之后:日期对、状态与摘要一致;行情不全时不入队新单。"""
     today = cn_today()
@@ -218,7 +234,8 @@ def stage_nextday() -> None:
     detail = str(st.get("last_daily_detail") or "")
     status = st.get("last_daily_status")
     check("每日任务状态", None, f"{status} @ {st.get('last_daily_status_at')}:{detail[:300]}")
-    check("每日任务日期", detail.startswith(f"{today}→"), detail[:30])
+    summary = job_summary(detail)
+    check("每日任务日期", summary.startswith(f"{today}→"), summary[:30])
     partial = ("行情tushare失败" in detail) or ("当日行情不全" in detail)
     check("状态与摘要一致(行情问题记 partial,否则 ok)", status == ("partial" if partial else "ok"),
           f"status={status} 摘要含行情问题={partial}")
