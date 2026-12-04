@@ -110,6 +110,8 @@ def run_momentum_backtest_polars(
 
     if use_arctic():
         for code, dt, close, vol in arctic_close_volume_rows(start_str, end_str):
+            if close is None or float(close) <= 0:
+                continue
             quotes.setdefault(code, {})[dt] = {"close": close, "volume": vol}
     else:
         for r in conn.execute(
@@ -118,6 +120,9 @@ def run_momentum_backtest_polars(
                WHERE s.is_active = 1 AND q.trade_date BETWEEN ? AND ?""",
             (start_str, end_str),
         ).fetchall():
+            # 收盘价缺失 / 非正的行既不能估值也不能成交,当作当天没有行情
+            if r["close"] is None or float(r["close"]) <= 0:
+                continue
             quotes.setdefault(r["code"], {})[r["trade_date"]] = {
                 "close": float(r["close"]),
                 "volume": float(r["volume"] or 0),
@@ -138,12 +143,25 @@ def run_momentum_backtest_polars(
     trades: list = []
     rebalance_interval = min(5, max(1, len(dates) // 20))
 
+    # 每只股票最近一个有行情的收盘价:停牌期间的持仓按它估值(不按 0 计)
+    last_close: Dict[str, float] = {}
+
     for di, dt in enumerate(dates):
         available = {c: quotes[c][dt] for c in quotes if dt in quotes[c]}
+        for c, q in available.items():
+            last_close[c] = q["close"]
+        # 可交易 = 当天有行情且有成交量;口径同 trading_rules.trade_allowed
+        # (成交量 ≤ 0 或标了停牌即不能买卖,持仓不动)
+        tradable = {
+            c: q
+            for c, q in available.items()
+            if q["volume"] > 0 and not q.get("is_suspended")
+        }
         if di % rebalance_interval == 0 and di >= lookback:
+            # 只在可交易的股票里选,买入价一定取得到
             scores = {
                 c: factor_snap[c][dt]
-                for c in available
+                for c in tradable
                 if c in factor_snap and dt in factor_snap[c]
             }
             ranked = sorted(scores.items(), key=lambda x: -x[1])
@@ -151,14 +169,17 @@ def run_momentum_backtest_polars(
 
             for code in list(holdings):
                 if code not in selected:
-                    cash += holdings[code] * available[code]["close"]
+                    if code not in tradable:
+                        # A 股停牌不能交易:今天卖不掉,继续持有,下个调仓日再处理
+                        continue
+                    cash += holdings[code] * tradable[code]["close"]
                     trades.append(
                         {
                             "date": dt,
                             "code": code,
                             "name": name_map.get(code, ""),
                             "action": "SELL",
-                            "price": round(available[code]["close"], 2),
+                            "price": round(tradable[code]["close"], 2),
                             "shares": holdings[code],
                         }
                     )
@@ -167,7 +188,7 @@ def run_momentum_backtest_polars(
             if selected and cash > 0:
                 per = cash / len(selected)
                 for code in selected:
-                    price = available[code]["close"]
+                    price = tradable[code]["close"]
                     target_shares = max(0, int(per / price / 100) * 100)
                     diff = target_shares - holdings.get(code, 0)
                     if diff:
@@ -184,9 +205,8 @@ def run_momentum_backtest_polars(
                             }
                         )
 
-        hold_val = sum(
-            holdings.get(c, 0) * available.get(c, {}).get("close", 0) for c in holdings
-        )
+        # 停牌持仓按最近一个有行情的收盘价估值
+        hold_val = sum(shares * last_close.get(c, 0.0) for c, shares in holdings.items())
         daily_records.append(
             {
                 "date": dt,

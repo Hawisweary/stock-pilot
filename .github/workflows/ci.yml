@@ -63,7 +63,8 @@ jobs:
             tests/test_arctic_factor_backfill.py \
             tests/test_portfolio_price_fixes.py \
             tests/test_minor_fixes_20261204.py \
-            tests/test_corporate_actions.py
+            tests/test_corporate_actions.py \
+            tests/test_backtest_vector_suspension.py
 
   frontend:
     runs-on: ubuntu-latest
