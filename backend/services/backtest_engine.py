@@ -23,6 +23,27 @@ from services.strategy_selector import compute_backtest_day_scores, load_dividen
 from services.v5_score_query import load_score_snap_range, resolve_score_spec
 
 
+def _arctic_backtest_quotes(start_str: str, end_str: str) -> Dict[str, Dict[str, dict]]:
+    """回测行情(ArcticDB 前复权价,股数),形状同 SQLite 分支:{code: {date: {close, volume, open, high, low, change_pct, is_suspended}}}。
+    停牌日没有行(Tushare 不出停牌股日线),有行的都是 is_suspended=0。股票池 = stocks 表 is_active=1。"""
+    from services.research_quotes import arctic_quotes
+
+    df = arctic_quotes(start_str, end_str, columns=("close", "volume", "open", "high", "low", "change_pct"))
+    quotes: Dict[str, Dict[str, dict]] = {}
+    for r in df.itertuples(index=False):
+        c = float(r.close) if r.close == r.close else 0.0
+        quotes.setdefault(r.code, {})[r.trade_date] = {
+            "close": c,
+            "volume": float(r.volume) if r.volume == r.volume else 0.0,
+            "open": float(r.open) if r.open == r.open and r.open else c,
+            "high": float(r.high) if r.high == r.high and r.high else c,
+            "low": float(r.low) if r.low == r.low and r.low else c,
+            "change_pct": float(r.change_pct) if r.change_pct == r.change_pct else 0.0,
+            "is_suspended": 0,
+        }
+    return quotes
+
+
 def run_backtest(
     days: int = 90,
     top_n: int = 5,
@@ -57,16 +78,24 @@ def run_backtest(
     start_date = end_date - timedelta(days=int(buffer_days * 1.5))
     start_str, end_str = start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")
 
+    from services.research_quotes import use_arctic
+
+    arctic = use_arctic()  # AFR_RESEARCH_ENGINE=arctic:行情改从 ArcticDB 取(D7 第 1 批)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    all_dates = [
-        r["trade_date"]
-        for r in conn.execute(
-            """SELECT DISTINCT trade_date FROM stock_daily_quotes
-               WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date""",
-            (start_str, end_str),
-        ).fetchall()
-    ]
+    if arctic:
+        from services.research_quotes import arctic_trade_dates
+
+        all_dates = arctic_trade_dates(start_str, end_str)
+    else:
+        all_dates = [
+            r["trade_date"]
+            for r in conn.execute(
+                """SELECT DISTINCT trade_date FROM stock_daily_quotes
+                   WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date""",
+                (start_str, end_str),
+            ).fetchall()
+        ]
     if len(all_dates) < lookback + 10:
         conn.close()
         return {"error": f"数据不足，需至少{lookback + 10}个交易日"}
@@ -74,45 +103,48 @@ def run_backtest(
     dates = all_dates[-days:] if len(all_dates) >= days else all_dates
 
     quotes: Dict[str, Dict[str, dict]] = {}
-    qcols = "q.close, q.volume, q.high, q.low"
-    try:
-        info = conn.execute("PRAGMA table_info(stock_daily_quotes)").fetchall()
-        names = {r[1] for r in info}
-        if "open" in names:
-            qcols += ", q.open"
-        if "change_pct" in names:
-            qcols += ", q.change_pct"
-        if "is_suspended" in names:
-            qcols += ", q.is_suspended"
-        if "high" not in names:
+    if arctic:
+        quotes = _arctic_backtest_quotes(start_str, end_str)
+    else:
+        qcols = "q.close, q.volume, q.high, q.low"
+        try:
+            info = conn.execute("PRAGMA table_info(stock_daily_quotes)").fetchall()
+            names = {r[1] for r in info}
+            if "open" in names:
+                qcols += ", q.open"
+            if "change_pct" in names:
+                qcols += ", q.change_pct"
+            if "is_suspended" in names:
+                qcols += ", q.is_suspended"
+            if "high" not in names:
+                qcols = "q.close, q.volume"
+            if "low" not in names and "q.low" in qcols:
+                qcols = qcols.replace(", q.low", "")
+        except sqlite3.OperationalError:
             qcols = "q.close, q.volume"
-        if "low" not in names and "q.low" in qcols:
-            qcols = qcols.replace(", q.low", "")
-    except sqlite3.OperationalError:
-        qcols = "q.close, q.volume"
 
-    for r in conn.execute(
-        f"""SELECT s.code, q.trade_date, {qcols}
-           FROM stock_daily_quotes q JOIN stocks s ON q.stock_id = s.id
-           WHERE s.is_active = 1 AND q.trade_date BETWEEN ? AND ?
-           ORDER BY q.trade_date""",
-        (start_str, end_str),
-    ).fetchall():
-        entry = {
-            "close": float(r["close"] or 0),
-            "volume": float(r["volume"] or 0),
-        }
-        if "open" in r.keys():
-            entry["open"] = float(r["open"] or r["close"] or 0)
-        if "high" in r.keys():
-            entry["high"] = float(r["high"] or r["close"] or 0)
-        if "low" in r.keys():
-            entry["low"] = float(r["low"] or r["close"] or 0)
-        if "change_pct" in r.keys():
-            entry["change_pct"] = float(r["change_pct"] or 0)
-        if "is_suspended" in r.keys():
-            entry["is_suspended"] = int(r["is_suspended"] or 0)
-        quotes.setdefault(r["code"], {})[r["trade_date"]] = entry
+        for r in conn.execute(
+            f"""SELECT s.code, q.trade_date, {qcols}
+               FROM stock_daily_quotes q JOIN stocks s ON q.stock_id = s.id
+               WHERE s.is_active = 1 AND q.trade_date BETWEEN ? AND ?
+               ORDER BY q.trade_date""",
+            (start_str, end_str),
+        ).fetchall():
+            entry = {
+                "close": float(r["close"] or 0),
+                "volume": float(r["volume"] or 0),
+            }
+            if "open" in r.keys():
+                entry["open"] = float(r["open"] or r["close"] or 0)
+            if "high" in r.keys():
+                entry["high"] = float(r["high"] or r["close"] or 0)
+            if "low" in r.keys():
+                entry["low"] = float(r["low"] or r["close"] or 0)
+            if "change_pct" in r.keys():
+                entry["change_pct"] = float(r["change_pct"] or 0)
+            if "is_suspended" in r.keys():
+                entry["is_suspended"] = int(r["is_suspended"] or 0)
+            quotes.setdefault(r["code"], {})[r["trade_date"]] = entry
 
     name_map = {
         r["code"]: r["name"]

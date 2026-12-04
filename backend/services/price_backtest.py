@@ -10,19 +10,29 @@ def run_price_backtest(days=90, top_n=5, lookback=20, pos_style="equal"):
     start_date = end_date - timedelta(days=max(days + lookback + 60, 365))
     start_str, end_str = start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")
 
+    from services.research_quotes import arctic_close_volume_rows, arctic_trade_dates, use_arctic
+
+    arctic = use_arctic()  # AFR_RESEARCH_ENGINE=arctic:ArcticDB 前复权价(D7 第 1 批)
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
-    dates = [r["trade_date"] for r in conn.execute(
-        "SELECT DISTINCT trade_date FROM stock_daily_quotes WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date",
-        (start_str, end_str)).fetchall()]
+    if arctic:
+        dates = arctic_trade_dates(start_str, end_str)
+    else:
+        dates = [r["trade_date"] for r in conn.execute(
+            "SELECT DISTINCT trade_date FROM stock_daily_quotes WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date",
+            (start_str, end_str)).fetchall()]
     if len(dates) < lookback + 10:
         return {"error": f"数据不足，需{lookback+10}个交易日，仅{len(dates)}个"}
 
     quotes = {}
-    for r in conn.execute("""SELECT s.code, q.trade_date, q.close, q.volume
-        FROM stock_daily_quotes q JOIN stocks s ON q.stock_id=s.id
-        WHERE s.is_active=1 AND q.trade_date BETWEEN ? AND ? ORDER BY q.trade_date""",
-        (start_str, end_str)).fetchall():
-        quotes.setdefault(r["code"], {})[r["trade_date"]] = {"close": r["close"], "volume": r["volume"]}
+    if arctic:
+        for code, dt, close, vol in arctic_close_volume_rows(start_str, end_str):
+            quotes.setdefault(code, {})[dt] = {"close": close, "volume": vol}
+    else:
+        for r in conn.execute("""SELECT s.code, q.trade_date, q.close, q.volume
+            FROM stock_daily_quotes q JOIN stocks s ON q.stock_id=s.id
+            WHERE s.is_active=1 AND q.trade_date BETWEEN ? AND ? ORDER BY q.trade_date""",
+            (start_str, end_str)).fetchall():
+            quotes.setdefault(r["code"], {})[r["trade_date"]] = {"close": r["close"], "volume": r["volume"]}
 
     name_map = {r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM stocks WHERE is_active=1").fetchall()}
     conn.close()

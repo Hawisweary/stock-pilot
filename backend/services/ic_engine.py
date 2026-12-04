@@ -123,6 +123,29 @@ def _load_price_forward_returns(forward_days: int = 20) -> Dict[str, Dict[str, f
 
 
 def _load_price_forward_returns_uncached(forward_days: int) -> Dict[str, Dict[str, float]]:
+    from services.research_quotes import use_arctic
+
+    if use_arctic():
+        return _arctic_forward_returns(forward_days)
+    return _sqlite_forward_returns(forward_days)
+
+
+def _arctic_forward_returns(forward_days: int) -> Dict[str, Dict[str, float]]:
+    """同 _sqlite_forward_returns,价格取 ArcticDB 前复权收盘(AFR_RESEARCH_ENGINE=arctic)。股票池 = stocks 表全部。"""
+    from services.research_quotes import arctic_quotes, stock_codes
+
+    df = arctic_quotes(columns=("close",), codes=stock_codes(active_only=False))
+    df = df[df["close"].notna()]
+    fwd = df.groupby("code", sort=False)["close"].shift(-forward_days)
+    df = df.assign(r=((fwd / df["close"] - 1) * 100).round(4))
+    df = df[df["r"].notna() & (df["close"] > 0)]
+    out: Dict[str, Dict[str, float]] = defaultdict(dict)
+    for code, g in df.groupby("code", sort=False):
+        out[code] = dict(zip(g["trade_date"], g["r"].astype(float)))
+    return out
+
+
+def _sqlite_forward_returns(forward_days: int) -> Dict[str, Dict[str, float]]:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     from services.data_cleaner import ensure_quote_columns

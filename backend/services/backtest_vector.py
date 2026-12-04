@@ -24,17 +24,22 @@ def precompute_price_factors(
     """全市场逐日动量因子矩阵 {code: {date: score}}。"""
     import polars as pl
 
-    conn = sqlite3.connect(DB_PATH)
-    rows = conn.execute(
-        """SELECT s.code, q.trade_date, q.close, q.volume
-           FROM stock_daily_quotes q
-           JOIN stocks s ON q.stock_id = s.id
-           WHERE s.is_active = 1 AND q.trade_date BETWEEN ? AND ?
-             AND q.close IS NOT NULL
-           ORDER BY s.code, q.trade_date""",
-        (start_str, end_str),
-    ).fetchall()
-    conn.close()
+    from services.research_quotes import arctic_close_volume_rows, use_arctic
+
+    if use_arctic():  # AFR_RESEARCH_ENGINE=arctic:ArcticDB 前复权价(D7 第 1 批)
+        rows = arctic_close_volume_rows(start_str, end_str)
+    else:
+        conn = sqlite3.connect(DB_PATH)
+        rows = conn.execute(
+            """SELECT s.code, q.trade_date, q.close, q.volume
+               FROM stock_daily_quotes q
+               JOIN stocks s ON q.stock_id = s.id
+               WHERE s.is_active = 1 AND q.trade_date BETWEEN ? AND ?
+                 AND q.close IS NOT NULL
+               ORDER BY s.code, q.trade_date""",
+            (start_str, end_str),
+        ).fetchall()
+        conn.close()
 
     if not rows:
         return [], {}
@@ -101,16 +106,22 @@ def run_momentum_backtest_polars(
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     quotes: dict = {}
-    for r in conn.execute(
-        """SELECT s.code, q.trade_date, q.close, q.volume
-           FROM stock_daily_quotes q JOIN stocks s ON q.stock_id = s.id
-           WHERE s.is_active = 1 AND q.trade_date BETWEEN ? AND ?""",
-        (start_str, end_str),
-    ).fetchall():
-        quotes.setdefault(r["code"], {})[r["trade_date"]] = {
-            "close": float(r["close"]),
-            "volume": float(r["volume"] or 0),
-        }
+    from services.research_quotes import arctic_close_volume_rows, use_arctic
+
+    if use_arctic():
+        for code, dt, close, vol in arctic_close_volume_rows(start_str, end_str):
+            quotes.setdefault(code, {})[dt] = {"close": close, "volume": vol}
+    else:
+        for r in conn.execute(
+            """SELECT s.code, q.trade_date, q.close, q.volume
+               FROM stock_daily_quotes q JOIN stocks s ON q.stock_id = s.id
+               WHERE s.is_active = 1 AND q.trade_date BETWEEN ? AND ?""",
+            (start_str, end_str),
+        ).fetchall():
+            quotes.setdefault(r["code"], {})[r["trade_date"]] = {
+                "close": float(r["close"]),
+                "volume": float(r["volume"] or 0),
+            }
     name_map = {
         r["code"]: r["name"]
         for r in conn.execute("SELECT code, name FROM stocks WHERE is_active=1").fetchall()
