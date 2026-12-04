@@ -113,3 +113,16 @@ def test_adx_v2_sane():
     assert got.loc["U", "F023"].iloc[-1] > 50 and got.loc["U", "F031"].iloc[-1] == 1.0
     assert got.loc["Z", "F023"].iloc[-1] < 20 and got.loc["Z", "F031"].iloc[-1] == 0.0
     assert got.loc["U", "F023"].iloc[:28].isna().all()
+
+
+def test_px_scale_makes_f028_point_in_time():
+    """前复权价 + px_scale 算出的 F028 = 用当天原始价算的(除权日之外),且不随复权基准变化。"""
+    df = _make()
+    df = df[df["code"] == "000000"].copy()
+    raw = fp.compute_panel(df).set_index("trade_date")["F028"]
+    q = df.copy()
+    for col in ("close", "open", "high", "low"):
+        q[col] = q[col] * 0.37                                      # 换一个复权基准
+    q["px_scale"] = 1 / 0.37
+    got = fp.compute_panel(q).set_index("trade_date")["F028"]
+    assert np.allclose(got.dropna(), raw.dropna(), atol=1.01e-4, rtol=0)

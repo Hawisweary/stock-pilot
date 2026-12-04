@@ -14,7 +14,9 @@
   这里用标准 Wilder ADX(14)(时间正序,TR / ±DM 用 alpha=1/14 的递推平滑)。版本记为 v2
 - F029 / F030 融资余额变化:数据在 SQLite eastmoney_margin,这里不算
 
-输入列:code、trade_date、close(复权价)、open、high、low、volume,可选 turnover(%)。
+输入列:code、trade_date、close(复权价)、open、high、low、volume,可选 turnover(%)、px_scale。
+除 F028(WQ Alpha#12,用价格差)外,其余因子对复权基准不敏感(比值、收益、相关)。px_scale = 当天原始价 / 复权价,
+给了就把 F028 的价格差换成当天价格口径 —— 否则以"最新一天"为基准的前复权价每次除权都会改写历史 F028。
 open / high / low 缺失或为 0 时按收盘价(同 load_quote_panel 的 `r[2] or r[1]`);volume 缺失按 0。
 """
 from __future__ import annotations
@@ -148,6 +150,8 @@ def compute_panel(df: pd.DataFrame) -> pd.DataFrame:
     out["F026"] = _round(std, 4)
 
     dv, dc = v - G.shift(v, 1), c - G.shift(c, 1)
+    if "px_scale" in d.columns:  # F028 用价格差,换成"当天价格"口径,历史值不随以后的除权变化
+        dc = dc * d["px_scale"].astype(float)
     out["F028"] = _round(np.sign(dv) * (-dc), 4)
     out.loc[G.n < 3, "F028"] = np.nan
 
