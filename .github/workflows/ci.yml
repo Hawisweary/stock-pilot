@@ -60,7 +60,8 @@ jobs:
             tests/test_research_quotes.py \
             tests/test_factor_panel.py \
             tests/test_arctic_factor_backfill.py \
-            tests/test_portfolio_price_fixes.py
+            tests/test_portfolio_price_fixes.py \
+            tests/test_minor_fixes_20261204.py
 
   frontend:
     runs-on: ubuntu-latest

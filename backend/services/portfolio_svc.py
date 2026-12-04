@@ -1862,15 +1862,20 @@ def update_portfolio_settings(portfolio_id: int, **kwargs) -> dict:
 
 
 def _count_trading_days(from_date: str, to_date: str) -> int:
-    """统计 (from_date, to_date] 区间内的实际交易日数。"""
-    conn = connect_db(write=True)
-    n = conn.execute(
-        """SELECT COUNT(DISTINCT trade_date) FROM stock_daily_quotes
-           WHERE trade_date > ? AND trade_date <= ?""",
-        (from_date, to_date),
-    ).fetchone()[0]
-    conn.close()
-    return int(n)
+    """统计 (from_date, to_date] 区间内的交易日数(按交易日历)。
+
+    以前数行情表里出现过的日期:盘中当天还没入库,会少算 1 天(T+N 持有期判断偏严)。
+    """
+    from datetime import date as _date, timedelta as _td
+
+    from services.trade_calendar import is_trading_day
+
+    d0, d1 = _date.fromisoformat(str(from_date)[:10]), _date.fromisoformat(str(to_date)[:10])
+    n, cur = 0, d0
+    while cur < d1:
+        cur += _td(days=1)
+        n += 1 if is_trading_day(cur) else 0
+    return n
 
 
 def _latest_close_row(conn: sqlite3.Connection, code: str):

@@ -16,12 +16,14 @@ def compute_all_risk_scores(calc_date: str = None):
     for s in stocks:
         sid = s["id"]
         # 获取近60日收盘价
-        rows = conn.execute("""SELECT trade_date, close, volume FROM stock_daily_quotes
+        rows = conn.execute("""SELECT trade_date, close, volume, amount FROM stock_daily_quotes
             WHERE stock_id=? AND close IS NOT NULL ORDER BY trade_date DESC LIMIT 60""", (sid,)).fetchall()
         if len(rows) < 20: continue
         rows.reverse()
         closes = [r["close"] for r in rows]
         volumes = [r["volume"] or 0 for r in rows]
+        # 成交额优先用表里的 amount(元);没有才用 收盘 × 量(量有一段是手,会差 100 倍)
+        amounts = [float(r["amount"]) if r["amount"] else closes[i] * volumes[i] for i, r in enumerate(rows)]
 
         # 1. 波动率（年化）
         log_rets = [math.log(closes[i]/closes[i-1]) for i in range(1, len(closes))]
@@ -44,7 +46,8 @@ def compute_all_risk_scores(calc_date: str = None):
         else: dd_score = 0
 
         # 3. 流动性风险（日均成交额分位）
-        avg_amount = sum(closes[i]*volumes[i] for i in range(min(20, len(closes)))) / min(20, len(closes))
+        recent = amounts[-20:]  # 最近 20 天(rows 已按日期正序;以前取的是 60 天里最早的 20 天)
+        avg_amount = sum(recent) / len(recent)
         results.append({
             "stock_id": sid, "vol_score": vol_score, "dd_score": dd_score,
             "avg_amount": avg_amount, "vol_20d": round(vol_20d, 3),

@@ -8,15 +8,20 @@ from config import DB_PATH
 from services.score_cache import get_latest_dimension
 
 
-def _load_quote_hist(conn: sqlite3.Connection) -> dict[int, list]:
-    """一次查询加载全市场近 60 日行情，按 stock_id 分组。"""
+def _load_quote_hist(conn: sqlite3.Connection, as_of: str | None = None) -> dict[int, list]:
+    """一次查询加载全市场截至 as_of(含)最近 60 个交易日的行情,按 stock_id 分组。
+
+    以前窗口写死 date('now')(还是 UTC):补算历史日期时会用到那天之后的行情。
+    """
+    as_of = as_of or date.today().strftime("%Y-%m-%d")
     rows = conn.execute(
         """SELECT stock_id, trade_date, close, volume, turnover
            FROM stock_daily_quotes
            WHERE stock_id IN (SELECT id FROM stocks WHERE is_active=1)
              AND close IS NOT NULL
-             AND trade_date >= date('now', '-120 days')
-           ORDER BY stock_id, trade_date DESC"""
+             AND trade_date <= ? AND trade_date >= date(?, '-120 days')
+           ORDER BY stock_id, trade_date DESC""",
+        (as_of, as_of),
     ).fetchall()
     grouped: dict[int, list] = defaultdict(list)
     for r in rows:
@@ -36,7 +41,7 @@ def compute_all_sentiment(date_str: str = None):
         date_str = date.today().strftime("%Y-%m-%d")
 
     stocks = conn.execute("SELECT id, code FROM stocks WHERE is_active=1").fetchall()
-    hist_map = _load_quote_hist(conn)
+    hist_map = _load_quote_hist(conn, date_str)
     conn.close()
 
     stock_data = []

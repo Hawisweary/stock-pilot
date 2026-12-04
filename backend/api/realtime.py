@@ -210,8 +210,47 @@ async def get_realtime_kline(stock_id: int, period: str = "daily", count: int = 
     conn.close()
     kline = [dict(r) for r in rows]
     kline.reverse()
+    if p in ("1w", "1m"):
+        kline = _aggregate_bars(kline, p)
 
     return {"stock_id": stock_id, "period": period, "kline": kline}
+
+
+def _aggregate_bars(daily: list[dict], p: str) -> list[dict]:
+    """日线 → 周线(ISO 周)/ 月线:开 = 第一天开、收 = 最后一天收、高 / 低取极值、量相加,date = 周期内最后一个交易日。
+    以前周 / 月 K 只是多取一倍日线原样返回,没有聚合。空值跳过;整周期都缺的字段为 None。"""
+    from datetime import date as _d
+
+    def key(ds: str):
+        y, m, dd = (int(x) for x in str(ds)[:10].split("-"))
+        if p == "1m":
+            return (y, m)
+        iso = _d(y, m, dd).isocalendar()
+        return (iso[0], iso[1])
+
+    out: list[dict] = []
+    cur_key, bar = None, None
+    for r in daily:
+        k = key(r["date"])
+        if k != cur_key:
+            if bar:
+                out.append(bar)
+            cur_key, bar = k, {"date": r["date"], "open": r.get("open"), "high": r.get("high"),
+                               "low": r.get("low"), "close": r.get("close"), "volume": r.get("volume") or 0}
+            continue
+        bar["date"] = r["date"]
+        if bar["open"] is None:
+            bar["open"] = r.get("open")
+        for f, fn in (("high", max), ("low", min)):
+            v = r.get(f)
+            if v is not None:
+                bar[f] = v if bar[f] is None else fn(bar[f], v)
+        if r.get("close") is not None:
+            bar["close"] = r["close"]
+        bar["volume"] = (bar["volume"] or 0) + (r.get("volume") or 0)
+    if bar:
+        out.append(bar)
+    return out
 
 
 async def _fetch_5min_kline(code: str):

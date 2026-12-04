@@ -88,9 +88,9 @@ def sync_forecast(
     start_date = (date.fromisoformat(trade_date) - timedelta(days=lookback * 2)).isoformat()
 
     # 加载收盘价、成交量、成交额
-    quotes: dict[int, list[tuple[str, float, float, float]]] = {}
+    quotes: dict[int, list[tuple[str, float, float, float, float]]] = {}
     for row in conn.execute(
-        """SELECT stock_id, trade_date, close, volume, amount
+        """SELECT stock_id, trade_date, close, volume, amount, turnover
            FROM stock_daily_quotes
            WHERE trade_date >= ? AND trade_date <= ? AND close IS NOT NULL AND close > 0
            ORDER BY stock_id, trade_date""",
@@ -99,7 +99,7 @@ def sync_forecast(
         sid = int(row[0])
         if sid not in quotes:
             quotes[sid] = []
-        quotes[sid].append((row[1], float(row[2]), float(row[3] or 0), float(row[4] or 0)))
+        quotes[sid].append((row[1], float(row[2]), float(row[3] or 0), float(row[4] or 0), float(row[5] or 0)))
 
     # 获取活跃股票列表
     active_stocks = {int(row[0]) for row in conn.execute("SELECT id FROM stocks WHERE is_active=1")}
@@ -116,7 +116,7 @@ def sync_forecast(
             continue
 
         recent = hist[-20:]
-        turnovers = [h[2] for h in recent if h[2] > 0]
+        turnovers = [h[4] for h in recent if h[4] > 0]  # 换手率 %(以前误用 h[2] 成交量,页面上显示几百万 %)
         amounts = [h[3] for h in recent if h[3] > 0]
 
         avg_turnover_20 = sum(turnovers) / len(turnovers) if turnovers else 0.0

@@ -72,6 +72,7 @@ def test_sync_forecast():
     rows = get_forecast_for_stock(conn, 1)
     assert len(rows) >= 1
     assert rows[0]["forecast_vol_20"] > 0
+    assert rows[0]["avg_turnover_20"] == 2.0          # 换手率 %,不是成交量(1e6)
 
     summary2 = get_summary_for_date(conn, trade_date="2026-07-30")
     assert summary2["total_records"] >= 1
