@@ -44,6 +44,12 @@ def _per_stock_realized(journal: list[dict]) -> dict[str, dict]:
         rec = out.setdefault(code, {"realized": 0.0, "closed_qty": 0, "name": j.get("name") or code})
         if action == "BUY":
             lots.setdefault(code, []).append({"shares": sh, "price": price * (1 + COMMISSION)})
+        elif action == "BONUS":  # 送转:price 存每股送转比例,批次股数加、成本价摊薄
+            from services.corporate_actions import scale_fifo_lots
+
+            scale_fifo_lots(lots.get(code, []), price)
+        elif action == "DIVIDEND":  # 现金分红计入这只股的已实现盈亏
+            rec["realized"] += sh * price
         elif action == "SELL" and lots.get(code):
             net = price * (1 - COMMISSION - STAMP_TAX)
             rem = sh

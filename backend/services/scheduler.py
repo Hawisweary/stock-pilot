@@ -397,6 +397,14 @@ def start_scheduler(app):
 def run_morning_tasks() -> str:
     """开盘执行待处理自动卖单/调仓。"""
     msg = ""
+    try:  # 先处理今天除权的送转 / 分红,再执行待成交单(持仓股数、现金要先对)
+        from services.corporate_actions import run_morning
+
+        ca = run_morning()
+        if ca and ca != "无":
+            msg += f"除权除息({ca}) "
+    except Exception as e:
+        msg += f"除权除息:{str(e)[:40]} "
     try:
         from services.portfolio_svc import execute_pending_orders_at_open
 
@@ -946,6 +954,16 @@ def run_daily_tasks():
         _bound_wal(_fh)
     except Exception as e:
         msg += f"维度同步:{e} "
+
+    try:
+        _dlog(_fh, "▶ 除权除息")
+        from services.corporate_actions import run_daily as _ca_daily
+
+        _ca = _ca_daily(today)
+        _dlog(_fh, f"· {_ca}")
+        msg += f"除权除息({_ca}) "
+    except Exception as e:  # 失败只记摘要,不影响模拟盘快照 / 入队
+        msg += f"除权除息:{str(e)[:60]} "
 
     try:
         _dlog(_fh, "▶ 模拟盘快照/入队")

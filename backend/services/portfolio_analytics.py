@@ -89,8 +89,11 @@ def _journal_stats(journal: list[dict]) -> dict:
     """FIFO 配对买卖，统计已实现盈亏（口径：买入含佣成本价，卖出扣佣+印花税）"""
     from services.trading_rules import COMMISSION, STAMP_TAX
 
+    from services.corporate_actions import scale_fifo_lots
+
     lots: dict[str, list[dict]] = {}
     closed: list[dict] = []
+    dividends = 0.0  # 现金分红计入已实现盈亏,但不算一笔平仓(不影响胜率 / 持有天数)
     for j in sorted(journal, key=lambda x: x.get("trade_date", "")):
         code = j.get("code", "")
         action = (j.get("action") or "").upper()
@@ -100,6 +103,10 @@ def _journal_stats(journal: list[dict]) -> dict:
         if action == "BUY":
             cost_price = price * (1 + COMMISSION)  # 含佣成本价（与 avg_cost 口径一致）
             lots.setdefault(code, []).append({"shares": sh, "price": cost_price, "date": td})
+        elif action == "BONUS":  # 送转:price 存的是每股送转比例
+            scale_fifo_lots(lots.get(code, []), price)
+        elif action == "DIVIDEND":  # 现金分红:shares × 每股分红
+            dividends += sh * price
         elif action == "SELL" and code in lots:
             net_sell = price * (1 - COMMISSION - STAMP_TAX)  # 卖出净所得每股
             rem = sh
@@ -121,7 +128,7 @@ def _journal_stats(journal: list[dict]) -> dict:
         return {
             "win_rate_pct": 0,
             "avg_hold_days": 0,
-            "realized_pnl": 0,
+            "realized_pnl": round(dividends, 2),
             "closed_trades": 0,
             "total_trades": len(journal),
         }
@@ -129,7 +136,7 @@ def _journal_stats(journal: list[dict]) -> dict:
     return {
         "win_rate_pct": round(wins / len(closed) * 100, 1),
         "avg_hold_days": round(sum(c["hold_days"] for c in closed) / len(closed), 1),
-        "realized_pnl": round(sum(c["pnl"] for c in closed), 2),
+        "realized_pnl": round(sum(c["pnl"] for c in closed) + dividends, 2),
         "closed_trades": len(closed),
         "total_trades": len(journal),
     }

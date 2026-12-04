@@ -819,8 +819,8 @@ function PortfolioInner() {
                   {journal.map((j, i) => (
                     <div key={i} className="border-b border-border py-1 flex justify-between gap-2 font-mono tabular-nums">
                       <span>{j.trade_date} {j.code} @ {Number(j.price).toFixed(2)}{j.quote_date && j.quote_date !== j.trade_date ? ` (${j.quote_date})` : ""}</span>
-                      <span className={j.action === "BUY" ? "text-up shrink-0" : "text-down shrink-0"}>
-                        {j.action === "BUY" ? "买" : "卖"} {j.shares}
+                      <span className={j.action === "BUY" ? "text-up shrink-0" : j.action === "SELL" ? "text-down shrink-0" : "text-muted-foreground shrink-0"}>
+                        {{ BUY: "买", SELL: "卖", DIVIDEND: "分红", BONUS: "送转 +" }[j.action as string] ?? j.action} {j.shares}
                         {j.price_source ? <span className="text-muted-foreground ml-1">{j.price_source === "realtime" ? "实时" : "收盘"}</span> : null}
                         {j.commission != null ? ` · ¥${((j.commission || 0) + (j.tax || 0)).toFixed(2)}` : ""}
                       </span>
