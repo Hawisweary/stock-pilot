@@ -5,7 +5,10 @@
     python scripts/arctic_import_us.py --reconcile         # 只读对账:复权一致性 + 与 us.db 日线比对
 
 - 成分区间 → instrument 见 services/us_universe.py(改名、代码复用两张表)
-- 每只股票的价格从候选原始文件里拼:yfinance(按最新代码,通常有全部历史)优先,Tiingo 补;
+- 每只股票的价格从候选原始文件里拼:同一代码两源都有的日子用 Tiingo(原始价 + 明确的拆股 / 分红记录),
+  其余用 yfinance(按最新代码,通常有全部历史);本公司代码优先于改名前的旧代码。
+  (12/4:yfinance 会把分拆悄悄折进历史价却不留拆股记录(HWM 2020 年以前整段 ÷1.304),
+  也会把合并换股比例记成拆股(AVB 2026-08-14 记 2.793),按它的拆股还原原始价就错了;Tiingo 这两处都对)
   旧代码只认到改名前一天(之后同名数据多半是别家复用),中间断开 30 天以上的数据段只保留和在册区间重叠的
 - 存原始成交价:yfinance 的价、量、分红都按之后的拆股调整过,这里按它的拆股记录还原;
   复权因子由分红和拆股算(与 Yahoo / Tiingo 的复权收盘价比,同一来源内比值应为常数)
@@ -122,7 +125,7 @@ def assemble(inst: str, wins, windows: list[tuple[str, str | None]], staging: Pa
             d = d[keep]
             if d.empty:
                 continue
-            d = d.assign(src=f"{src}:{t}", prio=(0 if src == "yf" else 2) + (0 if t == inst else 1))
+            d = d.assign(src=f"{src}:{t}", prio=(0 if t == inst else 2) + (0 if src == "tiingo" else 1))
             parts.append(d)
     if not parts:
         return pd.DataFrame(), notes

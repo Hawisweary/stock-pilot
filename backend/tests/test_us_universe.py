@@ -187,3 +187,19 @@ def test_load_yf_raw_roundtrip(tmp_path):
     assert np.allclose(d["close"].to_numpy(), raw)
     f = imp.adj_factor(d)
     assert f.iloc[3] == pytest.approx(4.0)
+
+
+def test_same_ticker_prefers_tiingo(tmp_path):
+    """同一代码两源都有的日子用 Tiingo:yfinance 会把分拆悄悄折进历史价(HWM)、把换股比例记成拆股(AVB)。"""
+    s = tmp_path / "us"
+    (s / "prices_yf").mkdir(parents=True)
+    (s / "prices_tiingo").mkdir()
+    ds = [f"{d:%Y-%m-%d}" for d in pd.bdate_range("2020-01-01", periods=40)]
+    px = np.linspace(20, 24, 40)
+    yf = px.copy()
+    yf[:20] /= 1.304                                   # 分拆前整段被缩小,却没有拆股记录
+    _yf(ds, yf).to_parquet(s / "prices_yf" / "HHH.parquet")
+    _tiingo(ds[5:], px[5:]).to_parquet(s / "prices_tiingo" / "HHH.parquet")
+    df, _ = imp.assemble("HHH", [("HHH", None)], [("2020-01-01", None)], s)
+    assert set(df["src"].iloc[5:]) == {"tiingo:HHH"} and set(df["src"].iloc[:5]) == {"yf:HHH"}
+    assert np.allclose(df["close"].iloc[5:].to_numpy(), px[5:])
