@@ -13,14 +13,14 @@ import config
 from services.tushare_adapter import (
     code_to_ts_code,
     fetch_broker_recommend,
-    fetch_cyq_perf,
+    fetch_cyq_perf_by_date,
     fetch_holder_trade,
     fetch_margin_detail,
     fetch_pledge_detail,
-    fetch_pledge_stat,
+    fetch_pledge_stat_by_date,
     fetch_repurchase,
     fetch_share_float,
-    fetch_stk_holdernumber,
+    fetch_stk_holdernumber_range,
 )
 
 
@@ -142,99 +142,101 @@ def sync_holder_trade(conn: sqlite3.Connection, code_map: dict[str, int], start:
     return {"rows": len(rows)}
 
 
-# ── 逐股拉取（有频次限制，需控制速度）─────────────────────────────────────────
+# ── 原"逐股"三项:改成按日期拉全市场(2026-12-05)────────────────────────────
+# 以前对每只在册股票各调一次接口(5292 次 × 0.35 秒节流,三项合计 1.5–3 小时,周度任务常被 6 小时上限强杀),
+# 而且每只都把窗口里的全部记录重拉一遍。Tushare 这三个接口都支持不传 ts_code、按日期取全市场
+# (开发机 12/5 实测:质押统计按周截止日一次 2267 只、股东户数一周 912 条、筹码一个交易日 5578 只),
+# 改成按日期分页拉,窗口 30 天约 100 次请求、1 分钟以内。只写在册股票(和以前一样)。
 
 
-def sync_pledge_stat(conn: sqlite3.Connection, stocks: list[tuple[int, str, str]], end: str) -> dict:
-    """股权质押统计。建议每周或每月跑一次，日常不跑。"""
+def _ts_map(stocks: list[tuple[int, str, str]]) -> dict[str, int]:
+    return {str(code)[:6]: int(sid) for sid, code, _m in stocks}
+
+
+def _trading_days(start: str, end: str) -> list[str]:
+    """[start, end](YYYYMMDD)里的交易日,升序。"""
+    from datetime import date as _d, timedelta as _td
+
+    from services.trade_calendar import is_trading_day
+
+    d0 = _d(int(start[:4]), int(start[4:6]), int(start[6:]))
+    d1 = _d(int(end[:4]), int(end[4:6]), int(end[6:]))
+    out, cur = [], d0
+    while cur <= d1:
+        if is_trading_day(cur):
+            out.append(cur.strftime("%Y%m%d"))
+        cur += _td(days=1)
+    return out
+
+
+def _week_last_days(start: str, end: str) -> list[str]:
+    """[start, end] 里每周最后一个交易日(质押统计的周度截止日)。"""
+    from datetime import datetime as _dt
+
+    days = _trading_days(start, end)
+    out = []
+    for i, d in enumerate(days):
+        w = _dt.strptime(d, "%Y%m%d").isocalendar()[:2]
+        nxt = _dt.strptime(days[i + 1], "%Y%m%d").isocalendar()[:2] if i + 1 < len(days) else None
+        if nxt != w:
+            out.append(d)
+    return out
+
+
+def sync_pledge_stat(conn: sqlite3.Connection, stocks: list[tuple[int, str, str]], start: str, end: str) -> dict:
+    """股权质押统计(周度):窗口内每周最后一个交易日各拉一次全市场。"""
+    ids = _ts_map(stocks)
     rows: list[tuple] = []
-    errors: list[str] = []
-    for i, (stock_id, code, market) in enumerate(stocks, 1):
-        ts_code = code_to_ts_code(code, market if market in ("BJ",) else None)
-        try:
-            data = fetch_pledge_stat(ts_code=ts_code, end_date=end)
-            for r in data:
-                rows.append((
-                    stock_id, r["end_date"], r["pledge_count"], r["unrest_pledge"],
-                    r["rest_pledge"], r["total_share"], r["pledge_ratio"],
-                ))
-        except Exception as e:
-            errors.append(f"{code}:{e}")
-            if i % 100 == 0:
-                time.sleep(1)
-        if i % 200 == 0:
-            _insert_or_replace_many(conn, """
-                INSERT OR REPLACE INTO stock_pledge_stat
-                (stock_id, end_date, pledge_count, unrest_pledge, rest_pledge, total_share, pledge_ratio)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, rows)
-            rows = []
+    weeks = _week_last_days(start, end)
+    for d in weeks:
+        for r in fetch_pledge_stat_by_date(end_date=d):
+            sid = ids.get(r["ts_code"][:6])
+            if sid is not None:
+                rows.append((sid, r["end_date"], r["pledge_count"], r["unrest_pledge"],
+                             r["rest_pledge"], r["total_share"], r["pledge_ratio"]))
     _insert_or_replace_many(conn, """
         INSERT OR REPLACE INTO stock_pledge_stat
         (stock_id, end_date, pledge_count, unrest_pledge, rest_pledge, total_share, pledge_ratio)
         VALUES (?, ?, ?, ?, ?, ?, ?)
     """, rows)
-    return {"rows": len(rows), "errors": errors[:5]}
+    return {"rows": len(rows), "weeks": len(weeks)}
 
 
 def sync_holdernumber(conn: sqlite3.Connection, stocks: list[tuple[int, str, str]], start: str, end: str) -> dict:
-    """股东户数。逐股，Tushare 有较高频次限制，适配器 0.35s 节流已够用。"""
-    rows: list[tuple] = []
-    errors: list[str] = []
-    for i, (stock_id, code, market) in enumerate(stocks, 1):
-        ts_code = code_to_ts_code(code, market if market in ("BJ",) else None)
-        try:
-            data = fetch_stk_holdernumber(ts_code=ts_code, start_date=start, end_date=end)
-            for r in data:
-                rows.append((stock_id, r["ann_date"], r["end_date"], r["holder_num"]))
-        except Exception as e:
-            errors.append(f"{code}:{e}")
-        if i % 200 == 0:
-            _insert_or_replace_many(conn, """
-                INSERT OR REPLACE INTO stock_holdernumber
-                (stock_id, ann_date, end_date, holder_num)
-                VALUES (?, ?, ?, ?)
-            """, rows)
-            rows = []
+    """股东户数:公告日在窗口内的全市场记录(分页)。"""
+    ids = _ts_map(stocks)
+    rows = []
+    for r in fetch_stk_holdernumber_range(start_date=start, end_date=end):
+        sid = ids.get(r["ts_code"][:6])
+        if sid is not None:
+            rows.append((sid, r["ann_date"], r["end_date"], r["holder_num"]))
     _insert_or_replace_many(conn, """
         INSERT OR REPLACE INTO stock_holdernumber
         (stock_id, ann_date, end_date, holder_num)
         VALUES (?, ?, ?, ?)
     """, rows)
-    return {"rows": len(rows), "errors": errors[:5]}
+    return {"rows": len(rows)}
 
 
 def sync_cyq_perf(conn: sqlite3.Connection, stocks: list[tuple[int, str, str]], start: str, end: str) -> dict:
-    """每日筹码及胜率。逐股，5000 积分限制 200 次/分钟，0.35s 节流安全。"""
-    rows: list[tuple] = []
-    errors: list[str] = []
-    for i, (stock_id, code, market) in enumerate(stocks, 1):
-        ts_code = code_to_ts_code(code, market if market in ("BJ",) else None)
-        try:
-            data = fetch_cyq_perf(ts_code=ts_code, start_date=start, end_date=end)
-            for r in data:
-                rows.append((
-                    stock_id, r["trade_date"], r["his_low"], r["his_high"], r["cost_5pct"],
-                    r["cost_15pct"], r["cost_50pct"], r["cost_85pct"], r["cost_95pct"],
-                    r["weight_avg"], r["winner_rate"],
-                ))
-        except Exception as e:
-            errors.append(f"{code}:{e}")
-        if i % 100 == 0:
-            _insert_or_replace_many(conn, """
-                INSERT OR REPLACE INTO stock_cyq_perf
-                (stock_id, trade_date, his_low, his_high, cost_5pct, cost_15pct, cost_50pct,
-                 cost_85pct, cost_95pct, weight_avg, winner_rate)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, rows)
-            rows = []
-    _insert_or_replace_many(conn, """
-        INSERT OR REPLACE INTO stock_cyq_perf
-        (stock_id, trade_date, his_low, his_high, cost_5pct, cost_15pct, cost_50pct,
-         cost_85pct, cost_95pct, weight_avg, winner_rate)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, rows)
-    return {"rows": len(rows), "errors": errors[:5]}
+    """每日筹码及胜率:窗口内每个交易日拉一次全市场,每天写一次库。"""
+    ids = _ts_map(stocks)
+    total, days = 0, _trading_days(start, end)
+    for d in days:
+        rows = []
+        for r in fetch_cyq_perf_by_date(trade_date=d):
+            sid = ids.get(r["ts_code"][:6])
+            if sid is not None:
+                rows.append((sid, r["trade_date"], r["his_low"], r["his_high"], r["cost_5pct"], r["cost_15pct"],
+                             r["cost_50pct"], r["cost_85pct"], r["cost_95pct"], r["weight_avg"], r["winner_rate"]))
+        _insert_or_replace_many(conn, """
+            INSERT OR REPLACE INTO stock_cyq_perf
+            (stock_id, trade_date, his_low, his_high, cost_5pct, cost_15pct, cost_50pct,
+             cost_85pct, cost_95pct, weight_avg, winner_rate)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, rows)
+        total += len(rows)
+    return {"rows": total, "days": len(days)}
 
 
 # ── 融资融券：按交易日全市场拉取 ────────────────────────────────────────────
@@ -355,7 +357,7 @@ def sync_tushare_event_data(
     if not skip_pledge:
         result["pledge_detail"] = _part("pledge_detail", lambda: sync_pledge_detail(conn, code_map, start, end))
     if not skip_pledge_stat and not skip_per_stock:
-        result["pledge_stat"] = _part("pledge_stat(逐股)", lambda: sync_pledge_stat(conn, stocks, end))
+        result["pledge_stat"] = _part("pledge_stat(按周全市场)", lambda: sync_pledge_stat(conn, stocks, start, end))
     if not skip_share_float:
         result["share_float"] = _part("share_float", lambda: sync_share_float(conn, code_map, start, end))
     if not skip_repurchase:
@@ -363,9 +365,9 @@ def sync_tushare_event_data(
     if not skip_holder_trade:
         result["holder_trade"] = _part("holder_trade", lambda: sync_holder_trade(conn, code_map, start, end))
     if not skip_holdernumber and not skip_per_stock:
-        result["holdernumber"] = _part("holdernumber(逐股)", lambda: sync_holdernumber(conn, stocks, start, end))
+        result["holdernumber"] = _part("holdernumber(按日期全市场)", lambda: sync_holdernumber(conn, stocks, start, end))
     if not skip_cyq_perf and not skip_per_stock:
-        result["cyq_perf"] = _part("cyq_perf(逐股)", lambda: sync_cyq_perf(conn, stocks, start, end))
+        result["cyq_perf"] = _part("cyq_perf(按日全市场)", lambda: sync_cyq_perf(conn, stocks, start, end))
     if not skip_margin:
         result["margin_detail"] = _part("margin_detail", lambda: sync_margin_detail(conn, code_map, start, end))
     if broker_recommend:

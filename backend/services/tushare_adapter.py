@@ -869,6 +869,58 @@ def fetch_pledge_stat(ts_code: str, end_date: str) -> list[dict[str, Any]]:
     return rows
 
 
+def _fetch_paged(api: str, fields: str, max_pages: int = 50, **params) -> "pd.DataFrame":
+    """不传 ts_code 的全市场查询,按 offset 翻页直到取到空页(各接口单次上限不同且没公开,不猜上限)。"""
+    import pandas as pd
+
+    pro = _pro()
+    parts, offset = [], 0
+    for _ in range(max_pages):
+        df = _call_with_retry(lambda: getattr(pro, api)(**params, fields=fields, offset=offset))
+        if df is None or df.empty:
+            break
+        parts.append(df)
+        offset += len(df)
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+
+
+def fetch_pledge_stat_by_date(end_date: str) -> list[dict[str, Any]]:
+    """股权质押统计,某个周度截止日的全市场(只有存在质押的股票)。end_date 为该周最后一个交易日 YYYYMMDD。"""
+    df = _fetch_paged("pledge_stat", "ts_code,end_date,pledge_count,unrest_pledge,rest_pledge,total_share,pledge_ratio",
+                      end_date=end_date)
+    return [{
+        "ts_code": str(r.get("ts_code", "")),
+        "end_date": _fmt_date(r.get("end_date")),
+        "pledge_count": None if _f(r.get("pledge_count")) is None else int(_f(r.get("pledge_count"))),
+        "unrest_pledge": _f(r.get("unrest_pledge")),
+        "rest_pledge": _f(r.get("rest_pledge")),
+        "total_share": _f(r.get("total_share")),
+        "pledge_ratio": _f(r.get("pledge_ratio")),
+    } for _, r in df.iterrows()]
+
+
+def fetch_stk_holdernumber_range(start_date: str, end_date: str) -> list[dict[str, Any]]:
+    """股东户数,公告日在 [start_date, end_date] 的全市场记录。"""
+    df = _fetch_paged("stk_holdernumber", "ts_code,ann_date,end_date,holder_num",
+                      start_date=start_date, end_date=end_date)
+    return [{
+        "ts_code": str(r.get("ts_code", "")),
+        "ann_date": _fmt_date(r.get("ann_date")),
+        "end_date": _fmt_date(r.get("end_date")),
+        "holder_num": None if _f(r.get("holder_num")) is None else int(_f(r.get("holder_num"))),
+    } for _, r in df.iterrows()]
+
+
+def fetch_cyq_perf_by_date(trade_date: str) -> list[dict[str, Any]]:
+    """每日筹码及胜率,某个交易日的全市场。"""
+    df = _fetch_paged("cyq_perf", "ts_code,trade_date,his_low,his_high,cost_5pct,cost_15pct,cost_50pct,"
+                                  "cost_85pct,cost_95pct,weight_avg,winner_rate", trade_date=trade_date)
+    keys = ("his_low", "his_high", "cost_5pct", "cost_15pct", "cost_50pct", "cost_85pct", "cost_95pct",
+            "weight_avg", "winner_rate")
+    return [{"ts_code": str(r.get("ts_code", "")), "trade_date": _fmt_date(r.get("trade_date")),
+             **{k: _f(r.get(k)) for k in keys}} for _, r in df.iterrows()]
+
+
 def fetch_share_float(ts_code: str | None, start_date: str, end_date: str) -> list[dict[str, Any]]:
     """限售股解禁。ts_code 为空时按公告日期区间全市场拉取；start_date/end_date 格式 YYYYMMDD。"""
     pro = _pro()

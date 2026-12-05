@@ -86,7 +86,7 @@ def test_tushare_event_sync_logs_each_part(monkeypatch):
     lines: list[str] = []
     r = tes.sync_tushare_event_data(conn=sqlite3.connect(":memory:"), skip_per_stock=False, log=lines.append)
     assert r["cyq_perf"] == {"rows": 1}
-    assert any("tushare cyq_perf(逐股) 开始" in ln for ln in lines)
+    assert any("tushare cyq_perf(按日全市场) 开始" in ln for ln in lines)
     assert sum("tushare" in ln and "s {" in ln for ln in lines) == 8  # 8 个子项各一条耗时
 
 
