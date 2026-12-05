@@ -66,6 +66,7 @@ jobs:
             tests/test_tushare_market_wide.py \
             tests/test_trade_calendar_back.py \
             tests/test_compare_scorers.py \
+            tests/test_export_qlib.py \
             tests/test_portfolio_price_fixes.py \
             tests/test_minor_fixes_20261204.py \
             tests/test_corporate_actions.py \
