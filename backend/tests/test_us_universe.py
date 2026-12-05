@@ -203,3 +203,13 @@ def test_same_ticker_prefers_tiingo(tmp_path):
     df, _ = imp.assemble("HHH", [("HHH", None)], [("2020-01-01", None)], s)
     assert set(df["src"].iloc[5:]) == {"tiingo:HHH"} and set(df["src"].iloc[:5]) == {"yf:HHH"}
     assert np.allclose(df["close"].iloc[5:].to_numpy(), px[5:])
+
+
+def test_drop_stale_rows():
+    """无成交、价格照抄前收的行去掉;有分红 / 拆股的、真有成交的保留。"""
+    idx = pd.to_datetime(["2020-01-02", "2020-01-03", "2020-01-06", "2020-01-07", "2020-01-08"])
+    d = pd.DataFrame({"open": [10, 10, 10, 10.5, 10.5], "high": [10.2, 10, 10, 10.6, 10.5],
+                      "low": [9.8, 10, 10, 10.4, 10.5], "close": [10, 10, 10, 10.5, 10.5],
+                      "volume": [1e6, 1, 0, 2e5, 0], "dividend": [0, 0, 0.3, 0, 0], "split": 1.0}, index=idx)
+    out = imp.drop_stale(d)
+    assert list(out.index.strftime("%m-%d")) == ["01-02", "01-06", "01-07"]

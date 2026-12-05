@@ -87,6 +87,17 @@ def load_tiingo(path: Path) -> pd.DataFrame:
     return out
 
 
+def drop_stale(d: pd.DataFrame) -> pd.DataFrame:
+    """去掉"没成交、价格照抄前一天"的行:量 ≤ 1、最高 = 最低 = 前收,且当天没有分红 / 拆股。
+    这类行是数据源在退市后 / 上市前 / 停牌期间补出来的(Tiingo 256 行,如 EVHC 退市后 43 天、AVB 2026-08-17;
+    yfinance 3787 行,多在上市前,如 SW、FERG、AMCR),留着会变成"在交易、收益为 0"的假数据。"""
+    if d.empty:
+        return d
+    stale = ((d["volume"].fillna(0) <= 1) & (d["high"] == d["low"]) & (d["close"] == d["close"].shift())
+             & (d["dividend"] == 0) & (d["split"] == 1))
+    return d[~stale]
+
+
 LOADERS = {"yf": ("prices_yf", load_yf), "tiingo": ("prices_tiingo", load_tiingo)}
 
 
@@ -110,6 +121,10 @@ def assemble(inst: str, wins, windows: list[tuple[str, str | None]], staging: Pa
             if bad.any():
                 notes.append(f"{src}:{t} 去掉坏行 {int(bad.sum())}")
                 d = d[~bad]
+            n0 = len(d)
+            d = drop_stale(d)
+            if len(d) < n0:
+                notes.append(f"{src}:{t} 去掉无成交照抄行 {n0 - len(d)}")
             if last:
                 d = d[d.index <= pd.Timestamp(last) + timedelta(days=3)]
             if d.empty:
