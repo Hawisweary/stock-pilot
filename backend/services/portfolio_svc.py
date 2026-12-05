@@ -469,7 +469,7 @@ def fetch_rt_cache_for_all_portfolios() -> dict[str, dict]:
     if _rt_cache_store["data"] and _time.time() - _rt_cache_store["ts"] < _rt_cache_ttl():
         return _rt_cache_store["data"]
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     try:
         codes = [
             r[0]
@@ -587,7 +587,7 @@ def get_pnl_summary(rt_cache: dict[str, dict] | None = None) -> dict:
 
     code_pairs_all = [(r["code"], r["stock_id"]) for r in all_positions]
     if code_pairs_all:
-        conn2 = sqlite3.connect(DB_PATH)
+        conn2 = connect_db()
         try:
             mark_prices = resolve_mark_prices_with_meta(code_pairs_all, conn2, rt_cache=rt_cache)
         finally:
@@ -2252,8 +2252,7 @@ def stale_pending_orders(max_age_days: int = 3) -> dict:
     from datetime import date, timedelta
 
     cutoff = (date.today() - timedelta(days=max_age_days)).isoformat()
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
+    conn = connect_db()
     try:
         rows = conn.execute(
             """SELECT o.portfolio_id, p.name, o.kind, o.execute_date, o.reason

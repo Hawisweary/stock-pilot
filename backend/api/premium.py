@@ -4,6 +4,7 @@ from config import DB_PATH
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from api_utils import execute_sql
+from db_util import connect_db
 
 router = APIRouter(prefix="/api", tags=["premium"])
 
@@ -28,7 +29,7 @@ async def sync_all_financials():
 @router.get("/financials/{stock_id}")
 async def get_financials(stock_id: int):
     import sqlite3
-    conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
+    conn = connect_db()
     rows = conn.execute("SELECT * FROM financial_statements WHERE stock_id=? ORDER BY report_date DESC LIMIT 4",
                         (stock_id,)).fetchall()
     conn.close()
@@ -45,7 +46,7 @@ async def generate_review():
 @router.get("/review/latest")
 async def latest_review():
     import sqlite3
-    conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
+    conn = connect_db()
     try:
         row = conn.execute("SELECT * FROM daily_reviews ORDER BY date DESC LIMIT 1").fetchone()
         conn.close()
@@ -98,8 +99,7 @@ async def add_journal_entry(
 
     if lots <= 0 or lots % 100 != 0:
         raise HTTPException(status_code=400, detail="lots 须为 100 的整数倍")
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
+    conn = connect_db(write=True)  # D8:写事务一开始就拿写锁
     _ensure_tables(conn)
     stock = conn.execute(
         "SELECT id, code, name FROM stocks WHERE code=? AND is_active=1", (stock_code,)
@@ -162,7 +162,7 @@ async def export_scores(format: str = "csv"):
 @router.get("/export/backtest")
 async def export_backtest():
     import sqlite3
-    conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
+    conn = connect_db()
     rows = conn.execute("SELECT * FROM comprehensive_scores ORDER BY calc_date DESC LIMIT 500").fetchall()
     conn.close()
     headers = "stock_id,calc_date,composite,fundamental,technical,news,capital,policy,mood,valuation"
