@@ -202,14 +202,21 @@ async def get_realtime_kline(stock_id: int, period: str = "daily", count: int = 
     # 日/周/月从DB读取
     day_map = {"1d": 365, "1w": 365*3, "1m": 365*5}
     limit = day_map.get(p, 365)
-    rows = conn.execute(
-        "SELECT trade_date as date, open, high, low, close, volume FROM stock_daily_quotes "
-        "WHERE stock_id=? ORDER BY trade_date DESC LIMIT ?",
-        (stock_id, limit if p == "1d" else limit * 2)
-    ).fetchall()
-    conn.close()
-    kline = [dict(r) for r in rows]
-    kline.reverse()
+    n = limit if p == "1d" else limit * 2
+    from services.display_quotes import daily_bars, use_arctic_display
+
+    if use_arctic_display():  # D7 第 3 批 ①:ArcticDB 前复权(停牌日无行)
+        conn.close()
+        kline = [{"date": r.pop("trade_date"), **r} for r in daily_bars(stock_id, adjust="qfq")][-n:]
+    else:
+        rows = conn.execute(
+            "SELECT trade_date as date, open, high, low, close, volume FROM stock_daily_quotes "
+            "WHERE stock_id=? ORDER BY trade_date DESC LIMIT ?",
+            (stock_id, n)
+        ).fetchall()
+        conn.close()
+        kline = [dict(r) for r in rows]
+        kline.reverse()
     if p in ("1w", "1m"):
         kline = _aggregate_bars(kline, p)
 

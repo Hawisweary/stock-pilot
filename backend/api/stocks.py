@@ -682,13 +682,20 @@ async def analyze_all_valuation():
 
 
 @router.get("/stocks/{stock_id}/kline")
-async def stock_kline(stock_id: int, period: str = "weekly", days: int = KLINE_DISPLAY_DAYS):
-    """周K/月K 从日线聚合；days 为交易日窗口，日/周/月统一截断"""
-    import sqlite3
-    conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
-    rows = conn.execute("""SELECT trade_date, open, high, low, close, volume FROM stock_daily_quotes
-        WHERE stock_id=? AND close IS NOT NULL ORDER BY trade_date""", (stock_id,)).fetchall()
-    conn.close()
+async def stock_kline(stock_id: int, period: str = "weekly", days: int = KLINE_DISPLAY_DAYS,
+                      adjust: str = "qfq"):
+    """周K/月K 从日线聚合；days 为交易日窗口，日/周/月统一截断。
+    AFR_DISPLAY_ENGINE=arctic 时从 ArcticDB 取(adjust:qfq 前复权 / none 原始价 / hfq 后复权);默认照旧读 SQLite"""
+    from services.display_quotes import daily_bars, use_arctic_display
+
+    if use_arctic_display():
+        rows = daily_bars(stock_id, adjust=adjust)
+    else:
+        import sqlite3
+        conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
+        rows = conn.execute("""SELECT trade_date, open, high, low, close, volume FROM stock_daily_quotes
+            WHERE stock_id=? AND close IS NOT NULL ORDER BY trade_date""", (stock_id,)).fetchall()
+        conn.close()
     if not rows:
         return {"stock_id": stock_id, "kline": [], "technical": []}
     window = rows[-days:] if len(rows) > days else rows
