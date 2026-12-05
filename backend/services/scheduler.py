@@ -537,6 +537,28 @@ def _arctic_daily_sync(timeout: int = 600) -> str:
     return f"至{(s.get('last') or {}).get('daily')}" + (f",没发全{short}" if short else "")
 
 
+def _arctic_factor_daily(timeout: int = 600) -> str:
+    """D7 第 2 批:把技术因子续进 ArcticDB factor_tech(scripts/arctic_factor_daily.py,子进程)。
+    factor_tech 还没回算时脚本自己跳过。非 0 退出抛异常。"""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "arctic_factor_daily.py")
+    r = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=timeout)
+    lines = [ln for ln in (r.stdout or "").splitlines() if ln.strip()]
+    if r.returncode != 0:
+        raise RuntimeError(f"exit={r.returncode} {(r.stderr or '')[-120:]}")
+    try:
+        s = json.loads(lines[-1])
+    except Exception:
+        return (lines[-1] if lines else "")[:80]
+    if "skipped" in s:
+        return "跳过:" + str(s["skipped"])[:30]
+    return f"至{s.get('daily_last')},追加{s.get('appended_days', 0)}天"
+
+
 DAILY_PARTIAL_MARKERS = ("行情tushare失败", "当日行情不全")
 
 
@@ -718,6 +740,14 @@ def run_daily_tasks():
         msg += f"ArcticDB日线({r}) "
     except Exception as e:  # 只多写一份 ArcticDB,失败不影响后面的步骤
         msg += f"ArcticDB日线:{str(e)[:60]} "
+
+    try:
+        _dlog(_fh, "▶ ArcticDB技术因子")
+        r = _arctic_factor_daily()
+        _dlog(_fh, f"· {r}")
+        msg += f"ArcticDB技术因子({r}) "
+    except Exception as e:  # 只多写一份 ArcticDB,失败不影响后面的步骤
+        msg += f"ArcticDB技术因子:{str(e)[:60]} "
 
     try:
         _dlog(_fh, "▶ 估值")

@@ -314,6 +314,10 @@ def analyze_score_column(
 
 
 def _load_factor_rows(factor_id: str) -> list:
+    from services import factor_tech
+
+    if factor_tech.use_factor_tech() and factor_tech.covers(factor_id):  # D7 第 2 批:技术因子读 ArcticDB
+        return factor_tech.factor_rows(factor_id)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
