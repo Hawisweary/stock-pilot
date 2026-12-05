@@ -11,7 +11,9 @@
 然后把各评分模块的 DB_PATH 指向影子库各跑一遍,评分代码一行不改。**真实库只读,结果只写进临时影子库。**
 
 现在比的模块:风险分(risk_scorer)、情绪分(sentiment_scorer)、波动 / 流动性预测(volatility_forecast)、
-市场特征(market_regime.compute_market_features)。其他第 ② 组模块按同样方式往 PROBES 里加。
+市场特征(market_regime.compute_market_features)、V5 情绪代理(mood_scorer.compute_mood_proxy)、
+行业轮动(sector_rotation)、V5 Beta(v5_scorer._stock_beta_vs_csi300)。新闻 / 资金流 / 综合分两边原样复制。
+不比:资金分(capital_scorer 用腾讯实时行情,不读日线历史)、批量评分编排(batch_score_compute,调的就是上面这些)。
 """
 from __future__ import annotations
 
@@ -37,17 +39,43 @@ QUOTE_COLS = ["stock_id", "trade_date", "open", "high", "low", "close", "volume"
 # ── 影子库 ─────────────────────────────────────────────────────────────
 
 
+# 两个影子库都原样复制的辅助表(表名, 日期列):只取 [date − 60 天, date],评分里要用的新闻热度、资金流、综合分
+EXTRA_TABLES = [("stock_news", "pub_date"), ("stock_fund_flow_daily", "trade_date"),
+                ("sector_fund_flow_daily", "trade_date"), ("comprehensive_scores", "calc_date")]
+_WINDOW: dict = {}
+
+
+def _copy_extra(c: sqlite3.Connection, src: sqlite3.Connection) -> None:
+    lo, hi = _WINDOW.get("lo"), _WINDOW.get("hi")
+    for t, col in EXTRA_TABLES:
+        row = src.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()
+        if not row or not row[0]:
+            continue
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone():
+            c.execute(row[0])
+        if lo and hi:
+            cols = [r[1] for r in src.execute(f"PRAGMA table_info({t})")]
+            rows = src.execute(f"SELECT {','.join(cols)} FROM {t} WHERE substr({col},1,10) BETWEEN ? AND ?",
+                               (lo, hi)).fetchall()
+            c.executemany(f"INSERT INTO {t} ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", rows)
+    for t in ("stock_mood_v5_daily",):
+        row = src.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()
+        if row and row[0]:
+            c.execute(row[0])
+
+
 def _base(path: str, real: str) -> sqlite3.Connection:
     c = sqlite3.connect(path)
     src = sqlite3.connect(f"file:{real}?mode=ro", uri=True)
     try:
-        for t in ("stocks", "comprehensive_scores", "volatility_forecast_daily"):
+        for t in ("stocks", "volatility_forecast_daily"):
             row = src.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()
             if row and row[0]:
                 c.execute(row[0])
         cols = [r[1] for r in src.execute("PRAGMA table_info(stocks)")]
         rows = src.execute(f"SELECT {','.join(cols)} FROM stocks").fetchall()
         c.executemany(f"INSERT INTO stocks ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", rows)
+        _copy_extra(c, src)
     finally:
         src.close()
     c.execute("""CREATE TABLE stock_daily_quotes (id INTEGER PRIMARY KEY, stock_id INTEGER, trade_date TEXT,
@@ -172,8 +200,67 @@ def probe_regime(path: str, d: str) -> dict:
         c.close()
 
 
+def probe_mood(path: str, d: str) -> dict:
+    """V5 情绪代理:逐股 compute_mood_proxy(不写库);全市场涨停家数要联网,两边固定同一个值。"""
+    from services import mood_scorer as ms
+
+    out = {}
+    with _db(path, ms):
+        ids = [r[0] for r in sqlite3.connect(path).execute("SELECT id FROM stocks WHERE is_active=1")]
+        for sid in ids:
+            m = ms.compute_mood_proxy(sid, calc_date=d, market_limit_up=50)
+            out[int(sid)] = m.get("mood_raw")
+            out[f"tier:{sid}"] = m.get("mood_tier")
+            out[f"turnover_pct:{sid}"] = m.get("turnover_pct")
+    return out
+
+
+def probe_rotation(path: str, d: str) -> dict:
+    """行业轮动:各行业 5 日相对强弱 / 拥挤度(force=True 不走缓存)。"""
+    from services import sector_rotation as sr
+
+    orig = sr.latest_trading_date
+    sr.latest_trading_date = lambda db_path=None: d
+    try:
+        with _db(path, sr):
+            r = sr.compute_sector_rotation_signals(force=True)
+    finally:
+        sr.latest_trading_date = orig
+    out = {}
+    for it in r.get("all") or r.get("sectors") or []:
+        name = it.get("industry")
+        out[f"rel_strength:{name}"] = it.get("rel_strength")
+        out[f"crowding:{name}"] = it.get("crowding")
+        out[f"turnover_ratio:{name}"] = it.get("turnover_ratio")
+    return out
+
+
+def probe_beta(path: str, d: str) -> dict:
+    """V5 的 60 日 Beta(相对沪深 300)。指数 K 线两边共用同一份(只取一次)。"""
+    from services import market_index as mi
+    from services import v5_scorer as vs
+
+    k = _WINDOW.get("csi300")
+    if k is None:
+        try:
+            k = mi.fetch_index_kline("sh000300", days=80, with_technical=False)
+        except Exception:  # noqa: BLE001
+            k = {"kline": []}
+        _WINDOW["csi300"] = k
+    orig = mi.fetch_index_kline
+    mi.fetch_index_kline = lambda *a, **kw: k
+    c = sqlite3.connect(path)
+    try:
+        ids = [r[0] for r in c.execute("SELECT id FROM stocks WHERE is_active=1")]
+        return {int(sid): vs._stock_beta_vs_csi300(c, sid) for sid in ids}
+    finally:
+        mi.fetch_index_kline = orig
+        c.close()
+
+
 PROBES = {"risk_score": probe_risk, "sentiment": probe_sentiment, "vol_forecast": probe_vol_forecast,
-          "market_features": probe_regime}
+          "market_features": probe_regime, "mood_v5": probe_mood, "sector_rotation": probe_rotation,
+          "beta_v5": probe_beta}
 
 
 # ── 比较 ─────────────────────────────────────────────────────────────
@@ -202,8 +289,8 @@ def compare_series(a: dict, b: dict, codes: dict[int, str], top: int = 8) -> dic
         diffs = sorted(xs, key=lambda t: -abs(t[2] - t[1]))
         same = sum(1 for _, x, y in xs if abs(x - y) <= 1e-6 * max(1.0, abs(x)))
         def name(k):
-            sid = int(str(k).split(":")[-1])
-            return codes.get(sid, str(sid))
+            tail = str(k).split(":")[-1]
+            return codes.get(int(tail), tail) if tail.isdigit() else tail
         out[g] = {"both": len(xs), "same": round(same / len(xs), 4) if xs else None,
                   "corr": _corr([x for _, x, _ in xs], [y for _, _, y in xs]),
                   "worst": [(name(k), round(x, 4), round(y, 4)) for k, x, y in diffs[:top]]}
@@ -217,6 +304,8 @@ def compare_dict(a: dict, b: dict) -> dict:
 def run(d: str, days: int = 400, real: str | None = None, lib=None, probes=None) -> dict:
     real = real or config.DB_PATH
     start = (date.fromisoformat(d) - timedelta(days=days)).isoformat()
+    _WINDOW.clear()
+    _WINDOW.update(lo=(date.fromisoformat(d) - timedelta(days=60)).isoformat(), hi=d)
     t0 = time.time()
     with tempfile.TemporaryDirectory(prefix="cmp_scorers_") as tmp:
         pa, pb = os.path.join(tmp, "sqlite.db"), os.path.join(tmp, "arctic.db")
