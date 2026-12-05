@@ -41,7 +41,8 @@ QUOTE_COLS = ["stock_id", "trade_date", "open", "high", "low", "close", "volume"
 
 # 两个影子库都原样复制的辅助表(表名, 日期列):只取 [date − 60 天, date],评分里要用的新闻热度、资金流、综合分
 EXTRA_TABLES = [("stock_news", "pub_date"), ("stock_fund_flow_daily", "trade_date"),
-                ("sector_fund_flow_daily", "trade_date"), ("comprehensive_scores", "calc_date")]
+                ("sector_fund_flow_daily", "trade_date"), ("comprehensive_scores", "calc_date"),
+                ("valuation_snapshots", "as_of_date")]
 _WINDOW: dict = {}
 
 
