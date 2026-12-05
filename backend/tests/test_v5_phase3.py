@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import redirect_db_paths  # noqa: E402  已 import 模块里拷贝的 DB_PATH 也一起改
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -16,7 +17,7 @@ def phase3_db(tmp_path, monkeypatch):
     monkeypatch.setenv("TESTING", "1")
     import config
 
-    monkeypatch.setattr(config, "DB_PATH", str(db_path))
+    redirect_db_paths(monkeypatch, db_path)
     monkeypatch.setattr(config, "latest_trading_date", lambda db_path=None: "2026-06-04")
 
     conn = sqlite3.connect(db_path)
@@ -100,7 +101,7 @@ def test_classify_announcements(phase3_db, monkeypatch):
     import config
     from services.event_classifier import classify_announcements, get_stock_events
 
-    monkeypatch.setattr(config, "DB_PATH", str(phase3_db))
+    redirect_db_paths(monkeypatch, phase3_db)
     r = classify_announcements(reclassify=True)
     assert r["scanned"] >= 3
     assert r["classified"] >= 2
@@ -123,7 +124,7 @@ def test_classify_announcements(phase3_db, monkeypatch):
 def test_industry_eps_revision(phase3_db, monkeypatch):
     import config
 
-    monkeypatch.setattr(config, "DB_PATH", str(phase3_db))
+    redirect_db_paths(monkeypatch, phase3_db)
     from services.eastmoney_forecast_sync import sync_industry_eps_revision
 
     # 先补 revision_3m_pct
@@ -149,12 +150,15 @@ def test_industry_eps_revision(phase3_db, monkeypatch):
 def test_risk_scanner(phase3_db, monkeypatch):
     import config
 
-    monkeypatch.setattr(config, "DB_PATH", str(phase3_db))
+    redirect_db_paths(monkeypatch, phase3_db)
     from services.event_classifier import classify_announcements
     from services.risk_scanner import get_risk_flags, has_veto_risk, scan_risk_flags
 
+    from datetime import date as _date
+
     classify_announcements(reclassify=True)
-    r = scan_risk_flags()
+    # ST 按名称判断,和日期无关;标记日用今天,否则 has_veto_risk(近 180 天)随真实日期过期
+    r = scan_risk_flags(flag_date=_date.today().isoformat())
     assert r["st"] >= 1
     flags = get_risk_flags(2)
     assert any(f["flag_type"] == "st" for f in flags)
@@ -164,7 +168,7 @@ def test_risk_scanner(phase3_db, monkeypatch):
 def test_classify_events_llm(phase3_db, monkeypatch):
     import config
 
-    monkeypatch.setattr(config, "DB_PATH", str(phase3_db))
+    redirect_db_paths(monkeypatch, phase3_db)
     conn = sqlite3.connect(phase3_db)
     conn.execute("DELETE FROM stock_announcements WHERE stock_id=1")
     conn.execute(
@@ -208,7 +212,7 @@ def test_parse_llm_batch():
 def test_event_title_cache_roundtrip(phase3_db, monkeypatch):
     import config
 
-    monkeypatch.setattr(config, "DB_PATH", str(phase3_db))
+    redirect_db_paths(monkeypatch, phase3_db)
     from services.event_title_cache import lookup_titles, store_titles
 
     store_titles({"回购进展公告": "buyback", "板块大涨": ""})
@@ -221,7 +225,7 @@ def test_event_title_cache_roundtrip(phase3_db, monkeypatch):
 def test_llm_only_missing_news_filter(phase3_db, monkeypatch):
     import config
 
-    monkeypatch.setattr(config, "DB_PATH", str(phase3_db))
+    redirect_db_paths(monkeypatch, phase3_db)
     conn = sqlite3.connect(phase3_db)
     conn.execute(
         """INSERT INTO stock_announcements

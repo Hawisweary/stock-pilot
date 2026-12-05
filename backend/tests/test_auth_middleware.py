@@ -35,7 +35,13 @@ async def _call_next(request):
 TEST_KEY = "test-secret-key-123"
 
 
-@pytest.mark.asyncio
+@pytest.fixture
+def anyio_backend():
+    """环境里没有 pytest-asyncio,用 anyio 自带的 pytest 插件跑异步测试(只用 asyncio 后端)。"""
+    return "asyncio"
+
+
+@pytest.mark.anyio
 async def test_post_without_key_returns_401():
     """POST 无 Key → 401，与 API_KEY_REQUIRED=false 无关。"""
     with patch("middleware.API_KEY", TEST_KEY), patch("middleware.API_KEY_REQUIRED", False):
@@ -46,7 +52,7 @@ async def test_post_without_key_returns_401():
         assert resp.status_code == 401
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_delete_without_key_returns_401():
     """DELETE 无 Key → 401。"""
     with patch("middleware.API_KEY", TEST_KEY), patch("middleware.API_KEY_REQUIRED", False):
@@ -57,7 +63,7 @@ async def test_delete_without_key_returns_401():
         assert resp.status_code == 401
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_post_with_correct_key_passes():
     """POST 带正确 Key → 200。"""
     with patch("middleware.API_KEY", TEST_KEY), patch("middleware.API_KEY_REQUIRED", False):
@@ -68,7 +74,7 @@ async def test_post_with_correct_key_passes():
         assert resp.status_code == 200
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_get_without_key_passes_when_not_required():
     """GET 在 API_KEY_REQUIRED=false 时免鉴权。"""
     with patch("middleware.API_KEY", TEST_KEY), patch("middleware.API_KEY_REQUIRED", False):
@@ -79,7 +85,7 @@ async def test_get_without_key_passes_when_not_required():
         assert resp.status_code == 200
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_get_without_key_returns_401_when_required():
     """GET 在 API_KEY_REQUIRED=true 时无 Key → 401。"""
     with patch("middleware.API_KEY", TEST_KEY), patch("middleware.API_KEY_REQUIRED", True):
@@ -90,7 +96,7 @@ async def test_get_without_key_returns_401_when_required():
         assert resp.status_code == 401
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_public_path_always_passes():
     """PUBLIC_PATHS 永远免鉴权，即使 API_KEY_REQUIRED=true 且无 Key。"""
     with patch("middleware.API_KEY", TEST_KEY), patch("middleware.API_KEY_REQUIRED", True):

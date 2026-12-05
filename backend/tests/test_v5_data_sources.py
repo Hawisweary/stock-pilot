@@ -16,9 +16,14 @@ def v5_db(tmp_path, monkeypatch):
     db_path = tmp_path / "v5_test.db"
     monkeypatch.setenv("TESTING", "1")
     import config
+    from conftest import redirect_db_paths
 
-    monkeypatch.setattr(config, "DB_PATH", str(db_path))
-    monkeypatch.setattr(config, "latest_trading_date", lambda db_path=None: "2026-06-04")
+    redirect_db_paths(monkeypatch, db_path)  # 已 import 的模块里拷贝的 DB_PATH 也指向测试库(否则会读到真实库)
+    fake_ltd = lambda db_path=None: "2026-06-04"  # noqa: E731
+    monkeypatch.setattr(config, "latest_trading_date", fake_ltd)
+    import services.quality_metrics_calc as qmc  # 它 import 时也拷了一份 latest_trading_date
+
+    monkeypatch.setattr(qmc, "latest_trading_date", fake_ltd)
 
     conn = sqlite3.connect(db_path)
     conn.executescript(
@@ -33,7 +38,7 @@ def v5_db(tmp_path, monkeypatch):
             accounts_receivable REAL
         );
         CREATE TABLE financial_indicators (
-            stock_id INTEGER, calc_date TEXT, debt_to_equity REAL
+            stock_id INTEGER, calc_date TEXT, debt_to_equity REAL, roe REAL
         );
         CREATE TABLE stock_v5_metrics (
             stock_id INTEGER, calc_date TEXT,
@@ -78,7 +83,7 @@ def v5_db(tmp_path, monkeypatch):
             (pe, rev, np, cfo, assets),
         )
     conn.execute(
-        "INSERT INTO financial_indicators VALUES (1, '2026-06-04', 0.45)"
+        "INSERT INTO financial_indicators (stock_id, calc_date, debt_to_equity) VALUES (1, '2026-06-04', 0.45)"
     )
     conn.commit()
     conn.close()
@@ -196,9 +201,16 @@ def test_sync_v5_daily_does_not_nameerror_on_entry():
 
 
 @pytest.mark.network
-def test_sync_sector_fund_flow():
+def test_sync_sector_fund_flow(tmp_path, monkeypatch):
     import requests
+
+    import database
+    from conftest import redirect_db_paths
     from services.sector_fund_flow_sync import sync_sector_fund_flow
+
+    redirect_db_paths(monkeypatch, tmp_path / "flow.db")      # 写临时库(以前可能写进真实库)
+    database._conn = None
+    database.init()
 
     try:
         r = sync_sector_fund_flow("2026-06-04")

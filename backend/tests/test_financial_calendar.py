@@ -35,7 +35,14 @@ def cal_db(tmp_path, monkeypatch):
 def test_project_upcoming_after_q1(cal_db, monkeypatch):
     from services import financial_calendar as fc
 
-    monkeypatch.setattr(fc, "date", __import__("datetime").date)
+    import datetime as _dt
+
+    class _Day(_dt.date):  # 固定"今天" = 2026-05-01:原来用真实日期,过了 8 月底 Q2 披露日就测不到了
+        @classmethod
+        def today(cls):
+            return cls(2026, 5, 1)
+
+    monkeypatch.setattr(fc, "date", _Day)
 
     conn = sqlite3.connect(cal_db)
     fc.ensure_tables(conn)
@@ -46,7 +53,7 @@ def test_project_upcoming_after_q1(cal_db, monkeypatch):
     row = conn.execute(
         """SELECT period_end_date, report_type, disclosure_date, source
            FROM financial_calendar
-           WHERE stock_id=1 AND disclosure_date >= date('now')
+           WHERE stock_id=1 AND disclosure_date >= '2026-05-01'
            ORDER BY disclosure_date LIMIT 1"""
     ).fetchone()
     conn.close()

@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 def svc(tmp_path, monkeypatch):
     monkeypatch.setattr("services.trade_pricing._fetch_realtime", lambda code: None)
     monkeypatch.setattr("services.data_sources.tencent_quote", lambda codes: {})
+    monkeypatch.setenv("AFR_PORTFOLIO_RELAX_SESSION", "1")  # 放开交易时段,否则盘前 / 周末跑会被拒(同 test_portfolio_svc)
     db_file = str(tmp_path / "test.db")
     import config
 

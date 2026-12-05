@@ -48,6 +48,20 @@ def redirect_db(monkeypatch):
     )
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "network: 要联网(东财 / 腾讯 / Tushare 等);默认跳过,AFR_TEST_NETWORK=1 才跑")
+
+
+def pytest_collection_modifyitems(config, items):
+    """联网测试默认跳过:结果随外部接口变化,有的还会写库;CI 和日常回归都不该依赖外网。"""
+    if os.getenv("AFR_TEST_NETWORK") == "1":
+        return
+    skip = pytest.mark.skip(reason="联网测试,设 AFR_TEST_NETWORK=1 才跑")
+    for item in items:
+        if "network" in item.keywords:
+            item.add_marker(skip)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_default_arctic(tmp_path_factory, monkeypatch):
     """默认 ArcticDB 路径指向空的临时目录:测试不会读到开发机 data/arctic 里的真实数据

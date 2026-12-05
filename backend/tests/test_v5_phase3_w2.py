@@ -7,6 +7,22 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import redirect_db_paths  # noqa: E402  已 import 模块里拷贝的 DB_PATH 也一起改
+
+
+def _freeze_today(monkeypatch, y=2026, m=6, d=4):
+    """policy_event_sync 用 date.today() 算回看窗口;测试数据是 2026-05 的,固定"今天"免得随真实日期过期。"""
+    import datetime as _dt
+
+    from services import policy_event_sync as pes
+
+    class _Day(_dt.date):
+        @classmethod
+        def today(cls):
+            return cls(y, m, d)
+
+    monkeypatch.setattr(pes, "date", _Day)
+
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -17,7 +33,7 @@ def w2_db(tmp_path, monkeypatch):
     monkeypatch.setenv("TESTING", "1")
     import config
 
-    monkeypatch.setattr(config, "DB_PATH", str(db_path))
+    redirect_db_paths(monkeypatch, db_path)
     monkeypatch.setattr(config, "latest_trading_date", lambda db_path=None: "2026-06-04")
 
     conn = sqlite3.connect(db_path)
@@ -116,7 +132,8 @@ def test_sync_policy_events(w2_db, monkeypatch):
     import config
     from services.policy_event_sync import get_policy_events, sync_policy_events
 
-    monkeypatch.setattr(config, "DB_PATH", str(w2_db))
+    redirect_db_paths(monkeypatch, w2_db)
+    _freeze_today(monkeypatch)
     r = sync_policy_events(lookback_days=120)
     assert r["added"] >= 1
     items = get_policy_events()
@@ -131,7 +148,7 @@ def test_mood_flip_rule(w2_db, monkeypatch):
     import config
     from services.mood_scorer import compute_all_mood_v5, compute_mood_proxy
 
-    monkeypatch.setattr(config, "DB_PATH", str(w2_db))
+    redirect_db_paths(monkeypatch, w2_db)
     m = compute_mood_proxy(1, market_limit_up=90)
     assert m["turnover_pct"] >= 90
     assert m["capital_tier"] <= 0
@@ -151,7 +168,8 @@ def test_policy_score_v5(w2_db, monkeypatch):
     import config
     from services.policy_event_sync import get_policy_score_v5_for_stock
 
-    monkeypatch.setattr(config, "DB_PATH", str(w2_db))
+    redirect_db_paths(monkeypatch, w2_db)
+    _freeze_today(monkeypatch)
     conn = sqlite3.connect(w2_db)
     conn.execute(
         """INSERT INTO policy_events (pub_date, title, level, industries_json, source)
