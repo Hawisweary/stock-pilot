@@ -6,6 +6,18 @@ import sqlite3
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolate_default_arctic(tmp_path_factory, monkeypatch):
+    """默认 ArcticDB 路径指向空的临时目录:测试不会读到开发机 data/arctic 里的真实数据
+    (要用 ArcticDB 的测试都显式传自己的 uri / lib)。"""
+    try:
+        import config
+    except Exception:  # noqa: BLE001
+        return
+    p = tmp_path_factory.getbasetemp() / "default_arctic_empty"
+    monkeypatch.setattr(config, "ARCTIC_URI", f"lmdb://{p}?map_size=64MB", raising=False)
+
+
 @pytest.fixture()
 def gap_db(tmp_path, monkeypatch):
     db_path = tmp_path / "gap_test.db"

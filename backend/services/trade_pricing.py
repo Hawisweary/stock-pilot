@@ -195,6 +195,30 @@ def _days_between(a: str, b: str) -> int:
         return 0
 
 
+def _arctic_day(conn: sqlite3.Connection, stock_id: int, day: str, col: str) -> Optional[float]:
+    """ArcticDB 里某只股票某天的原始价(open / close / pre_close);今天及以后、库不可用、没有这天都返回 None。
+
+    D7 第 3 批 ④:SQLite 的开高低收在除权后会被改写成前复权价,补执行历史日期的单、算历史涨跌停价时
+    读到的可能不是当天真实成交价;ArcticDB 存的是原始价,pre_close 是 Tushare 按除权调整过的前收。
+    """
+    try:
+        if day >= _now_cn().date().isoformat():
+            return None
+        row = conn.execute("SELECT code FROM stocks WHERE id=?", (stock_id,)).fetchone()
+        if not row:
+            return None
+        from services import arctic_store as st
+
+        lib = st.get_library(st.LIB_CN, create=False)
+        df = st.read_panel(st.DAILY, day, day, codes=[str(row[0])], columns=[col], lib=lib)
+        if df.empty:
+            return None
+        v = float(df[col].iloc[0])
+        return v if v == v and v > 0 else None
+    except Exception:  # noqa: BLE001  ArcticDB 不可用时退回 SQLite
+        return None
+
+
 def _get_open_price(
     conn: sqlite3.Connection,
     stock_id: int,
@@ -208,6 +232,9 @@ def _get_open_price(
     模拟盘因此一直按上一交易日的开盘价成交(trade_journal.quote_date 早一个交易日)。
     """
     if prefer_date:
+        raw = _arctic_day(conn, stock_id, prefer_date, "open")
+        if raw is not None:
+            return raw, prefer_date
         row = conn.execute(
             """SELECT open, trade_date FROM stock_daily_quotes
                WHERE stock_id=? AND trade_date=? AND open IS NOT NULL AND open > 0""",
@@ -232,6 +259,9 @@ def _get_eod_close(
     conn: sqlite3.Connection, stock_id: int, prefer_date: Optional[str] = None
 ) -> Optional[tuple[float, str]]:
     if prefer_date:
+        raw = _arctic_day(conn, stock_id, prefer_date, "close")
+        if raw is not None:
+            return raw, prefer_date
         row = conn.execute(
             """SELECT close, trade_date FROM stock_daily_quotes
                WHERE stock_id=? AND trade_date=? AND close IS NOT NULL""",
@@ -250,7 +280,12 @@ def _get_eod_close(
 
 
 def _db_prev_close(conn: sqlite3.Connection, stock_id: int, before_date: str) -> Optional[float]:
-    """before_date 之前最近一个交易日的收盘价(原始价),用于推算涨跌停价。"""
+    """before_date 之前最近一个交易日的收盘价(原始价),用于推算涨跌停价。
+    before_date 是历史日期且 ArcticDB 有当天行情时,用 Tushare 的 pre_close(除权日已按送转 / 分红调整,
+    否则除权日的涨跌停价会按除权前的价算错)。"""
+    pc = _arctic_day(conn, stock_id, before_date, "pre_close")
+    if pc is not None:
+        return pc
     try:
         row = conn.execute(
             """SELECT close FROM stock_daily_quotes
