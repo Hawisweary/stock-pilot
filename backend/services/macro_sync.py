@@ -195,15 +195,10 @@ def backfill_macro_rates(*, days: int = 252) -> dict:
 
     conn = sqlite3.connect(DB_PATH)
     _ensure_macro_table(conn)
-    trade_dates = [
-        r[0]
-        for r in conn.execute(
-            """SELECT DISTINCT trade_date FROM stock_daily_quotes
-               WHERE close IS NOT NULL ORDER BY trade_date DESC LIMIT ?""",
-            (days,),
-        ).fetchall()
-    ]
-    trade_dates = sorted(trade_dates)
+    from config import latest_trading_date
+    from services.trade_calendar import trading_days_back
+
+    trade_dates = trading_days_back(latest_trading_date(), days)  # 交易日历,不再拿行情表当日历
     bonds = fetch_bond_yield_series(days=days)
     fx = fetch_usd_cnh_series(days=days)
 

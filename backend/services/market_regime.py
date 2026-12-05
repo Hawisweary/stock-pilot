@@ -408,20 +408,17 @@ def _ma20_slope(closes: list[float]) -> float:
 
 
 def _trade_dates(conn: sqlite3.Connection, trade_date: str, limit: int) -> list[str]:
-    rows = conn.execute(
-        """SELECT DISTINCT trade_date FROM stock_daily_quotes
-           WHERE trade_date <= ? AND close IS NOT NULL
-           ORDER BY trade_date DESC LIMIT ?""",
-        (trade_date, limit),
-    ).fetchall()
-    return [r[0] for r in rows]
+    """截至 trade_date 最近 limit 个交易日,新的在前(交易日历;以前拿行情表当日历,缺一天就数错)。"""
+    from services.trade_calendar import trading_days_back
+
+    return list(reversed(trading_days_back(trade_date, limit)))
 
 
 def _compute_ad_ratio(conn: sqlite3.Connection, trade_date: str) -> Optional[float]:
-    prev = conn.execute(
-        "SELECT MAX(trade_date) FROM stock_daily_quotes WHERE trade_date < ? AND close IS NOT NULL",
-        (trade_date,),
-    ).fetchone()
+    """涨跌家数比:和前一个交易日比(交易日历)。前一天行情缺失就不算,不再拿更早的一天凑。"""
+    from services.trade_calendar import prev_trading_day
+
+    prev = (prev_trading_day(trade_date),)
     if not prev or not prev[0]:
         return None
     row = conn.execute(

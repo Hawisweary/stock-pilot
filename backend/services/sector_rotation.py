@@ -10,17 +10,19 @@ from services.score_sql import per_stock_latest_join
 
 
 def _recent_trade_dates(conn: sqlite3.Connection, n_back: int = 5) -> tuple[str | None, str | None]:
-    """返回 (最新交易日, n_back 个交易日前)。"""
-    rows = conn.execute(
-        """SELECT DISTINCT trade_date FROM stock_daily_quotes
-           WHERE close IS NOT NULL ORDER BY trade_date DESC LIMIT ?""",
-        (n_back + 1,),
-    ).fetchall()
-    if len(rows) < 2:
+    """返回 (最新的完整交易日, n_back 个交易日前)。
+
+    最新日取行情完整的那天(当天只写进几行时退回上一天,同 config.latest_trading_date);
+    往前数用交易日历,行情表缺一天也不会数错。"""
+    from services.trade_calendar import trading_days_back
+
+    if not conn.execute("SELECT 1 FROM stock_daily_quotes WHERE close IS NOT NULL LIMIT 1").fetchone():
         return None, None
-    latest = rows[0][0]
-    base = rows[min(n_back, len(rows) - 1)][0]
-    return latest, base
+    latest = latest_trading_date()
+    days = trading_days_back(latest, n_back + 1)
+    if len(days) < 2:
+        return None, None
+    return latest, days[0]
 
 
 def _load_sector_fund_flow(conn: sqlite3.Connection) -> dict[str, float]:

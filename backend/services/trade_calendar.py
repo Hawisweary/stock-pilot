@@ -20,10 +20,14 @@ def _load() -> set[str]:
     with _lock:
         if _open_dates is None:
             conn = sqlite3.connect(config.DB_PATH)
-            rows = conn.execute(
-                "SELECT cal_date FROM trade_calendar WHERE is_open=1"
-            ).fetchall()
-            conn.close()
+            try:
+                rows = conn.execute(
+                    "SELECT cal_date FROM trade_calendar WHERE is_open=1"
+                ).fetchall()
+            except sqlite3.OperationalError:  # 没有日历表(新库 / 测试库):退化为工作日,不缓存
+                return set()
+            finally:
+                conn.close()
             _open_dates = {r[0] for r in rows}
         return _open_dates
 
@@ -44,6 +48,48 @@ def next_trading_day(d: date, max_days: int = 30) -> date:
         if is_trading_day(cur):
             return cur
     return cur
+
+
+def trading_days_back(end: str, n: int) -> list[str]:
+    """截至 end('YYYY-MM-DD',是交易日则含)最近 n 个交易日,升序。
+
+    D7 第 3 批 ⑥:以前好几处拿"行情表里出现过的日期"当交易日历,行情缺一天 / 当天只写进几行时
+    "n 个交易日前"就算错。日历表为空或覆盖不到时按行情表里的日期(以前的做法),两样都没有才按工作日。"""
+    open_dates = _load()
+    end = str(end)[:10]
+    if open_dates:
+        days = sorted(x for x in open_dates if x <= end)
+        if len(days) >= n and min(open_dates) <= days[-n]:
+            return days[-n:]
+    # 日历表为空,或覆盖不到这么早(主机 / 开发机的表从 2024 年起):退回按行情表里出现过的日期数(以前的做法)
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        rows = conn.execute(
+            """SELECT DISTINCT trade_date FROM stock_daily_quotes
+               WHERE trade_date <= ? AND close IS NOT NULL ORDER BY trade_date DESC LIMIT ?""",
+            (end, n),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    finally:
+        conn.close()
+    if rows:
+        return sorted(r[0] for r in rows)
+    d = date.fromisoformat(end)
+    out: list[str] = []
+    for _ in range(n * 3 + 30):
+        if d.weekday() < 5:
+            out.append(d.isoformat())
+            if len(out) >= n:
+                break
+        d -= timedelta(days=1)
+    return sorted(out)
+
+
+def prev_trading_day(end: str) -> str:
+    """end('YYYY-MM-DD')之前(不含)最近一个交易日。"""
+    d = date.fromisoformat(str(end)[:10]) - timedelta(days=1)
+    return trading_days_back(d.isoformat(), 1)[0]
 
 
 def invalidate_cache() -> None:
