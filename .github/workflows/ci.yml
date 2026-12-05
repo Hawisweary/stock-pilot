@@ -1,8 +1,8 @@
 name: CI
 
-# 说明:本项目大量测试依赖真实数据库(stocks/财务表等),CI 干净环境没有 data/(已 gitignore),
-# 故只跑「不依赖真实库、不联网」的纯逻辑测试子集;前端用 build(能编译打包)替代 lint(风格噪音多)。
-# 绿灯 = 核心逻辑没跑挂 + 前端能构建。需要库的测试在本地跑。
+# 说明:CI 干净环境没有 data/(已 gitignore),测试都用临时库;要读真实 afr.db 的几个回测冒烟排除在外,
+# 联网测试默认跳过(AFR_TEST_NETWORK=1 才跑)。前端用 build(能编译打包)替代 lint(风格噪音多)。
+# 绿灯 = 后端测试没跑挂 + 前端能构建。
 
 on:
   push:
@@ -19,62 +19,17 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r backend/requirements.txt pytest
-      - name: Run DB-independent tests
+      - name: Run tests (all except the few that need the real database)
         working-directory: backend
+        # 2026-12-06:全量测试修好了(测试库隔离、固定日期、联网测试默认跳过),改成跑整个 tests/,
+        # 只排除要读真实 afr.db 的回测冒烟(CI 没有 data/)。本地开发机全量 0 失败;
+        # 屏蔽 CI 没装的包(anthropic / lightgbm / mootdx / qlib / tushare)模拟过也全过。
         run: |
-          pytest -q \
-            tests/test_market_data_cache.py \
-            tests/test_market_index.py \
-            tests/test_ml_cv.py \
-            tests/test_ml_impute.py \
-            tests/test_onboard.py \
-            tests/test_pnl_metrics.py \
-            tests/test_profile_isolation.py \
-            tests/test_regime_jump.py \
-            tests/test_regime_validation.py \
-            tests/test_technical_rule_engine.py \
-            tests/test_yoy.py \
-            tests/test_trading_costs.py \
-            tests/test_baseline_common.py \
-            tests/test_p14_nightly.py \
-            tests/test_p15_weekly.py \
-            tests/test_p15_timezone.py \
-            tests/test_p15_lhb.py \
-            tests/test_p15_open_price.py \
-            tests/test_p15_fundflow_5d.py \
-            tests/test_p15_quotes_partial.py \
-            tests/test_p15_jump_causal.py \
-            tests/test_vol_temperature.py \
-            tests/test_p15_json_logger.py \
-            tests/test_d21_pub_time.py \
-            tests/test_stage3_download.py \
-            tests/test_stage3_download_us.py \
-            tests/test_deploy_verify_weekly.py \
-            tests/test_deploy_verify_nextday.py \
-            tests/test_arctic_store.py \
-            tests/test_cn_reference.py \
-            tests/test_us_universe.py \
-            tests/test_factor_backfill_batch.py \
-            tests/test_ic_shared_loads.py \
-            tests/test_cn_fundamentals.py \
-            tests/test_arctic_daily_sync.py \
-            tests/test_research_quotes.py \
-            tests/test_factor_panel.py \
-            tests/test_arctic_factor_backfill.py \
-            tests/test_arctic_factor_daily.py \
-            tests/test_display_quotes.py \
-            tests/test_tushare_market_wide.py \
-            tests/test_trade_calendar_back.py \
-            tests/test_compare_scorers.py \
-            tests/test_export_qlib.py \
-            tests/test_db_util.py \
-            tests/test_db_connect_ratchet.py \
-            tests/test_trade_pricing_arctic.py \
-            tests/test_portfolio_price_fixes.py \
-            tests/test_minor_fixes_20261204.py \
-            tests/test_corporate_actions.py \
-            tests/test_backtest_vector_suspension.py \
-            tests/test_backtest_suspension_engines.py
+          pytest -q tests/ \
+            --deselect tests/test_backtest_execution.py \
+            --deselect tests/test_strategy_selector.py::test_dividend_defensive_backtest_smoke \
+            --deselect tests/test_strategy_selector.py::test_dual_ma_backtest_smoke \
+            --deselect tests/test_strategy_selector.py::test_select_top_n_v5_smoke
 
   frontend:
     runs-on: ubuntu-latest
