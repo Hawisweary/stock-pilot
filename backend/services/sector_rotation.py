@@ -19,7 +19,7 @@ def _recent_trade_dates(conn: sqlite3.Connection, n_back: int = 5) -> tuple[str 
     if not conn.execute("SELECT 1 FROM stock_daily_quotes WHERE close IS NOT NULL LIMIT 1").fetchone():
         return None, None
     latest = latest_trading_date()
-    days = trading_days_back(latest, n_back + 1)
+    days = trading_days_back(latest, n_back + 1, conn)
     if len(days) < 2:
         return None, None
     return latest, days[0]

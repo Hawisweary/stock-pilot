@@ -198,7 +198,7 @@ def backfill_macro_rates(*, days: int = 252) -> dict:
     from config import latest_trading_date
     from services.trade_calendar import trading_days_back
 
-    trade_dates = trading_days_back(latest_trading_date(), days)  # 交易日历,不再拿行情表当日历
+    trade_dates = trading_days_back(latest_trading_date(), days, conn)  # 交易日历,不再拿行情表当日历
     bonds = fetch_bond_yield_series(days=days)
     fx = fetch_usd_cnh_series(days=days)
 

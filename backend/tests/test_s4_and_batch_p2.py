@@ -26,7 +26,9 @@ def test_validate_cross_section_expression():
 
 def test_factor_percentile_cache(tmp_path, monkeypatch):
     db_path = tmp_path / "pct.db"
-    monkeypatch.setattr("config.DB_PATH", str(db_path))
+    from conftest import redirect_db_paths
+
+    redirect_db_paths(monkeypatch, db_path, tmp_path / "cache.db")  # 缓存库也指向临时目录(CI 没有 data/)
 
     conn = sqlite3.connect(db_path)
     conn.executescript(

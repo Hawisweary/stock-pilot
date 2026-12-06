@@ -411,14 +411,14 @@ def _trade_dates(conn: sqlite3.Connection, trade_date: str, limit: int) -> list[
     """截至 trade_date 最近 limit 个交易日,新的在前(交易日历;以前拿行情表当日历,缺一天就数错)。"""
     from services.trade_calendar import trading_days_back
 
-    return list(reversed(trading_days_back(trade_date, limit)))
+    return list(reversed(trading_days_back(trade_date, limit, conn)))
 
 
 def _compute_ad_ratio(conn: sqlite3.Connection, trade_date: str) -> Optional[float]:
     """涨跌家数比:和前一个交易日比(交易日历)。前一天行情缺失就不算,不再拿更早的一天凑。"""
     from services.trade_calendar import prev_trading_day
 
-    prev = (prev_trading_day(trade_date),)
+    prev = (prev_trading_day(trade_date, conn),)
     if not prev or not prev[0]:
         return None
     row = conn.execute(
