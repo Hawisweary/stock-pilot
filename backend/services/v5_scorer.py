@@ -475,12 +475,17 @@ def _macro_tier(conn: sqlite3.Connection) -> int:
 
 def _stock_beta_vs_csi300(conn: sqlite3.Connection, stock_id: int, *, days: int = 60) -> float:
     """个股相对沪深300的 60 日 Beta；数据不足返回 1.0。"""
-    stock_rows = conn.execute(
-        """SELECT trade_date, close FROM stock_daily_quotes
-           WHERE stock_id=? AND close IS NOT NULL
-           ORDER BY trade_date DESC LIMIT ?""",
-        (stock_id, days + 1),
-    ).fetchall()
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    if use_live_arctic():  # D7 第 3 批 ②
+        stock_rows = _live_rows(stock_id, days + 1, ("trade_date", "close"))
+    else:
+        stock_rows = conn.execute(
+            """SELECT trade_date, close FROM stock_daily_quotes
+               WHERE stock_id=? AND close IS NOT NULL
+               ORDER BY trade_date DESC LIMIT ?""",
+            (stock_id, days + 1),
+        ).fetchall()
     if len(stock_rows) < 21:
         return 1.0
     stock_rows = list(reversed(stock_rows))

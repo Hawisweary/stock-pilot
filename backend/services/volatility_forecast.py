@@ -89,13 +89,24 @@ def sync_forecast(
 
     # 加载收盘价、成交量、成交额
     quotes: dict[int, list[tuple[str, float, float, float, float]]] = {}
-    for row in conn.execute(
-        """SELECT stock_id, trade_date, close, volume, amount, turnover
-           FROM stock_daily_quotes
-           WHERE trade_date >= ? AND trade_date <= ? AND close IS NOT NULL AND close > 0
-           ORDER BY stock_id, trade_date""",
-        (start_date, trade_date),
-    ):
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    if use_live_arctic():  # D7 第 3 批 ②:ArcticDB 前复权 + 按股成交量
+        src = []
+        for (sid,) in conn.execute("SELECT id FROM stocks WHERE is_active=1").fetchall():
+            for r in reversed(_live_rows(sid, lookback * 2, ("trade_date", "close", "volume", "amount", "turnover"),
+                                         before=trade_date)):
+                if r[0] >= start_date and r[1] and r[1] > 0:
+                    src.append((sid, *r))
+    else:
+        src = conn.execute(
+            """SELECT stock_id, trade_date, close, volume, amount, turnover
+               FROM stock_daily_quotes
+               WHERE trade_date >= ? AND trade_date <= ? AND close IS NOT NULL AND close > 0
+               ORDER BY stock_id, trade_date""",
+            (start_date, trade_date),
+        )
+    for row in src:
         sid = int(row[0])
         if sid not in quotes:
             quotes[sid] = []

@@ -12,12 +12,18 @@ def compute_all_risk_scores(calc_date: str = None):
 
     stocks = conn.execute("SELECT id, code FROM stocks WHERE is_active=1").fetchall()
     results = []
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    _live = use_live_arctic()
     
     for s in stocks:
         sid = s["id"]
         # 获取近60日收盘价
-        rows = conn.execute("""SELECT trade_date, close, volume, amount FROM stock_daily_quotes
-            WHERE stock_id=? AND close IS NOT NULL ORDER BY trade_date DESC LIMIT 60""", (sid,)).fetchall()
+        if _live:  # D7 第 3 批 ②:ArcticDB 前复权(除权日不再算成假暴跌)
+            rows = _live_rows(sid, 60, ("trade_date", "close", "volume", "amount"), before=calc_date, as_dict=True)
+        else:
+            rows = conn.execute("""SELECT trade_date, close, volume, amount FROM stock_daily_quotes
+                WHERE stock_id=? AND close IS NOT NULL ORDER BY trade_date DESC LIMIT 60""", (sid,)).fetchall()
         if len(rows) < 20: continue
         rows.reverse()
         closes = [r["close"] for r in rows]

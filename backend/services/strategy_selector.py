@@ -114,13 +114,19 @@ def _select_momentum(
     ).fetchall()
     scored: list[SelectedStock] = []
     need = lookback + 5
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    live = use_live_arctic()  # D7 第 3 批 ③:ArcticDB 前复权 + 按股成交量
     for sid, code, name in stocks:
-        qrows = conn.execute(
-            """SELECT trade_date, close, volume FROM stock_daily_quotes
-               WHERE stock_id=? AND close IS NOT NULL
-               ORDER BY trade_date DESC LIMIT ?""",
-            (sid, need),
-        ).fetchall()
+        if live:
+            qrows = _live_rows(sid, need, ("trade_date", "close", "volume"))
+        else:
+            qrows = conn.execute(
+                """SELECT trade_date, close, volume FROM stock_daily_quotes
+                   WHERE stock_id=? AND close IS NOT NULL
+                   ORDER BY trade_date DESC LIMIT ?""",
+                (sid, need),
+            ).fetchall()
         sc = _momentum_score_from_quotes(qrows)
         if sc is not None and sc >= eff_min:
             scored.append(SelectedStock(int(sid), code, name or "", sc))
@@ -292,12 +298,17 @@ def _turtle_live_score(
     stock_id: int,
     entry: int = 20,
 ) -> Optional[float]:
-    rows = conn.execute(
-        """SELECT trade_date, close, high, low FROM stock_daily_quotes
-           WHERE stock_id=? AND close IS NOT NULL
-           ORDER BY trade_date DESC LIMIT ?""",
-        (stock_id, entry + 2),
-    ).fetchall()
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    if use_live_arctic():  # D7 第 3 批 ③
+        rows = _live_rows(stock_id, entry + 2, ("trade_date", "close", "high", "low"))
+    else:
+        rows = conn.execute(
+            """SELECT trade_date, close, high, low FROM stock_daily_quotes
+               WHERE stock_id=? AND close IS NOT NULL
+               ORDER BY trade_date DESC LIMIT ?""",
+            (stock_id, entry + 2),
+        ).fetchall()
     if len(rows) < entry + 1:
         return None
     rows = list(reversed(rows))

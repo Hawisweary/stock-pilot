@@ -329,12 +329,17 @@ def _quote_series_for_turtle(
     stock_id: int,
     bars: int,
 ) -> tuple[dict, list[str]]:
-    rows = conn.execute(
-        """SELECT trade_date, close, high, low FROM stock_daily_quotes
-           WHERE stock_id=? AND close IS NOT NULL
-           ORDER BY trade_date DESC LIMIT ?""",
-        (stock_id, bars),
-    ).fetchall()
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    if use_live_arctic():  # D7 第 3 批 ③:前复权以最新因子为基准 = 当前原始价口径,可直接和换算过的止损价比
+        rows = _live_rows(stock_id, bars, ("trade_date", "close", "high", "low"))
+    else:
+        rows = conn.execute(
+            """SELECT trade_date, close, high, low FROM stock_daily_quotes
+               WHERE stock_id=? AND close IS NOT NULL
+               ORDER BY trade_date DESC LIMIT ?""",
+            (stock_id, bars),
+        ).fetchall()
     if not rows:
         return {}, []
     rows = list(reversed(rows))
@@ -1652,13 +1657,19 @@ def _scan_momentum_crashes_for_portfolio(
            WHERE pp.portfolio_id=? AND pp.shares > 0""",
         (pid,),
     ).fetchall()
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    live = use_live_arctic()  # D7 第 3 批 ③:SQLite 除权日原始价腰斩会被误判"动量崩溃"
     for pos in positions:
-        qrows = conn.execute(
-            """SELECT trade_date, close, volume FROM stock_daily_quotes
-               WHERE stock_id=? AND close IS NOT NULL
-               ORDER BY trade_date DESC LIMIT 25""",
-            (int(pos["stock_id"]),),
-        ).fetchall()
+        if live:
+            qrows = _live_rows(int(pos["stock_id"]), 25, ("trade_date", "close", "volume"))
+        else:
+            qrows = conn.execute(
+                """SELECT trade_date, close, volume FROM stock_daily_quotes
+                   WHERE stock_id=? AND close IS NOT NULL
+                   ORDER BY trade_date DESC LIMIT 25""",
+                (int(pos["stock_id"]),),
+            ).fetchall()
         reason = momentum_crash_reason(qrows)
         if not reason:
             continue

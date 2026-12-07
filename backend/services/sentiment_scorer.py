@@ -2,7 +2,7 @@
 import math
 import sqlite3
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from config import DB_PATH
 from services.score_cache import get_latest_dimension
@@ -14,6 +14,19 @@ def _load_quote_hist(conn: sqlite3.Connection, as_of: str | None = None) -> dict
     以前窗口写死 date('now')(还是 UTC):补算历史日期时会用到那天之后的行情。
     """
     as_of = as_of or date.today().strftime("%Y-%m-%d")
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    if use_live_arctic():  # D7 第 3 批 ②
+        lo = (date.fromisoformat(as_of[:10]) - timedelta(days=120)).isoformat()
+        out: dict[int, list] = {}
+        for (sid,) in conn.execute("SELECT id FROM stocks WHERE is_active=1").fetchall():
+            rs = [r for r in _live_rows(sid, 60, ("trade_date", "close", "volume", "turnover"), before=as_of, as_dict=True)
+                  if r["trade_date"] >= lo]
+            if rs:
+                for r in rs:
+                    r["stock_id"] = sid
+                out[int(sid)] = list(reversed(rs))
+        return out
     rows = conn.execute(
         """SELECT stock_id, trade_date, close, volume, turnover
            FROM stock_daily_quotes
