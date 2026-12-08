@@ -64,12 +64,17 @@ def compute_mood_proxy(
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
-        hist = conn.execute(
-            """SELECT turnover FROM stock_daily_quotes
-               WHERE stock_id=? AND turnover IS NOT NULL
-               ORDER BY trade_date DESC LIMIT 60""",
-            (stock_id,),
-        ).fetchall()
+        from services.live_quotes import rows as _live_rows, use_live_arctic
+
+        if use_live_arctic():  # D7 第 3 批 ②
+            hist = [r for r in _live_rows(stock_id, 80, ("turnover",), before=as_of) if r[0] is not None][:60]
+        else:
+            hist = conn.execute(
+                """SELECT turnover FROM stock_daily_quotes
+                   WHERE stock_id=? AND turnover IS NOT NULL
+                   ORDER BY trade_date DESC LIMIT 60""",
+                (stock_id,),
+            ).fetchall()
         turnovers = [float(r[0]) for r in hist if r[0] is not None]
         turnover_now = turnovers[0] if turnovers else 0.0
         turnover_pct = _percentile_rank(turnover_now, turnovers) if turnovers else 50.0

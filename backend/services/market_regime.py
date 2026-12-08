@@ -566,7 +566,24 @@ def _compute_avg_corr(conn: sqlite3.Connection, trade_date: str) -> Optional[flo
 
 
 def compute_market_features(conn: sqlite3.Connection, trade_date: str) -> dict[str, Any]:
-    """Phase A：全市场广度特征（仅使用 trade_date 及之前数据）。"""
+    """Phase A：全市场广度特征（仅使用 trade_date 及之前数据）。
+    AFR_LIVE_ENGINE=arctic 时在 conn 上临时换成 ArcticDB 行情(只在本函数内,结束就去掉)。"""
+    from services import live_quotes as lq
+
+    shadow = False
+    try:
+        days = (date.today() - date.fromisoformat(str(trade_date)[:10])).days + 120
+        shadow = days <= lq.LOOKBACK_DAYS and lq.install_shadow(conn, days=days)
+    except Exception:  # noqa: BLE001  ArcticDB 不可用时照旧读 SQLite
+        shadow = False
+    try:
+        return _compute_market_features(conn, trade_date)
+    finally:
+        if shadow:
+            lq.drop_shadow(conn)
+
+
+def _compute_market_features(conn: sqlite3.Connection, trade_date: str) -> dict[str, Any]:
     ad_ratio = _compute_ad_ratio(conn, trade_date)
     amount_ratio_20, amount_slope_5 = _compute_amount_metrics(conn, trade_date)
     rotation_speed = _compute_rotation_speed(conn, trade_date)

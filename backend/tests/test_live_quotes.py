@@ -81,3 +81,16 @@ def test_switch_in_consumers(env, monkeypatch):
     turtle_rows.clear()
     assert ss._turtle_live_score(c, 7, entry=5) is None                  # SQLite 只有 2 行,不够
     c.close()
+
+
+def test_shadow_temp_table(env, monkeypatch):
+    lib, db = env
+    c = sqlite3.connect(db)
+    assert lq.install_shadow(c) is False                                 # 开关关着:不装
+    monkeypatch.setenv("AFR_LIVE_ENGINE", "arctic")
+    assert lq.install_shadow(c, days=400) is True
+    got = c.execute("SELECT trade_date, close, volume FROM stock_daily_quotes WHERE stock_id=7 ORDER BY trade_date").fetchall()
+    assert got[0] == ("2026-11-02", 10.0, 1000.0) and got[-1] == ("2026-11-12", 10.5, 1200.0) and len(got) == 9
+    lq.drop_shadow(c)
+    assert c.execute("SELECT COUNT(*) FROM stock_daily_quotes").fetchone()[0] == 2   # 去掉后又是原表
+    c.close()

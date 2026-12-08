@@ -103,6 +103,12 @@ def compute_sector_rotation_signals(*, window_days: int = 5, force: bool = False
 
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    try:  # AFR_LIVE_ENGINE=arctic:本连接上换成 ArcticDB 行情(临时表,连接关闭即消失)
+        from services.live_quotes import install_shadow
+
+        install_shadow(conn, days=150)
+    except Exception:  # noqa: BLE001
+        pass
     latest_dt, base_dt = _recent_trade_dates(conn, window_days)
     fund_flow_map = _load_sector_fund_flow(conn)
     if not latest_dt or not base_dt:

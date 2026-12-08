@@ -4,7 +4,8 @@
 
 打开后,下面这些模块"按股票取最近 N 根 K 线"改从这里取(返回的列和顺序同原来的 SQL):
 - 交易信号:动量选股、海龟入场打分、海龟出场序列、动量崩溃卖出
-- 评分:风险分、情绪分、波动 / 流动性预测、V5 Beta
+- 评分:风险分、情绪分、波动 / 流动性预测、V5 Beta、V5 情绪代理(换手分位)
+- 全市场聚合(市场状态特征、行业轮动):install_shadow 在它们的连接上建同名临时表,原 SQL 不改
 
 数据:ArcticDB 最近 LOOKBACK_DAYS 个自然日,**前复权(以窗口内最新复权因子为基准 = 当前原始价口径)**,
 成交量按股、成交额按元、换手率取 daily_basic;ArcticDB 还没写进去的最近几天用 SQLite 的行补上(原始价,
@@ -134,3 +135,36 @@ def rows(stock_id: int, n: int, cols: Iterable[str] = ("trade_date", "close"), *
 
 def stock_ids(db_path: Optional[str] = None, lib=None) -> list[int]:
     return sorted(panel(db_path, lib))
+
+
+def install_shadow(conn, days: int = 120, db_path: Optional[str] = None, lib=None) -> bool:
+    """开关打开时,在 conn 上建同名临时表 temp.stock_daily_quotes(最近 days 个自然日,数据同 rows()):
+    SQLite 不带库名的表名先找 temp,所以调用方原来的 SQL 一字不改就读到 ArcticDB 的前复权行情。
+    给"全市场某天"一类的聚合查询用(市场状态、行业轮动)。连接关闭时临时表自动消失;要提前去掉用 drop_shadow。
+    返回是否装上。只读用途:不要往这个连接上的 stock_daily_quotes 写。"""
+    if not use_live_arctic():
+        return False
+    import config
+
+    data = panel(db_path or config.DB_PATH, lib)
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    conn.execute("DROP TABLE IF EXISTS temp.stock_daily_quotes")
+    conn.execute("""CREATE TEMP TABLE stock_daily_quotes (stock_id INTEGER, trade_date TEXT, open REAL, high REAL,
+                    low REAL, close REAL, volume REAL, amount REAL, turnover REAL, adj_close REAL,
+                    change_pct REAL, is_suspended INTEGER DEFAULT 0)""")
+    batch = []
+    for sid, (dates, vals) in data.items():
+        for i, d in enumerate(dates):
+            if d < cutoff:
+                continue
+            v = [None if x != x else float(x) for x in vals[i]]
+            batch.append((sid, d, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[3]))
+    conn.executemany("""INSERT INTO temp.stock_daily_quotes (stock_id, trade_date, open, high, low, close, volume,
+                        amount, turnover, adj_close) VALUES (?,?,?,?,?,?,?,?,?,?)""", batch)
+    conn.execute("CREATE INDEX temp.sdq_sd ON stock_daily_quotes(stock_id, trade_date)")
+    conn.execute("CREATE INDEX temp.sdq_d ON stock_daily_quotes(trade_date)")
+    return True
+
+
+def drop_shadow(conn) -> None:
+    conn.execute("DROP TABLE IF EXISTS temp.stock_daily_quotes")
