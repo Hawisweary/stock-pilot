@@ -321,7 +321,8 @@ def backfill_valuation(conn: sqlite3.Connection, ts_to_id: dict[str, int]) -> di
     trade_date = latest_trading_date(date.today().strftime("%Y%m%d"))
     print(f"估值快照: 最近交易日 {trade_date}")
     data = fetch_market_daily_basic(trade_date)
-    today_str = date.today().strftime("%Y-%m-%d")
+    # 快照日期记数据所属的交易日(以前记"今天":周末跑会多出周六 / 周日两份内容同周五的快照)
+    today_str = f"{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:8]}" if trade_date else date.today().strftime("%Y-%m-%d")
 
     rows = []
     for ts_code, v in data.items():

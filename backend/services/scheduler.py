@@ -415,6 +415,8 @@ def run_morning_tasks() -> str:
             msg += f"开盘执行跳过({r['reason']}) "
         else:
             msg += "开盘执行(无待办) "
+        if r.get("rebalance_noop"):
+            msg += f"本期无调仓{len(r['rebalance_noop'])}(策略没选出股票,如行业轮动无加仓行业) "
         if r.get("cancelled"):
             msg += f"作废孤儿卖单{len(r['cancelled'])} "
         if r.get("errors"):
@@ -557,6 +559,38 @@ def _arctic_factor_daily(timeout: int = 600) -> str:
     if "skipped" in s:
         return "跳过:" + str(s["skipped"])[:30]
     return f"至{s.get('daily_last')},追加{s.get('appended_days', 0)}天"
+
+
+def _valuation_snapshot_retry(min_rows: int = 1000, timeout: int = 300) -> str:
+    """最新完整交易日的估值快照不到 min_rows 行时,只跑 tushare_bulk_backfill 的估值一步(1–2 次请求)。
+    够了返回空串;补拉后返回"N 行"。"""
+    import json as _json
+    import os
+    import subprocess
+    import sys
+
+    from config import latest_trading_date
+    from db_util import connect_db
+
+    day = latest_trading_date()
+    c = connect_db(ro=True)
+    try:
+        n = c.execute("SELECT COUNT(*) FROM valuation_snapshots WHERE as_of_date=?", (day,)).fetchone()[0]
+    finally:
+        c.close()
+    if n >= min_rows:
+        return ""
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "tushare_bulk_backfill.py")
+    r = subprocess.run([sys.executable, script, "--skip-quotes", "--skip-financials", "--skip-fund-flow",
+                        "--skip-suspend", "--skip-sector-flow"], capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError(f"exit={r.returncode} {(r.stderr or '')[-120:]}")
+    last = (r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else ""
+    try:
+        rows = _json.loads(last.replace("'", '"'))["valuation"]["rows"]
+    except Exception:
+        rows = "?"
+    return f"{day} 原 {n} 行 → {rows} 行"
 
 
 DAILY_PARTIAL_MARKERS = ("行情tushare失败", "当日行情不全")
@@ -748,6 +782,14 @@ def run_daily_tasks():
         msg += f"ArcticDB技术因子({r}) "
     except Exception as e:  # 只多写一份 ArcticDB,失败不影响后面的步骤
         msg += f"ArcticDB技术因子:{str(e)[:60]} "
+
+    try:  # 行情同步那一刻 daily_basic 可能还没发布(12/7 拉到 0 行):这时日线双写已过,再补拉一次估值快照
+        r = _valuation_snapshot_retry()
+        if r:
+            _dlog(_fh, f"· 估值快照补拉 {r}")
+            msg += f"估值快照补拉({r}) "
+    except Exception as e:
+        msg += f"估值快照补拉:{str(e)[:60]} "
 
     try:
         _dlog(_fh, "▶ 估值")

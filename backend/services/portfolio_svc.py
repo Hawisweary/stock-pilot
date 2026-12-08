@@ -1014,6 +1014,10 @@ def trade(
     }
 
 
+# 策略"本期选不出股票"的提示(不是程序错误):调仓单按不调仓处理
+NO_PICK_MARKERS = ("无加仓行业候选股", "无符合条件的股票")
+
+
 def _rebalance_quote_price(
     conn: sqlite3.Connection,
     code: str,
@@ -2406,6 +2410,7 @@ def execute_pending_orders_at_open(as_of: str | None = None, *, force: bool = Fa
         conn.commit()
 
     rebalance_done: list[dict] = []
+    rebalance_noop: list[dict] = []
     rebalance_portfolios: set[int] = set()
     for row in rebalance_rows:
         pid = int(row["portfolio_id"])
@@ -2433,15 +2438,21 @@ def execute_pending_orders_at_open(as_of: str | None = None, *, force: bool = Fa
         except Exception as _e:  # noqa: BLE001 — 单个组合建仓异常(含 DB 锁)不得中断整批、不得泄漏连接
             errors.append({"order_id": row["id"], "kind": "rebalance", "error": str(_e)[:200]})
             continue
-        if "error" in r:
+        noop = "error" in r and any(m in str(r["error"]) for m in NO_PICK_MARKERS)
+        if "error" in r and not noop:
             errors.append({"order_id": row["id"], "kind": "rebalance", "error": r["error"]})
             continue
+        # 策略本期选不出股票(如行业轮动没有加仓行业):本期不调仓,单子算执行完,不记错误、不每天重试
         conn.execute(
             """UPDATE portfolio_pending_orders
                SET status='executed', executed_at=datetime('now', 'localtime')
                WHERE portfolio_id=? AND kind='rebalance' AND execute_date=? AND status='pending'""",
             (pid, exec_date),
         )
+        if noop:
+            conn.commit()
+            rebalance_noop.append({"portfolio_id": pid, "execute_date": exec_date, "reason": str(r["error"])[:60]})
+            continue
         # 立即提交:否则外层 conn 持未提交写事务,下一个组合的 build_from_top_n(另开写连接)
         # 会撞 "database is locked" → 每次调用只能成 1 个组合、积压永远排不空。
         conn.commit()
@@ -2459,6 +2470,7 @@ def execute_pending_orders_at_open(as_of: str | None = None, *, force: bool = Fa
         "turtle_exits": len(turtle_done),
         "momentum_exits": len(momentum_done),
         "rebalances": len(rebalance_done),
+        "rebalance_noop": rebalance_noop,
         "details": {"turtle": turtle_done, "momentum": momentum_done, "rebalance": rebalance_done},
         "errors": errors,
         "cancelled": cancelled,
