@@ -18,3 +18,16 @@ def test_purge_removes_overlap_and_embargo():
     assert all(i <= 110 - 20 for i in kept) or all(
         not sample_label_end_overlaps_test(i, 20, test_idx) for i in kept
     )
+
+
+def test_split_valid_purged_leaves_horizon_gap():
+    """fit 段最后一个样本的标签区间不能伸进 valid 段(两段之间至少空出预测天数)。"""
+    from services.ml_cv import split_valid_purged
+
+    for horizon in (5, 20, 60):
+        indices = list(range(0, 300))
+        valid_start = 255
+        fit, valid = split_valid_purged(indices, horizon, valid_start, embargo_days=5)
+        assert valid[0] == valid_start
+        assert fit, horizon
+        assert max(fit) + horizon < valid_start, (horizon, max(fit))

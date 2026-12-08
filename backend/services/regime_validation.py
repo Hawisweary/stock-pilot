@@ -657,6 +657,7 @@ def generate_validation_report(
         "layer2_forward_returns": forward,
         "overall_verdict": _overall_verdict(internal, walk_fwd, forward),
     }
+    report["post_tuning"] = post_tuning_report(regime_rows, index_returns)
 
     if include_strategy:
         report["layer3_strategy_conditional"] = strategy_conditional_report(
@@ -677,6 +678,23 @@ def generate_validation_report(
     report["csi300_csi800_agreement"] = get_regime_agreement_stats(conn, days=len(regime_rows))
 
     return report
+
+
+def post_tuning_report(
+    regime_rows: list[dict[str, Any]],
+    index_returns: dict[str, float],
+    tuned_at: Optional[str] = None,
+) -> dict[str, Any]:
+    """只用阈值调定日之后的日子重算第一层和前瞻收益(样本外)。"""
+    tuned_at = tuned_at or config.REGIME_THRESHOLDS_TUNED_AT
+    rows = [r for r in regime_rows if str(r.get("trade_date") or "") > tuned_at]
+    out: dict[str, Any] = {"thresholds_tuned_at": tuned_at, "sample_days": len(rows)}
+    if len(rows) < 20:
+        out["error"] = f"调参日 {tuned_at} 之后只有 {len(rows)} 天,样本太少"
+        return out
+    out["layer1_internal_consistency"] = internal_consistency_report(rows, index_returns)
+    out["layer2_forward_returns"] = forward_return_report(rows, index_returns)
+    return out
 
 
 def _overall_verdict(
@@ -751,6 +769,23 @@ def format_validation_report_text(report: dict[str, Any]) -> str:
     for key, block in (report.get("layer2_forward_returns") or {}).get("forward_returns", {}).items():
         sig = "✅" if block.get("significant_05") else "❌"
         lines.append(f"  {key}: ANOVA p={block.get('anova_p_value')} {sig}")
+
+    pt = report.get("post_tuning")
+    if pt:
+        lines.extend(["", f"【样本外 · 阈值调定日 {pt.get('thresholds_tuned_at')} 之后】"])
+        if pt.get("error"):
+            lines.append(f"  {pt['error']}")
+        else:
+            lines.append(f"  样本 {pt.get('sample_days')} 天(上面几层含调参用过的历史,这段没用过)")
+            for s in (pt.get("layer1_internal_consistency") or {}).get("bucket_stats") or []:
+                mr = s.get("mean_daily_return_pct")
+                mr_s = f"{mr:+.3f}%" if mr is not None else "—"
+                lines.append(f"  {s['label']:8} {s['days']:4}天  日均收益 {mr_s}")
+            pra = (pt.get("layer1_internal_consistency") or {}).get("return_anova") or {}
+            lines.append(f"  收益 ANOVA p={pra.get('p_value')} {'✅显著' if pra.get('significant_05') else '❌不显著'}")
+            for key, block in (pt.get("layer2_forward_returns") or {}).get("forward_returns", {}).items():
+                sig = "✅" if block.get("significant_05") else "❌"
+                lines.append(f"  前瞻 {key}: ANOVA p={block.get('anova_p_value')} {sig}")
 
     lines.extend(["", "【CSI300 vs CSI800 一致率】"])
     agree = report.get("csi300_csi800_agreement") or {}

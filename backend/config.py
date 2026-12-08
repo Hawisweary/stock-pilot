@@ -123,6 +123,9 @@ REGIME_TREND_RSI_DOWN = float(os.getenv("AFR_REGIME_TREND_RSI_DOWN", "48"))
 REGIME_PERSISTENCE_DAYS = int(os.getenv("AFR_REGIME_PERSISTENCE_DAYS", "5"))
 REGIME_UP_CONFIRM_DAYS = int(os.getenv("AFR_REGIME_UP_CONFIRM_DAYS", "5"))
 REGIME_DOWN_CONFIRM_DAYS = int(os.getenv("AFR_REGIME_DOWN_CONFIRM_DAYS", "2"))
+# 上面这组阈值最后一次调定的日期(tune_regime_thresholds.py 在此前的历史上调,属样本内)。
+# 验证报告另出一段"调参日之后"的统计,那段数据没被调参用过。改阈值时同步改这个日期。
+REGIME_THRESHOLDS_TUNED_AT = os.getenv("AFR_REGIME_THRESHOLDS_TUNED_AT", "2026-08-01")
 REGIME_VOL_CONFIRM_DAYS = int(os.getenv("AFR_REGIME_VOL_CONFIRM_DAYS", "3"))
 REGIME_OSC_CONFIRM_DAYS = int(os.getenv("AFR_REGIME_OSC_CONFIRM_DAYS", "3"))
 REGIME_ASYMMETRIC_PERSISTENCE = os.getenv("AFR_REGIME_ASYMMETRIC_PERSISTENCE", "true").lower() in ("1", "true", "yes", "on")
