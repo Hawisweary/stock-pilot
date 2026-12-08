@@ -285,17 +285,46 @@ def run_backtest(
     turtle_exit_period = max(10, lookback // 2)
 
     use_next_open = exec_mode == "next_open"
+
+    def _limit_quote(quote: dict, prev_close: float | None) -> dict:
+        """涨跌停判断用的行情。next_open 在开盘成交,看开盘价相对昨收的涨跌幅(以前看当天收盘涨跌幅)。
+        昨收优先由当天 收盘 / 交易所涨跌幅 反推(价格是复权价还是原始价都对,除权日也对),没有涨跌幅再用上一行收盘。"""
+        if not use_next_open or not quote:
+            return quote
+        op = float(quote.get("open") or 0)
+        close = float(quote.get("close") or 0)
+        chg = quote.get("change_pct")
+        ref = None
+        if chg is not None and close > 0:
+            ref = close / (1 + float(chg) / 100)
+        elif prev_close and prev_close > 0:
+            ref = prev_close
+        if op <= 0 or not ref or ref <= 0:
+            return quote
+        return {**quote, "change_pct": (op - ref) / ref * 100}
+
     # 每只股票最近一个有行情的收盘价:停牌期间的持仓按它估值(不按 0 计)。
     # 只用于估值/算仓位;成交仍只用当天行情(停牌日 price 取不到或被 trade_allowed 拦下)
     last_close: Dict[str, float] = {}
+    prev_available: Dict[str, float] = {}
     for di, dt in enumerate(dates):
         prev_dt = dates[di - 1] if di > 0 else None
-        # available: 收盘价，用于信号计算与净值估算
+        # available: 当天收盘价,用于净值估算(close 模式下也用于出信号)
         available = {
             c: quotes[c][dt]["close"]
             for c in quotes
             if dt in quotes[c] and quotes[c][dt]["close"] > 0
         }
+        # 出信号的时点:next_open 在当天开盘成交,只能用前一交易日收盘后已知的数据出信号。
+        # 以前用当天收盘算信号、当天开盘成交,等于开盘前就知道当天涨跌(偷看当天),追涨类策略被大幅高估。
+        # 算仓位用的持仓市值也按信号时点(前一交易日收盘)估。
+        if use_next_open:
+            sig_di, sig_dt, sig_available = di - 1, prev_dt, prev_available
+            sizing_close = dict(last_close)
+        else:
+            sig_di, sig_dt, sig_available = di, dt, available
+            sizing_close = last_close
+        prev_available = available
         last_close.update(available)
         # exec_prices: 实际成交价（next_open 模式用开盘价，fallback close）
         if use_next_open:
@@ -320,14 +349,14 @@ def run_backtest(
                 if not turtle_should_exit(
                     quotes.get(code, {}),
                     dates,
-                    di,
+                    sig_di,
                     exit_period=turtle_exit_period,
                     stop_price=h.get("stop_price"),
                     stop_only=True,
                 ):
                     continue
                 quote = quotes.get(code, {}).get(dt, {})
-                if apply_limit_rules and quote and not trade_allowed("sell", quote, prev_closes.get(code), code=code, trade_date=dt):
+                if apply_limit_rules and quote and not trade_allowed("sell", _limit_quote(quote, prev_closes.get(code)), prev_closes.get(code), code=code, trade_date=dt):
                     continue
                 price = exec_prices.get(code, available.get(code, 0))
                 if price <= 0:
@@ -357,14 +386,14 @@ def run_backtest(
         elif strategy == "dual_ma":
             min_di = 20
 
-        if strategy == "turtle" and di >= min_di:
+        if strategy == "turtle" and sig_di >= min_di:
             day_scores = compute_backtest_day_scores(
                 strategy=strategy,
                 quotes=quotes,
                 dates=dates,
-                di=di,
-                dt=dt,
-                available=available,
+                di=sig_di,
+                dt=sig_dt,
+                available=sig_available,
                 score_snap=score_snap,
                 industry_map=industry_map,
                 lookback=lookback,
@@ -379,12 +408,12 @@ def run_backtest(
             candidates = [c for c, sc in ranked if sc >= min_score and c not in holdings][:slots]
             if candidates:
                 total_investable = cash + sum(
-                    holdings.get(c, {}).get("shares", 0) * last_close.get(c, 0) for c in holdings
+                    holdings.get(c, {}).get("shares", 0) * sizing_close.get(c, 0) for c in holdings
                 )
                 slot_val = total_investable / top_n if top_n else total_investable
                 for code in candidates:
                     quote = quotes.get(code, {}).get(dt, {})
-                    if apply_limit_rules and quote and not trade_allowed("buy", quote, prev_closes.get(code), code=code, trade_date=dt):
+                    if apply_limit_rules and quote and not trade_allowed("buy", _limit_quote(quote, prev_closes.get(code)), prev_closes.get(code), code=code, trade_date=dt):
                         continue
                     price = exec_prices.get(code, available.get(code, 0))
                     if price <= 0:
@@ -400,7 +429,7 @@ def run_backtest(
                         cost = diff * exec_price + cm.buy_fees(diff * exec_price)
                     if diff > 0 and cost <= cash:
                         cash -= cost
-                        atr = turtle_atr(quotes.get(code, {}), dates, di, period=lookback)
+                        atr = turtle_atr(quotes.get(code, {}), dates, sig_di, period=lookback)
                         holdings[code] = {
                             "shares": diff,
                             "cost": exec_price,
@@ -419,14 +448,14 @@ def run_backtest(
                                 "reason": "turtle_entry",
                             }
                         )
-        elif di % rebalance_every == 0 and di >= min_di:
+        elif di % rebalance_every == 0 and sig_di >= min_di:
             day_scores = compute_backtest_day_scores(
                 strategy=strategy,
                 quotes=quotes,
                 dates=dates,
-                di=di,
-                dt=dt,
-                available=available,
+                di=sig_di,
+                dt=sig_dt,
+                available=sig_available,
                 score_snap=score_snap,
                 industry_map=industry_map,
                 lookback=lookback,
@@ -445,7 +474,7 @@ def run_backtest(
                     if apply_t1 and holdings[code].get("buy_date") == dt:
                         continue
                     quote = quotes.get(code, {}).get(dt, {})
-                    if apply_limit_rules and quote and not trade_allowed("sell", quote, prev_closes.get(code), code=code, trade_date=dt):
+                    if apply_limit_rules and quote and not trade_allowed("sell", _limit_quote(quote, prev_closes.get(code)), prev_closes.get(code), code=code, trade_date=dt):
                         continue
                     price = exec_prices.get(code, available.get(code, 0))
                     if price <= 0:
@@ -470,7 +499,7 @@ def run_backtest(
 
             if selected:
                 total_investable = cash + sum(
-                    holdings.get(c, {}).get("shares", 0) * last_close.get(c, 0) for c in holdings
+                    holdings.get(c, {}).get("shares", 0) * sizing_close.get(c, 0) for c in holdings
                 )
                 if pos_style == "weighted":
                     total_w = sum(day_scores[c] for c in selected)
@@ -482,7 +511,7 @@ def run_backtest(
 
                 for code in selected:
                     quote = quotes.get(code, {}).get(dt, {})
-                    if apply_limit_rules and quote and not trade_allowed("buy", quote, prev_closes.get(code), code=code, trade_date=dt):
+                    if apply_limit_rules and quote and not trade_allowed("buy", _limit_quote(quote, prev_closes.get(code)), prev_closes.get(code), code=code, trade_date=dt):
                         continue
                     price = exec_prices.get(code, available.get(code, 0))
                     if price <= 0:
@@ -516,7 +545,7 @@ def run_backtest(
                             else:
                                 pos = {"shares": diff, "cost": exec_price, "buy_date": dt}
                                 if strategy == "turtle":
-                                    atr = turtle_atr(quotes.get(code, {}), dates, di, period=lookback)
+                                    atr = turtle_atr(quotes.get(code, {}), dates, sig_di, period=lookback)
                                     pos["entry_price"] = exec_price
                                     pos["stop_price"] = (
                                         round(exec_price - 2 * atr, 4) if atr and atr > 0 else None
@@ -535,7 +564,7 @@ def run_backtest(
                     elif diff < 0:
                         if apply_t1 and holdings[code].get("buy_date") == dt:
                             continue
-                        if apply_limit_rules and quote and not trade_allowed("sell", quote, prev_closes.get(code), code=code, trade_date=dt):
+                        if apply_limit_rules and quote and not trade_allowed("sell", _limit_quote(quote, prev_closes.get(code)), prev_closes.get(code), code=code, trade_date=dt):
                             continue
                         sell_sh = -diff
                         # 卖出用卖出方向的滑点(原先误用了买入价)
