@@ -7,7 +7,7 @@ from typing import Literal
 from services.v5_scorer import V5_LABELS
 from services.v5_score_query import STRATEGY_ALIASES, resolve_score_spec
 
-StrategyKind = Literal["v5", "momentum", "volume", "factor", "combo", "turtle", "sector", "defensive"]
+StrategyKind = Literal["v5", "momentum", "volume", "lowvol", "factor", "combo", "turtle", "sector", "defensive"]
 
 
 @dataclass(frozen=True)
@@ -21,6 +21,7 @@ class StrategyMeta:
     default_min_score: float = 50.0
     requires_combination_id: bool = False
     factor_id: str | None = None
+    description: str = ""  # 一句话打分说明,模拟盘 / 回测页显示在策略选择框下面
 
 
 def _v5_meta(dim: str, label: str | None = None) -> StrategyMeta:
@@ -55,6 +56,8 @@ STRATEGIES: dict[str, StrategyMeta] = {
         default_top_n=5,
         default_rebalance="weekly",
         default_min_score=50.0,
+        description="只看近 10 日涨幅:没涨没跌 50 分,涨 6% 约 65 分,涨 10% 约 73 分;"
+        "近 10 日加速下跌的剔除;熊市状态门槛自动加 15 分",
     ),
     # 2026-12-07 从「动量因子」公式里拆出来的量能平稳项:当天成交量越接近 25 日均量分越高
     "volume_stability": StrategyMeta(
@@ -65,6 +68,18 @@ STRATEGIES: dict[str, StrategyMeta] = {
         default_top_n=5,
         default_rebalance="weekly",
         default_min_score=50.0,
+        description="当天成交量越接近近期均量分越高:完全一致 100 分,偏离 10% 是 50 分,偏离 40% 是 20 分;停牌不打分",
+    ),
+    # 2026-12-08 候选:研究里表现最好的低波动单因子。只开放回测(portfolio_ready=False),要不要上模拟盘等 D15 体检 + Harry 定
+    "low_volatility": StrategyMeta(
+        id="low_volatility",
+        label="低波动(候选)",
+        kind="lowvol",
+        portfolio_ready=False,
+        default_top_n=10,
+        default_rebalance="weekly",
+        default_min_score=0.0,
+        description="近期日涨跌幅越平稳分越高:日波动 1% 约 67 分,2% 是 50 分,3% 是 40 分;候选策略,只能回测",
     ),
     "dual_ma": StrategyMeta(
         id="dual_ma",
@@ -199,6 +214,8 @@ def resolve_for_trading_rules(name: str) -> tuple[str, str] | None:
         return "momentum", "momentum"
     if meta.kind == "volume":
         return "volume_stability", "volume_stability"
+    if meta.kind == "lowvol":
+        return "low_volatility", "low_volatility"
     if meta.kind == "factor" and meta.factor_id:
         return meta.factor_id, meta.factor_id
     if meta.kind == "combo":
@@ -238,6 +255,7 @@ def list_strategies(*, portfolio_only: bool = False) -> list[dict]:
         "index_enhance",
         "momentum",
         "volume_stability",
+        "low_volatility",
         "dual_ma",
         "reversal",
         "dividend_defensive",
@@ -263,6 +281,7 @@ def list_strategies(*, portfolio_only: bool = False) -> list[dict]:
                 "default_min_score": meta.default_min_score,
                 "requires_combination_id": meta.requires_combination_id,
                 "factor_id": meta.factor_id,
+                "description": meta.description,
             }
         )
     return out

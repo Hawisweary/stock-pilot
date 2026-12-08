@@ -19,6 +19,8 @@ import {
   applyPortfolioPreset,
   applyStrategyDefaults,
   FALLBACK_STRATEGIES,
+  LOOKBACK_STRATEGIES,
+  strategyDescription,
   PORTFOLIO_PRESETS,
   type PortfolioPreset,
   type StrategyOption,
@@ -901,6 +903,11 @@ function PortfolioInner() {
                     className="block w-full border rounded px-2 py-1 mt-1">
                     {strategies.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                   </select>
+                  {strategyDescription(settingsForm.default_strategy || "composite", strategies) && (
+                    <span className="block mt-1 text-xs text-gray-500">
+                      {strategyDescription(settingsForm.default_strategy || "composite", strategies)}
+                    </span>
+                  )}
                 </label>
                 {settingsForm.default_strategy === "factor_combination" && (
                   <label>默认合成方案
@@ -917,7 +924,7 @@ function PortfolioInner() {
                     </select>
                   </label>
                 )}
-                {(settingsForm.default_strategy === "momentum" || settingsForm.default_strategy === "turtle") && (
+                {LOOKBACK_STRATEGIES.has(settingsForm.default_strategy || "") && (
                   <label>lookback
                     <input type="number" value={settingsForm.default_lookback ?? 20}
                       onChange={(e) => setSettingsForm({ ...settingsForm, default_lookback: +e.target.value })}
@@ -1026,6 +1033,9 @@ function BuildControls(props: {
           {strategies.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select>
       </label>
+      {strategyDescription(buildStrategy, strategies) && (
+        <span className="basis-full text-xs text-gray-500">{strategyDescription(buildStrategy, strategies)}</span>
+      )}
       {buildStrategy === "factor_combination" && (
         <label className="text-xs">合成方案
           <select value={buildComboId} onChange={(e) => setBuildComboId(e.target.value ? Number(e.target.value) : "")} className="block border rounded px-1 mt-1 text-xs max-w-[140px]">
@@ -1034,7 +1044,7 @@ function BuildControls(props: {
           </select>
         </label>
       )}
-      {(buildStrategy === "momentum" || buildStrategy === "turtle") && (
+      {LOOKBACK_STRATEGIES.has(buildStrategy) && (
         <label className="text-xs">lookback
           <input type="number" value={buildLookback} onChange={(e) => setBuildLookback(+e.target.value)} className="block w-16 border rounded px-1 mt-1" min={5} max={250} />
         </label>

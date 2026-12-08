@@ -93,6 +93,32 @@ def volume_stability_score_from_volumes(volumes: list) -> Optional[float]:
     return round(10 / (abs(vols[-1] / avg - 1) + 0.1), 2)
 
 
+LOW_VOL_SCORE_K = 50.0  # 日收益标准差 → 0–100:1%→66.7,2%→50,3%→40
+
+
+def low_volatility_score_from_closes(closes: list) -> Optional[float]:
+    """低波动分(候选策略,2026-12-08):日收益标准差越小分越高,100 / (1 + 50·sd)。
+
+    研究脚本里「只看低波动」前 10 只年化 +9.9%、夏普 0.79,对未来 20 日收益 Rank IC +0.099。
+    价格一点不动(sd=0,多半是停牌)→ None。
+    """
+    rets = [(closes[i] / closes[i - 1]) - 1 for i in range(1, len(closes)) if closes[i - 1] > 0]
+    if len(rets) < 10:
+        return None
+    m = sum(rets) / len(rets)
+    sd = math.sqrt(sum((x - m) ** 2 for x in rets) / len(rets))
+    if sd <= 0:
+        return None
+    return round(100 / (1 + LOW_VOL_SCORE_K * sd), 2)
+
+
+def _low_volatility_score_from_quotes(rows: list) -> Optional[float]:
+    """rows: DESC 序 (trade_date, close, volume)。当天无成交(停牌)→ None。"""
+    if len(rows) < 12 or not float(rows[0][2] or 0) > 0:
+        return None
+    return low_volatility_score_from_closes([float(r[1]) for r in reversed(rows) if r[1]])
+
+
 def _momentum_score_from_quotes(rows: list) -> Optional[float]:
     """rows: DESC 序 (trade_date, close, volume)。纯动量分。"""
     if len(rows) < 12:
@@ -183,6 +209,18 @@ def _select_volume_stability(
     """量能平稳(从原动量公式拆出来的量能项)。"""
     return _select_by_quotes(
         conn, min_score, top_n, lookback, _volume_stability_score_from_quotes, bear_bonus=False,
+    )
+
+
+def _select_low_volatility(
+    conn: sqlite3.Connection,
+    min_score: float,
+    top_n: int,
+    lookback: int = 20,
+) -> List[SelectedStock]:
+    """低波动(候选,只开放回测)。"""
+    return _select_by_quotes(
+        conn, min_score, top_n, lookback, _low_volatility_score_from_quotes, bear_bonus=False,
     )
 
 
@@ -434,6 +472,8 @@ def select_top_n(
             rows = _select_momentum(conn, min_score, top_n, lookback=lookback)
         elif meta.kind == "volume":
             rows = _select_volume_stability(conn, min_score, top_n, lookback=lookback)
+        elif meta.kind == "lowvol":
+            rows = _select_low_volatility(conn, min_score, top_n, lookback=lookback)
         elif meta.kind == "defensive":
             rows = _select_dividend_defensive(conn, min_score, top_n)
         elif meta.id == "reversal":
@@ -625,6 +665,19 @@ def volume_stability_backtest_score(
     return volume_stability_score_from_volumes([b.get("volume") for b in bars])
 
 
+def low_volatility_backtest_score(
+    series: dict,
+    dates: list[str],
+    idx: int,
+    lookback: int,
+) -> Optional[float]:
+    """回测低波动分 — 与 _low_volatility_score_from_quotes 同公式。"""
+    bars = _backtest_window(series, dates, idx, lookback)
+    if bars is None or not float(bars[-1].get("volume") or 0) > 0:
+        return None
+    return low_volatility_score_from_closes([float(b["close"]) for b in bars])
+
+
 def dual_ma_backtest_score(
     series: dict,
     dates: list[str],
@@ -690,8 +743,12 @@ def compute_backtest_day_scores(
             min_score=min_score,
         )
 
-    if meta.kind in ("momentum", "volume"):
-        fn = momentum_backtest_score if meta.kind == "momentum" else volume_stability_backtest_score
+    if meta.kind in ("momentum", "volume", "lowvol"):
+        fn = {
+            "momentum": momentum_backtest_score,
+            "volume": volume_stability_backtest_score,
+            "lowvol": low_volatility_backtest_score,
+        }[meta.kind]
         out: dict[str, float] = {}
         for code in available:
             sc = fn(quotes.get(code, {}), dates, di, lookback)

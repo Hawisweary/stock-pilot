@@ -221,6 +221,9 @@ def run_backtest(
     elif strategy == "volume_stability":
         conn.close()
         strategy_label = "量能平稳"
+    elif strategy == "low_volatility":
+        conn.close()
+        strategy_label = "低波动(候选)"
     elif strategy == "turtle":
         conn.close()
         strategy_label = "海龟交易"
@@ -348,7 +351,7 @@ def run_backtest(
                 )
                 del holdings[code]
 
-        min_di = lookback if strategy in ("momentum", "volume_stability", "turtle") else 1
+        min_di = lookback if strategy in ("momentum", "volume_stability", "low_volatility", "turtle") else 1
         if strategy == "dividend_defensive":
             min_di = 60
         elif strategy == "dual_ma":

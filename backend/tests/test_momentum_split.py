@@ -180,3 +180,31 @@ def test_polars_precompute_matches_python(tmp_path, monkeypatch):
             assert pl_sc is None
         else:
             assert pl_sc == pytest.approx(py, abs=0.01)
+
+
+# ---- 2026-12-08:低波动候选策略(只开放回测) ----
+
+def test_low_volatility_score():
+    vols = [1000.0] * 25
+    calm = [10 * (1 + 0.005 * ((-1) ** i)) for i in range(25)]
+    wild = [10 * (1 + 0.04 * ((-1) ** i)) for i in range(25)]
+    a = ss._low_volatility_score_from_quotes(_rows_desc(calm, vols))
+    b = ss._low_volatility_score_from_quotes(_rows_desc(wild, vols))
+    assert a > b and 0 < b < a <= 100
+    assert ss._low_volatility_score_from_quotes(_rows_desc([10.0] * 25, vols)) is None  # 价格不动
+    assert ss._low_volatility_score_from_quotes(_rows_desc(calm, vols[:-1] + [0.0])) is None  # 当天停牌
+
+
+def test_low_volatility_backtest_matches_live_and_registry():
+    from services.strategy_registry import get_meta, is_valid_strategy, list_strategies
+
+    closes = [10 * (1 + 0.01 * ((-1) ** i)) * (1.002 ** i) for i in range(21)]
+    vols = [1000.0] * 21
+    dates = [f"2026-11-{i + 1:02d}" for i in range(21)]
+    series = {d: {"close": c, "volume": v} for d, c, v in zip(dates, closes, vols)}
+    assert ss.low_volatility_backtest_score(series, dates, 20, 20) == ss._low_volatility_score_from_quotes(_rows_desc(closes, vols))
+    meta = get_meta("low_volatility")
+    assert meta.kind == "lowvol" and not meta.portfolio_ready
+    assert not is_valid_strategy("low_volatility")  # 不能设成模拟盘策略
+    assert "low_volatility" in [s["id"] for s in list_strategies()]
+    assert "low_volatility" not in [s["id"] for s in list_strategies(portfolio_only=True)]

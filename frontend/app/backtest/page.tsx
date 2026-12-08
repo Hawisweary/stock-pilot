@@ -8,7 +8,7 @@ import { BetaDualChart } from "@/components/BetaDualChart";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/useToast";
 import { BACKTEST_PRESETS, type BacktestParams, type BacktestResult } from "@/types/beta";
-import { FALLBACK_STRATEGIES } from "@/lib/strategies";
+import { FALLBACK_STRATEGIES, LOOKBACK_STRATEGIES } from "@/lib/strategies";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, ReferenceLine, Cell,
 } from "recharts";
@@ -45,8 +45,8 @@ function BacktestInner() {
   const [history, setHistory] = useState<{ runs: Record<string, unknown>[] } | null>(null);
   const [selectedRuns, setSelectedRuns] = useState<Set<string>>(new Set());
   const [combinations, setCombinations] = useState<Record<string, unknown>[]>([]);
-  const [strategies, setStrategies] = useState<{ v: string; l: string }[]>([
-    ...FALLBACK_STRATEGIES.map((s) => ({ v: s.id, l: s.label })),
+  const [strategies, setStrategies] = useState<{ v: string; l: string; d?: string }[]>([
+    ...FALLBACK_STRATEGIES.map((s) => ({ v: s.id, l: s.label, d: s.description })),
     ...EXTRA_BACKTEST,
   ]);
   const [portfolioId, setPortfolioId] = useState("");
@@ -78,7 +78,7 @@ function BacktestInner() {
     api.strategyList(false).then((r) => {
       if (r.strategies?.length) {
         setStrategies([
-          ...r.strategies.map((s) => ({ v: s.id, l: s.label })),
+          ...r.strategies.map((s) => ({ v: s.id, l: s.label, d: s.description })),
           ...EXTRA_BACKTEST,
         ]);
       }
@@ -197,6 +197,11 @@ function BacktestInner() {
                 onChange={(e) => setParams({ ...params, strategy: e.target.value })}>
                 {strategies.map((s) => <option key={s.v} value={s.v}>{s.l}</option>)}
               </select>
+              {strategies.find((s) => s.v === params.strategy)?.d && (
+                <span className="block mt-1 max-w-xs text-[11px] text-gray-500">
+                  {strategies.find((s) => s.v === params.strategy)?.d}
+                </span>
+              )}
             </label>
             {params.strategy === "factor_combination" && (
               <label className="text-xs">合成方案
@@ -226,7 +231,7 @@ function BacktestInner() {
                 <option value="csi300">沪深300</option>
               </select>
             </label>
-            {(params.strategy === "turtle" || params.strategy === "momentum") && (
+            {LOOKBACK_STRATEGIES.has(params.strategy || "") && (
               <label className="text-xs">lookback
                 <input type="number" className="block w-20 mt-1 border rounded px-2 py-1 text-sm"
                   value={params.lookback ?? 20}
