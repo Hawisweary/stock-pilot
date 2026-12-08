@@ -154,6 +154,16 @@ def compute_forward_return(daily_rets: dict[str, float], after_date: str, horizo
     return compound - 1.0
 
 
+def strategy_forward_return(
+    strat_rets: dict[str, float], trade_date: str, horizon: int, today: str,
+) -> Optional[float]:
+    """推荐日之后 horizon 个交易日的策略累计收益;交易日不够或评估日还没到(> today)返回 None。"""
+    dates = sorted(d for d in strat_rets if d > trade_date)
+    if len(dates) < horizon or dates[horizon - 1] > today:
+        return None
+    return compute_forward_return(strat_rets, trade_date, horizon)
+
+
 def update_recommendation_outcomes(
     conn: sqlite3.Connection,
     *,
@@ -180,17 +190,9 @@ def update_recommendation_outcomes(
 
     updated = 0
     for trade_date, horizon, strategy in pending:
-        strat_rets = strategy_cache.get(strategy) or {}
-        strat_ret = compute_forward_return(strat_rets, trade_date, int(horizon))
+        strat_ret = strategy_forward_return(strategy_cache.get(strategy) or {}, trade_date, int(horizon), today)
         bench_ret = compute_forward_return(benchmark, trade_date, int(horizon))
         if strat_ret is None or bench_ret is None:
-            continue
-
-        dates = sorted(d for d in strat_rets if d > trade_date)
-        if len(dates) < horizon:
-            continue
-        eval_date = dates[horizon - 1]
-        if eval_date > today:
             continue
 
         excess = strat_ret - bench_ret
