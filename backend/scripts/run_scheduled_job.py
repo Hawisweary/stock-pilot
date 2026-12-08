@@ -202,6 +202,10 @@ def main() -> int:
             _run_script_subprocess("us_sync.py", ["--quotes-period", "5d"], 1800),
             _run_script_subprocess("us_etf_sync.py", ["--quotes-only"], 600),
         ]
+        try:  # D1 / D7:标普 500 成分新交易日追加进 ArcticDB us_market(没有库时脚本自己跳过);失败不影响上面两步
+            outs.append("ArcticDB " + _run_script_subprocess("arctic_us_daily_sync.py", [], 600)[:200])
+        except Exception as e:  # noqa: BLE001
+            outs.append(f"ArcticDB 美股双写失败:{str(e)[:120]}")
         summary = " | ".join(outs)[:600]
     else:  # daily
         from services.scheduler import daily_ok, run_daily_tasks
