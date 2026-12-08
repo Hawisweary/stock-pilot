@@ -7,7 +7,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from typing import Dict, List, Optional, Tuple
 
-from config import DB_PATH
+from config import DB_PATH, IC_ENTRY_LAG
 from services.v5_scorer import V5_LABELS
 from services.v5_score_query import _parse_dim_score
 
@@ -117,35 +117,42 @@ def _is_alive(stock_id: int, as_of_date: str, lifecycle: Dict[int, tuple]) -> bo
     return is_alive(stock_id, as_of_date, lifecycle)
 
 
-def _load_price_forward_returns(forward_days: int = 20) -> Dict[str, Dict[str, float]]:
-    """code -> trade_date -> forward return (%)，使用后复权/前复权 adj_close。"""
-    return _shared(("fwd", DB_PATH, forward_days), lambda: _load_price_forward_returns_uncached(forward_days))
+def _load_price_forward_returns(forward_days: int = 20, lag: int | None = None) -> Dict[str, Dict[str, float]]:
+    """code -> trade_date(信号日 t) -> 未来收益(%):从 t+lag 日收盘买、持有 forward_days 个交易日。
+
+    lag 默认 config.IC_ENTRY_LAG(=1):因子是 t 日收盘后才算出来的,最早 t+1 日收盘才能买。
+    以前是 lag=0(t 日收盘就买),短周期(5 日)IC 会偏高。价格用前复权收盘。"""
+    lag = IC_ENTRY_LAG if lag is None else lag
+    return _shared(("fwd", DB_PATH, forward_days, lag), lambda: _load_price_forward_returns_uncached(forward_days, lag))
 
 
-def _load_price_forward_returns_uncached(forward_days: int) -> Dict[str, Dict[str, float]]:
+def _load_price_forward_returns_uncached(forward_days: int, lag: int | None = None) -> Dict[str, Dict[str, float]]:
     from services.research_quotes import use_arctic
 
+    lag = IC_ENTRY_LAG if lag is None else lag
     if use_arctic():
-        return _arctic_forward_returns(forward_days)
-    return _sqlite_forward_returns(forward_days)
+        return _arctic_forward_returns(forward_days, lag)
+    return _sqlite_forward_returns(forward_days, lag)
 
 
-def _arctic_forward_returns(forward_days: int) -> Dict[str, Dict[str, float]]:
+def _arctic_forward_returns(forward_days: int, lag: int = 0) -> Dict[str, Dict[str, float]]:
     """同 _sqlite_forward_returns,价格取 ArcticDB 前复权收盘(AFR_RESEARCH_ENGINE=arctic)。股票池 = stocks 表全部。"""
     from services.research_quotes import arctic_quotes, stock_codes
 
     df = arctic_quotes(columns=("close",), codes=stock_codes(active_only=False))
     df = df[df["close"].notna()]
-    fwd = df.groupby("code", sort=False)["close"].shift(-forward_days)
-    df = df.assign(r=((fwd / df["close"] - 1) * 100).round(4))
-    df = df[df["r"].notna() & (df["close"] > 0)]
+    g = df.groupby("code", sort=False)["close"]
+    entry = g.shift(-lag) if lag else df["close"]
+    fwd = g.shift(-(lag + forward_days))
+    df = df.assign(r=((fwd / entry - 1) * 100).round(4))
+    df = df[df["r"].notna() & (entry > 0)]
     out: Dict[str, Dict[str, float]] = defaultdict(dict)
     for code, g in df.groupby("code", sort=False):
         out[code] = dict(zip(g["trade_date"], g["r"].astype(float)))
     return out
 
 
-def _sqlite_forward_returns(forward_days: int) -> Dict[str, Dict[str, float]]:
+def _sqlite_forward_returns(forward_days: int, lag: int = 0) -> Dict[str, Dict[str, float]]:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     from services.data_cleaner import ensure_quote_columns
@@ -168,13 +175,13 @@ def _sqlite_forward_returns(forward_days: int) -> Dict[str, Dict[str, float]]:
 
     out: Dict[str, Dict[str, float]] = defaultdict(dict)
     for code, series in by_code.items():
-        for i, (dt, px) in enumerate(series):
-            j = i + forward_days
+        for i, (dt, _px) in enumerate(series):
+            j = i + lag + forward_days
             if j >= len(series):
                 continue
-            p_fwd = series[j][1]
-            if px > 0:
-                out[code][dt] = round((p_fwd / px - 1) * 100, 4)
+            entry, p_fwd = series[i + lag][1], series[j][1]
+            if entry > 0:
+                out[code][dt] = round((p_fwd / entry - 1) * 100, 4)
     return out
 
 

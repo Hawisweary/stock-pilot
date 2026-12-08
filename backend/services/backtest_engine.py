@@ -8,7 +8,7 @@ import time
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
-from config import DB_PATH
+from config import BACKTEST_INCLUDE_DELISTED, DB_PATH
 from services.trading_costs import cost_model
 from services.trading_rules import (
     BACKTEST_COMMISSION,
@@ -23,12 +23,13 @@ from services.strategy_selector import compute_backtest_day_scores, load_dividen
 from services.v5_score_query import load_score_snap_range, resolve_score_spec
 
 
-def _arctic_backtest_quotes(start_str: str, end_str: str) -> Dict[str, Dict[str, dict]]:
+def _arctic_backtest_quotes(start_str: str, end_str: str, extra_codes=()) -> Dict[str, Dict[str, dict]]:
     """回测行情(ArcticDB 前复权价,股数),形状同 SQLite 分支:{code: {date: {close, volume, open, high, low, change_pct, is_suspended}}}。
-    停牌日没有行(Tushare 不出停牌股日线),有行的都是 is_suspended=0。股票池 = stocks 表 is_active=1。"""
-    from services.research_quotes import arctic_quotes
+    停牌日没有行(Tushare 不出停牌股日线),有行的都是 is_suspended=0。股票池 = stocks 表 is_active=1 + extra_codes(窗口内退市的)。"""
+    from services.research_quotes import arctic_quotes, stock_codes
 
-    df = arctic_quotes(start_str, end_str, columns=("close", "volume", "open", "high", "low", "change_pct"))
+    codes = list(stock_codes(True)) + [c for c in extra_codes]
+    df = arctic_quotes(start_str, end_str, columns=("close", "volume", "open", "high", "low", "change_pct"), codes=codes)
     quotes: Dict[str, Dict[str, dict]] = {}
     for r in df.itertuples(index=False):
         c = float(r.close) if r.close == r.close else 0.0
@@ -103,9 +104,20 @@ def run_backtest(
     dates = all_dates[-days:] if len(all_dates) >= days else all_dates
 
     quotes: Dict[str, Dict[str, dict]] = {}
+    # 幸存者偏差:股票池加回窗口内退市的股票(以前只用 is_active=1,退市股整段消失,回测偏乐观)
+    delisted: set[str] = set()
     if arctic:
-        quotes = _arctic_backtest_quotes(start_str, end_str)
+        if BACKTEST_INCLUDE_DELISTED:
+            from services.research_quotes import arctic_delisted_codes, stock_codes
+
+            delisted = set(arctic_delisted_codes(start_str, end_str, stock_codes(True)))
+        quotes = _arctic_backtest_quotes(start_str, end_str, extra_codes=sorted(delisted))
     else:
+        inactive = (
+            {r[0] for r in conn.execute("SELECT code FROM stocks WHERE is_active = 0").fetchall()}
+            if BACKTEST_INCLUDE_DELISTED else set()
+        )
+        universe_sql = "" if BACKTEST_INCLUDE_DELISTED else "s.is_active = 1 AND "
         qcols = "q.close, q.volume, q.high, q.low"
         try:
             info = conn.execute("PRAGMA table_info(stock_daily_quotes)").fetchall()
@@ -126,7 +138,7 @@ def run_backtest(
         for r in conn.execute(
             f"""SELECT s.code, q.trade_date, {qcols}
                FROM stock_daily_quotes q JOIN stocks s ON q.stock_id = s.id
-               WHERE s.is_active = 1 AND q.trade_date BETWEEN ? AND ?
+               WHERE {universe_sql}q.trade_date BETWEEN ? AND ?
                ORDER BY q.trade_date""",
             (start_str, end_str),
         ).fetchall():
@@ -145,17 +157,24 @@ def run_backtest(
             if "is_suspended" in r.keys():
                 entry["is_suspended"] = int(r["is_suspended"] or 0)
             quotes.setdefault(r["code"], {})[r["trade_date"]] = entry
+        if inactive:
+            # 和 ArcticDB 分支同口径:只补窗口里停止交易的(最后一个有行情的日子早于窗口最后一个交易日)
+            end_day = max((max(v) for v in quotes.values() if v), default="")
+            for c in inactive:
+                if c in quotes and max(quotes[c]) >= end_day:
+                    quotes.pop(c)
+            delisted = {c for c in inactive if c in quotes}
 
     name_map = {
         r["code"]: r["name"]
-        for r in conn.execute("SELECT code, name FROM stocks WHERE is_active=1").fetchall()
+        for r in conn.execute("SELECT code, name FROM stocks").fetchall()
     }
     industry_map = {
         r["code"]: (r["industry_sw"] or "")
-        for r in conn.execute(
-            "SELECT code, industry_sw FROM stocks WHERE is_active=1"
-        ).fetchall()
+        for r in conn.execute("SELECT code, industry_sw FROM stocks").fetchall()
     }
+    # 退市股在窗口里最后一个交易日:持有到这天之后按最后收盘价卖出(不再一直挂在持仓里占着资金)
+    delisted_last = {c: max(quotes[c]) for c in delisted if quotes.get(c)}
 
     score_snap: Dict[str, Dict[str, float]] = {}
     dividend_snap: Dict[str, Dict[str, float]] = {}
@@ -340,6 +359,17 @@ def run_backtest(
             for c in quotes:
                 if prev_dt in quotes[c] and quotes[c][prev_dt]["close"] > 0:
                     prev_closes[c] = quotes[c][prev_dt]["close"]
+
+        for code in [c for c in holdings if c in delisted_last and delisted_last[c] < dt]:
+            px = last_close.get(code, 0.0)
+            shares = holdings[code]["shares"]
+            proceeds = shares * px
+            if apply_costs and proceeds > 0:
+                proceeds -= cm.sell_fees(proceeds)
+            cash += proceeds
+            trades.append({"date": dt, "code": code, "name": name_map.get(code, ""), "action": "SELL",
+                           "shares": shares, "price": round(px, 2), "reason": "delisted"})
+            del holdings[code]
 
         if strategy == "turtle" and holdings:
             for code in list(holdings.keys()):
@@ -827,9 +857,15 @@ def _compute_benchmark_curve(quotes: dict, dates: List[str]) -> List[dict]:
         return []
     per = 100_000 / len(valid)
     shares = {c: per / quotes[c][dates[0]]["close"] for c in valid if quotes[c][dates[0]]["close"] > 0}
+    # 停牌 / 退市后按最后收盘价计(以前当天没行情就按 0 计,停牌日净值凭空下跌)
+    last = {c: quotes[c][dates[0]]["close"] for c in shares}
     curve = []
     for dt in dates:
-        val = sum(shares[c] * quotes[c][dt]["close"] for c in shares if dt in quotes[c])
+        for c in shares:
+            q = quotes[c].get(dt)
+            if q and q["close"] > 0:
+                last[c] = q["close"]
+        val = sum(shares[c] * last[c] for c in shares)
         curve.append({"date": dt, "value": round(val, 2)})
     return curve
 
@@ -871,16 +907,22 @@ def _compute_index_benchmark(
 def _compute_benchmark(quotes: dict, dates: List[str]) -> Optional[dict]:
     if len(dates) < 2:
         return None
-    valid = [c for c in quotes if dates[0] in quotes[c] and dates[-1] in quotes[c]]
+    # 起始日有行情的都算(以前要求首尾两天都有行情,把期间退市 / 最后一天停牌的股票排除了 —— 幸存者偏差);
+    # 期末按窗口内最后一个收盘价计
+    valid = [c for c in quotes if dates[0] in quotes[c] and quotes[c][dates[0]]["close"] > 0]
     if len(valid) < 3:
         return None
     per = 100_000 / len(valid)
     end_val = 0.0
+    lo, hi = dates[0], dates[-1]
     for code in valid:
         sp = quotes[code][dates[0]]["close"]
-        ep = quotes[code][dates[-1]]["close"]
-        if sp > 0:
-            end_val += per * ep / sp
+        ep = next(
+            (quotes[code][d]["close"] for d in sorted(quotes[code], reverse=True)
+             if lo <= d <= hi and quotes[code][d]["close"] > 0),
+            sp,
+        )
+        end_val += per * ep / sp
     return {
         "name": f"等权基准({len(valid)}只)",
         "return_pct": round((end_val / 100_000 - 1) * 100, 2),

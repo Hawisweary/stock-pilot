@@ -228,6 +228,11 @@ ENABLE_RAG = env_bool("AFR_ENABLE_RAG", True)
 DATA_ENGINE = os.getenv("AFR_DATA_ENGINE", "sqlite")
 BACKTEST_ENGINE = os.getenv("AFR_BACKTEST_ENGINE", "python")
 USE_POLARS = env_bool("AFR_USE_POLARS", False)
+# 因子 IC 的未来收益从信号日后第几个交易日的收盘算起(2026-12-08 起默认 1:收盘后才算出的因子,
+# 最早次日收盘才能买;以前从当天收盘算起,短周期 IC 偏高)。改这个值要同时改 factor_analysis_cache 的 IC_CACHE_TAG。
+IC_ENTRY_LAG = int(os.getenv("AFR_IC_ENTRY_LAG", "1"))
+# 回测股票池加回窗口内退市的股票(2026-12-08 起默认开,去掉幸存者偏差);持仓股退市后按最后收盘价卖出
+BACKTEST_INCLUDE_DELISTED = env_bool("AFR_BACKTEST_INCLUDE_DELISTED", True)
 FACTOR_MERGE_ENABLED = env_bool("AFR_FACTOR_MERGE_ENABLED", False)
 FACTOR_NEUTRALIZE_ENABLED = env_bool("AFR_FACTOR_NEUTRALIZE", False)
 FACTOR_EXPRESSION_ENABLED = env_bool("AFR_FACTOR_EXPRESSION_ENABLED", True)

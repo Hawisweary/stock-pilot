@@ -5,9 +5,16 @@ import json
 import logging
 import sqlite3
 
-from config import DB_PATH
+from config import DB_PATH, IC_ENTRY_LAG
 
 logger = logging.getLogger(__name__)
+
+# 缓存键带上 IC 口径:口径变了旧缓存自然不命中(2026-12-08 起未来收益从次日收盘算起,见 config.IC_ENTRY_LAG)
+IC_CACHE_TAG = f"lag{IC_ENTRY_LAG}"
+
+
+def _key_date(data_date: str) -> str:
+    return f"{data_date}|{IC_CACHE_TAG}"
 
 
 def latest_factor_date(factor_id: str) -> str:
@@ -62,7 +69,7 @@ def get_cached(factor_id: str, forward_days: int, data_date: str) -> dict | None
         row = conn.execute(
             """SELECT result_json FROM factor_analysis_cache
                WHERE factor_id=? AND forward_days=? AND data_date=?""",
-            (factor_id, forward_days, data_date),
+            (factor_id, forward_days, _key_date(data_date)),
         ).fetchone()
     finally:
         conn.close()
@@ -85,7 +92,7 @@ def store(factor_id: str, forward_days: int, data_date: str, result: dict) -> No
             """INSERT OR REPLACE INTO factor_analysis_cache
                (factor_id, forward_days, data_date, result_json, updated_at)
                VALUES (?, ?, ?, ?, datetime('now'))""",
-            (factor_id, forward_days, data_date, json.dumps(result, ensure_ascii=False)),
+            (factor_id, forward_days, _key_date(data_date), json.dumps(result, ensure_ascii=False)),
         )
         conn.commit()
     finally:

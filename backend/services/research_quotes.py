@@ -70,6 +70,23 @@ def arctic_quotes(start: Optional[str] = None, end: Optional[str] = None, column
     return df[out_cols].sort_values(["code", "trade_date"], kind="mergesort").reset_index(drop=True)
 
 
+def arctic_delisted_codes(start: Optional[str], end: Optional[str], active_codes: Iterable[str],
+                          lib=None) -> list[str]:
+    """窗口内停止交易、且不在当前股票池(active_codes)里的 A 股代码(6 位) —— 回测补回退市股、去掉幸存者偏差用。
+    "停止交易" = 在窗口里最后一个有行情的日子早于整个窗口的最后一个交易日。"""
+    from services import arctic_store as st
+
+    lib = lib or st.get_library(st.LIB_CN, create=False)
+    d = st.read_panel(st.DAILY, start, end, columns=["close"], lib=lib)
+    if d.empty:
+        return []
+    idx = d.index.to_frame(index=False)
+    last = idx.groupby("ts_code")["trade_date"].max()
+    end_day = idx["trade_date"].max()
+    active = set(active_codes)
+    return sorted({ts[:6] for ts, t in last.items() if t < end_day and ts[:6] not in active})
+
+
 def arctic_trade_dates(start: Optional[str] = None, end: Optional[str] = None, lib=None) -> list[str]:
     """ArcticDB 日线里有数据的交易日('YYYY-MM-DD'),对应原来的 SELECT DISTINCT trade_date。"""
     from services import arctic_store as st

@@ -14,7 +14,7 @@ CODES = [f"00000{i}" for i in range(1, 8)]
 
 
 def _patch(monkeypatch, calls: Counter):
-    def fwd(forward_days):
+    def fwd(forward_days, lag=None):
         calls["fwd"] += 1
         return {c: {d: (i * 7 + j * 3) % 11 - 5.0 for j, d in enumerate(DATES)} for i, c in enumerate(CODES)}
 
