@@ -7,7 +7,7 @@ from typing import Literal
 from services.v5_scorer import V5_LABELS
 from services.v5_score_query import STRATEGY_ALIASES, resolve_score_spec
 
-StrategyKind = Literal["v5", "momentum", "factor", "combo", "turtle", "sector", "defensive"]
+StrategyKind = Literal["v5", "momentum", "volume", "factor", "combo", "turtle", "sector", "defensive"]
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,16 @@ STRATEGIES: dict[str, StrategyMeta] = {
         id="momentum",
         label="动量因子",
         kind="momentum",
+        portfolio_ready=True,
+        default_top_n=5,
+        default_rebalance="weekly",
+        default_min_score=50.0,
+    ),
+    # 2026-12-07 从「动量因子」公式里拆出来的量能平稳项:当天成交量越接近 25 日均量分越高
+    "volume_stability": StrategyMeta(
+        id="volume_stability",
+        label="量能平稳",
+        kind="volume",
         portfolio_ready=True,
         default_top_n=5,
         default_rebalance="weekly",
@@ -187,6 +197,8 @@ def resolve_for_trading_rules(name: str) -> tuple[str, str] | None:
         return spec.key, f"v5_dim:{spec.source}"
     if meta.kind == "momentum":
         return "momentum", "momentum"
+    if meta.kind == "volume":
+        return "volume_stability", "volume_stability"
     if meta.kind == "factor" and meta.factor_id:
         return meta.factor_id, meta.factor_id
     if meta.kind == "combo":
@@ -225,6 +237,7 @@ def list_strategies(*, portfolio_only: bool = False) -> list[dict]:
         "mood",
         "index_enhance",
         "momentum",
+        "volume_stability",
         "dual_ma",
         "reversal",
         "dividend_defensive",

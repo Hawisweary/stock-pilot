@@ -2,8 +2,9 @@
 
     python scripts/study_momentum_formula.py
 
-公式同 services/strategy_selector._momentum_score_from_quotes:动量项 mom10×40、低波动项 1/(sd+0.001)×0.0035、
-量能平稳项 1/(|当天量/25 日均量−1|+0.1)×12.5,加崩溃过滤。每 5 个交易日一个截面,剔除 20 日均成交额 < 2000 万。
+公式是 2026-12-07 拆分前的 services/strategy_selector._momentum_score_from_quotes:动量项 mom10×40、低波动项 1/(sd+0.001)×0.0035、
+量能平稳项 1/(|当天量/25 日均量−1|+0.1)×12.5,加崩溃过滤。
+拆分后:「动量因子」= 只看动量 10 日(带崩溃过滤)那一行;「量能平稳」策略 = 只看量能平稳那一行(打分是单调变换,排序不变)。每 5 个交易日一个截面,剔除 20 日均成交额 < 2000 万。
 """
 import sys, time, numpy as np, pandas as pd
 import os

@@ -197,17 +197,7 @@ def compute_benchmark(quotes, dates):
 
 
 def calc_factors(series, dates, idx, lookback):
-    window = dates[max(0, idx-lookback):idx+1]
-    closes = [series[d]["close"] for d in window if d in series]
-    volumes = [series[d]["volume"] for d in window if d in series]
-    if len(closes) < lookback * 0.6: return None
-    rets = [(closes[i]/closes[i-1])-1 for i in range(1, len(closes))]
-    momentum = sum(rets[-10:]) if rets else 0
-    avg_r = sum(rets)/len(rets) if rets else 0
-    vol = math.sqrt(sum((x-avg_r)**2 for x in rets)/len(rets)) if rets else 0
-    low_vol = 1/(vol+0.001) if vol > 0 else 100
-    if len(volumes) > 5 and sum(volumes) > 0:
-        vols_avg = sum(volumes)/len(volumes)
-        vol_stab = 1/(abs(volumes[-1]/vols_avg-1)+0.1)
-    else: vol_stab = 0
-    return round(momentum*0.4*100 + low_vol*0.35*0.01 + vol_stab*0.25*50 + 50, 2)
+    """旧价格回测的动量分 — 与模拟盘同公式(strategy_selector.momentum_backtest_score,纯动量)。"""
+    from services.strategy_selector import momentum_backtest_score
+
+    return momentum_backtest_score(series, dates, idx, lookback)

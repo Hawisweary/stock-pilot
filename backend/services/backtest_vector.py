@@ -56,23 +56,19 @@ def precompute_price_factors(
     df = df.with_columns(
         pl.col("close").pct_change().over("code").alias("ret"),
     )
-    lb = max(lookback, 5)
-    df = df.with_columns(
-        pl.col("ret").rolling_sum(lb).over("code").alias("momentum"),
-        pl.col("ret").rolling_std(lb).over("code").alias("vol"),
-        (
-            pl.col("volume").rolling_mean(5).over("code")
-            / (pl.col("volume").rolling_mean(lb).over("code") + 1e-9)
-        ).alias("vol_ratio"),
-    )
+    # 纯动量分 — 与 strategy_selector.momentum_score_from_closes 同口径:10 日累计收益 logistic 到 0–100,
+    # 20 日动量为负且近 10 日加速下行剔除(崩溃过滤)。量能项已拆到「量能平稳」策略。
+    from services.strategy_selector import MOMENTUM_SCORE_K
 
     df = df.with_columns(
-        (
-            pl.col("momentum").fill_null(0) * 40
-            + (1 / (pl.col("vol").fill_null(0.01) + 0.001)) * 0.35
-            + pl.col("vol_ratio").fill_null(1) * 12.5
-            + 50
-        ).alias("factor_score"),
+        pl.col("ret").rolling_sum(10).over("code").alias("mom10"),
+        pl.col("ret").rolling_sum(20).over("code").alias("mom20"),
+    )
+    df = df.with_columns(
+        pl.when((pl.col("mom20") < 0) & (pl.col("mom10") < pl.col("mom20")))
+        .then(pl.lit(None))
+        .otherwise(100 / (1 + (-MOMENTUM_SCORE_K * pl.col("mom10")).exp()))
+        .alias("factor_score"),
     )
 
     dates = df["date"].unique().sort().to_list()

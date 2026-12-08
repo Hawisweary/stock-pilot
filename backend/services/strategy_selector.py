@@ -57,30 +57,55 @@ def _select_v5(
     return [_row_to_selected(r) for r in rows]
 
 
-def _momentum_score_from_quotes(rows: list) -> Optional[float]:
-    """rows: DESC 序 (trade_date, close, volume)。"""
-    if len(rows) < 12:
-        return None
-    rows = list(reversed(rows))
-    closes = [float(r[1]) for r in rows if r[1]]
-    volumes = [float(r[2] or 0) for r in rows]
+MOMENTUM_SCORE_K = 10.0  # 10 日累计涨幅 → 0–100 分的 logistic 斜率:0%→50,+6%≈65,+10%≈73,+20%≈88
+
+
+def momentum_score_from_closes(closes: list) -> Optional[float]:
+    """纯动量分(只看价格趋势):10 日累计收益映射到 0–100;20 日动量为负且近 10 日还在加速下行 → None(崩溃过滤)。
+
+    2026-12-07 起拆分:原公式里的量能平稳项挪到独立的「量能平稳」策略(volume_stability_score_from_volumes),
+    低波动项系数只有 0.0035、对总分几乎没影响,一并去掉。
+    """
     if len(closes) < 12:
         return None
-    rets = [(closes[i] / closes[i - 1]) - 1 for i in range(1, len(closes))]
-    momentum = sum(rets[-10:]) if rets else 0
-    mom20 = sum(rets[-20:]) if len(rets) >= 20 else momentum
-    # 动量崩溃惩罚：10日动量转负且近期加速下行
-    if mom20 < 0 and momentum < mom20:
+    rets = [(closes[i] / closes[i - 1]) - 1 for i in range(1, len(closes)) if closes[i - 1] > 0]
+    if len(rets) < 10:
         return None
-    avg_r = sum(rets) / len(rets) if rets else 0
-    vol = math.sqrt(sum((x - avg_r) ** 2 for x in rets) / len(rets)) if rets else 0
-    low_vol = 1 / (vol + 0.001) if vol > 0 else 100
-    if len(volumes) > 5 and sum(volumes) > 0:
-        vols_avg = sum(volumes) / len(volumes)
-        vol_stab = 1 / (abs(volumes[-1] / vols_avg - 1) + 0.1)
-    else:
-        vol_stab = 0
-    return round(momentum * 0.4 * 100 + low_vol * 0.35 * 0.01 + vol_stab * 0.25 * 50 + 50, 2)
+    mom10 = sum(rets[-10:])
+    mom20 = sum(rets[-20:]) if len(rets) >= 20 else mom10
+    if mom20 < 0 and mom10 < mom20:
+        return None
+    return round(100 / (1 + math.exp(-MOMENTUM_SCORE_K * mom10)), 2)
+
+
+def volume_stability_score_from_volumes(volumes: list) -> Optional[float]:
+    """量能平稳分:当天成交量越接近窗口均量越高,10 / (|当天量/均量 − 1| + 0.1),范围 (0, 100]。
+
+    偏离 0%→100,10%→50,40%→20。当天无成交(停牌)→ None。成交量单位须一致(SQLite 手/股混用时偏离会失真,
+    AFR_LIVE_ENGINE=arctic 读按股成交量没有这个问题)。
+    """
+    vols = [float(v or 0) for v in volumes]
+    if len(vols) <= 5 or vols[-1] <= 0:
+        return None
+    avg = sum(vols) / len(vols)
+    if avg <= 0:
+        return None
+    return round(10 / (abs(vols[-1] / avg - 1) + 0.1), 2)
+
+
+def _momentum_score_from_quotes(rows: list) -> Optional[float]:
+    """rows: DESC 序 (trade_date, close, volume)。纯动量分。"""
+    if len(rows) < 12:
+        return None
+    closes = [float(r[1]) for r in reversed(rows) if r[1]]
+    return momentum_score_from_closes(closes)
+
+
+def _volume_stability_score_from_quotes(rows: list) -> Optional[float]:
+    """rows: DESC 序 (trade_date, close, volume)。量能平稳分。"""
+    if len(rows) < 12:
+        return None
+    return volume_stability_score_from_volumes([r[2] for r in reversed(rows) if r[1]])
 
 
 def momentum_crash_reason(rows: list) -> str | None:
@@ -99,15 +124,18 @@ def momentum_crash_reason(rows: list) -> str | None:
     return None
 
 
-def _select_momentum(
+def _select_by_quotes(
     conn: sqlite3.Connection,
     min_score: float,
     top_n: int,
-    lookback: int = 20,
+    lookback: int,
+    scorer,
+    *,
+    bear_bonus: bool,
 ) -> List[SelectedStock]:
-    regime = _current_regime(conn)
+    """逐股取最近 lookback+5 天 (trade_date, close, volume) 打分,取 top_n。动量 / 量能平稳共用。"""
     eff_min = min_score
-    if regime in config.MOMENTUM_BEAR_REGIMES:
+    if bear_bonus and _current_regime(conn) in config.MOMENTUM_BEAR_REGIMES:
         eff_min = min_score + config.MOMENTUM_BEAR_MIN_SCORE_BONUS
     stocks = conn.execute(
         "SELECT id, code, name FROM stocks WHERE is_active=1"
@@ -127,11 +155,35 @@ def _select_momentum(
                    ORDER BY trade_date DESC LIMIT ?""",
                 (sid, need),
             ).fetchall()
-        sc = _momentum_score_from_quotes(qrows)
+        sc = scorer(qrows)
         if sc is not None and sc >= eff_min:
             scored.append(SelectedStock(int(sid), code, name or "", sc))
     scored.sort(key=lambda x: -x.score)
     return scored[:top_n]
+
+
+def _select_momentum(
+    conn: sqlite3.Connection,
+    min_score: float,
+    top_n: int,
+    lookback: int = 20,
+) -> List[SelectedStock]:
+    """纯动量;熊市状态门槛 +MOMENTUM_BEAR_MIN_SCORE_BONUS。"""
+    return _select_by_quotes(
+        conn, min_score, top_n, lookback, _momentum_score_from_quotes, bear_bonus=True,
+    )
+
+
+def _select_volume_stability(
+    conn: sqlite3.Connection,
+    min_score: float,
+    top_n: int,
+    lookback: int = 20,
+) -> List[SelectedStock]:
+    """量能平稳(从原动量公式拆出来的量能项)。"""
+    return _select_by_quotes(
+        conn, min_score, top_n, lookback, _volume_stability_score_from_quotes, bear_bonus=False,
+    )
 
 
 def _select_reversal(
@@ -380,6 +432,8 @@ def select_top_n(
             rows = _select_v5(conn, key, min_score, top_n)
         elif meta.kind == "momentum":
             rows = _select_momentum(conn, min_score, top_n, lookback=lookback)
+        elif meta.kind == "volume":
+            rows = _select_volume_stability(conn, min_score, top_n, lookback=lookback)
         elif meta.kind == "defensive":
             rows = _select_dividend_defensive(conn, min_score, top_n)
         elif meta.id == "reversal":
@@ -537,29 +591,38 @@ def dividend_defensive_day_scores(
     return out
 
 
+def _backtest_window(series: dict, dates: list[str], idx: int, lookback: int):
+    window = dates[max(0, idx - lookback) : idx + 1]
+    bars = [series[d] for d in window if d in series and series[d].get("close")]
+    if len(bars) < lookback * 0.6:
+        return None
+    return bars
+
+
 def momentum_backtest_score(
     series: dict,
     dates: list[str],
     idx: int,
     lookback: int,
 ) -> Optional[float]:
-    """回测动量分 — 与模拟盘 _momentum_score_from_quotes 同公式。"""
-    window = dates[max(0, idx - lookback) : idx + 1]
-    closes = [float(series[d]["close"]) for d in window if d in series and series[d].get("close")]
-    volumes = [float(series[d].get("volume") or 0) for d in window if d in series]
-    if len(closes) < lookback * 0.6:
+    """回测纯动量分 — 与模拟盘 _momentum_score_from_quotes 同公式(momentum_score_from_closes)。"""
+    bars = _backtest_window(series, dates, idx, lookback)
+    if bars is None:
         return None
-    rets = [(closes[i] / closes[i - 1]) - 1 for i in range(1, len(closes))]
-    momentum = sum(rets[-10:]) if rets else 0
-    avg_r = sum(rets) / len(rets) if rets else 0
-    vol = math.sqrt(sum((x - avg_r) ** 2 for x in rets) / len(rets)) if rets else 0
-    low_vol = 1 / (vol + 0.001) if vol > 0 else 100
-    if len(volumes) > 5 and sum(volumes) > 0:
-        vols_avg = sum(volumes) / len(volumes)
-        vol_stab = 1 / (abs(volumes[-1] / vols_avg - 1) + 0.1)
-    else:
-        vol_stab = 0
-    return round(momentum * 0.4 * 100 + low_vol * 0.35 * 0.01 + vol_stab * 0.25 * 50 + 50, 2)
+    return momentum_score_from_closes([float(b["close"]) for b in bars])
+
+
+def volume_stability_backtest_score(
+    series: dict,
+    dates: list[str],
+    idx: int,
+    lookback: int,
+) -> Optional[float]:
+    """回测量能平稳分 — 与模拟盘 _volume_stability_score_from_quotes 同公式。"""
+    bars = _backtest_window(series, dates, idx, lookback)
+    if bars is None:
+        return None
+    return volume_stability_score_from_volumes([b.get("volume") for b in bars])
 
 
 def dual_ma_backtest_score(
@@ -627,10 +690,11 @@ def compute_backtest_day_scores(
             min_score=min_score,
         )
 
-    if meta.kind == "momentum":
+    if meta.kind in ("momentum", "volume"):
+        fn = momentum_backtest_score if meta.kind == "momentum" else volume_stability_backtest_score
         out: dict[str, float] = {}
         for code in available:
-            sc = momentum_backtest_score(quotes.get(code, {}), dates, di, lookback)
+            sc = fn(quotes.get(code, {}), dates, di, lookback)
             if sc is not None and sc >= min_score:
                 out[code] = sc
         return out

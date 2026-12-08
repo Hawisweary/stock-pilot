@@ -15,6 +15,7 @@ export const FALLBACK_STRATEGIES: StrategyOption[] = [
   ...V5_STRATEGIES.map((s) => ({ id: s.id, label: s.label, kind: "v5" })),
   { id: "index_enhance", label: "指数增强", kind: "v5", default_top_n: 15 },
   { id: "momentum", label: "动量因子", kind: "momentum", default_top_n: 5, default_min_score: 50 },
+  { id: "volume_stability", label: "量能平稳", kind: "volume", default_top_n: 5, default_min_score: 50 },
   { id: "dual_ma", label: "双均线", kind: "factor", default_top_n: 10, default_min_score: 0 },
   { id: "dual_ma", label: "双均线", kind: "factor", default_top_n: 10, default_min_score: 1 },
   { id: "reversal", label: "反转策略", kind: "factor", default_top_n: 10, default_min_score: 0 },
@@ -50,6 +51,7 @@ export const PORTFOLIO_PRESETS: PortfolioPreset[] = [
 const PRESET_LOOKBACK: Record<string, number> = {
   turtle: 20,
   momentum: 20,
+  volume_stability: 20,
 };
 
 export function applyStrategyDefaults(
