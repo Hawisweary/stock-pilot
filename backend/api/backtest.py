@@ -24,7 +24,7 @@ async def run_backtest_api(
     apply_costs: bool = Query(True, description="含交易成本"),
     apply_t1: bool = Query(True, description="T+1"),
     combination_id: int | None = Query(None, description="合成方案 ID（strategy=factor_combination）"),
-    save: bool = Query(False, description="保存到历史"),
+    save: bool = Query(True, description="保存到历史(默认自动保存)"),
     engine: str = Query("python", description="python|rust"),
     ml_horizon: int | None = Query(None, description="ml_pred 策略预测周期 5/20/60"),
     benchmark_mode: str = Query("equal", description="equal|csi300"),
@@ -36,7 +36,6 @@ async def run_backtest_api(
     stamp_tax: float | None = Query(None, description="覆盖印花税（如 0.0005）"),
     risk_free_rate: float = Query(0.02, description="年化无风险利率，Sharpe 用"),
 ):
-    from services.backtest_engine import save_backtest_run
     from services.backtest_rust_adapter import run_backtest_with_engine
 
     params = {
@@ -62,19 +61,35 @@ async def run_backtest_api(
     }
     result = run_backtest_with_engine(params, engine=engine)
     if save and "error" not in result:
-        slim = {k: result[k] for k in result if k not in ("daily_values", "drawdowns", "benchmark_curve") if k in result}
-        save_backtest_run(params, slim)
+        _save(params, result, "single", engine=engine)
     return result
+
+
+def _save(params: dict, result: dict, run_type: str, engine: str | None = None) -> None:
+    """回测成功后自动存历史;保存失败不影响返回结果。"""
+    if not isinstance(result, dict) or "error" in result:
+        return
+    try:
+        from services.backtest_engine import save_backtest_run
+
+        rec = save_backtest_run({**params, **({"engine": engine} if engine else {})}, result, run_type=run_type)
+        result["saved_run_id"] = rec["id"]
+    except Exception as e:  # noqa: BLE001
+        result["save_error"] = str(e)[:120]
 
 
 @router.get("/scan")
 async def parameter_scan(
     days: int = Query(90),
     strategy: str = Query("composite"),
+    save: bool = Query(True),
 ):
     from services.backtest_engine import run_parameter_scan
 
-    return run_parameter_scan(days=days, strategy=strategy)
+    r = run_parameter_scan(days=days, strategy=strategy)
+    if save:
+        _save({"days": days, "strategy": strategy}, r, "scan")
+    return r
 
 
 @router.get("/rolling")
@@ -84,12 +99,17 @@ async def rolling_backtest_api(
     top_n: int = Query(5),
     min_score: float = Query(50),
     strategy: str = Query("composite"),
+    save: bool = Query(True),
 ):
     from services.backtest_engine import run_rolling_backtest
 
-    return run_rolling_backtest(
+    r = run_rolling_backtest(
         window=window, step=step, top_n=top_n, min_score=min_score, strategy=strategy
     )
+    if save:
+        _save({"window": window, "step": step, "top_n": top_n, "min_score": min_score, "strategy": strategy},
+              r, "rolling")
+    return r
 
 
 @router.get("/walk-forward")
@@ -98,10 +118,15 @@ async def walk_forward_api(
     test_days: int = Query(20),
     top_n: int = Query(5),
     strategy: str = Query("composite"),
+    save: bool = Query(True),
 ):
     from services.backtest_engine import run_walk_forward
 
-    return run_walk_forward(train_days=train_days, test_days=test_days, top_n=top_n, strategy=strategy)
+    r = run_walk_forward(train_days=train_days, test_days=test_days, top_n=top_n, strategy=strategy)
+    if save:
+        _save({"train_days": train_days, "test_days": test_days, "top_n": top_n, "strategy": strategy},
+              r, "walkforward")
+    return r
 
 
 @router.get("/history")
@@ -109,6 +134,14 @@ async def backtest_history(limit: int = Query(10)):
     from services.backtest_engine import list_backtest_runs
 
     return list_backtest_runs(limit=limit)
+
+
+@router.get("/history/{run_id}")
+async def backtest_history_detail(run_id: int):
+    """单条回测记录:参数、结果(含净值序列)、复现信息(代码版本 / 数据口径)。"""
+    from services.backtest_engine import get_backtest_run
+
+    return get_backtest_run(run_id)
 
 
 @router.post("/history")

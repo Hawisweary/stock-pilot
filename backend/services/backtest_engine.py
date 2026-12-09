@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sqlite3
 import time
 from datetime import date, datetime, timedelta
@@ -797,6 +798,9 @@ def run_walk_forward(
     )
 
 
+BACKTEST_RUNS_KEEP = 500  # 只留最近这么多条(每条含净值序列,约几十 KB)
+
+
 def _ensure_backtest_runs_table(conn: sqlite3.Connection) -> None:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS backtest_runs (
@@ -806,46 +810,118 @@ def _ensure_backtest_runs_table(conn: sqlite3.Connection) -> None:
             result_json TEXT NOT NULL
         )
     """)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(backtest_runs)")}
+    if "run_type" not in cols:
+        conn.execute("ALTER TABLE backtest_runs ADD COLUMN run_type TEXT DEFAULT 'single'")
+    if "meta_json" not in cols:
+        conn.execute("ALTER TABLE backtest_runs ADD COLUMN meta_json TEXT")
 
 
-def save_backtest_run(params: dict, result: dict) -> dict:
-    conn = sqlite3.connect(DB_PATH)
-    _ensure_backtest_runs_table(conn)
-    now = datetime.now().isoformat(timespec="seconds")
-    conn.execute(
-        "INSERT INTO backtest_runs (created_at, params_json, result_json) VALUES (?,?,?)",
-        (now, json.dumps(params, ensure_ascii=False), json.dumps(result, ensure_ascii=False)),
-    )
-    rid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-    conn.commit()
-    conn.close()
+_GIT_COMMIT: list = []
+
+
+def _git_commit() -> str | None:
+    if not _GIT_COMMIT:
+        try:
+            import subprocess
+
+            out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                                 timeout=5, cwd=os.path.dirname(os.path.abspath(__file__)))
+            _GIT_COMMIT.append(out.stdout.strip() or None)
+        except Exception:
+            _GIT_COMMIT.append(None)
+    return _GIT_COMMIT[0]
+
+
+def backtest_run_meta() -> dict:
+    """复现信息:代码版本 + 数据口径开关 + 回测口径开关。"""
+    from config import BACKTEST_INCLUDE_DELISTED, IC_ENTRY_LAG
+
+    meta = {
+        "git_commit": _git_commit(),
+        "research_engine": os.getenv("AFR_RESEARCH_ENGINE", "sqlite"),
+        "factor_engine": os.getenv("AFR_FACTOR_ENGINE", "sqlite"),
+        "live_engine": os.getenv("AFR_LIVE_ENGINE", "sqlite"),
+        "include_delisted": BACKTEST_INCLUDE_DELISTED,
+        "ic_entry_lag": IC_ENTRY_LAG,
+    }
+    try:
+        from services import arctic_store as st
+
+        last = st.last_date(st.DAILY, st.get_library(st.LIB_CN, create=False))
+        meta["arctic_daily_last"] = str(last)[:10] if last is not None else None
+    except Exception:
+        meta["arctic_daily_last"] = None
+    return meta
+
+
+def save_backtest_run(params: dict, result: dict, run_type: str = "single", meta: dict | None = None,
+                      db_path: str | None = None) -> dict:
+    """保存一次回测(摘要指标 + 净值序列,不存逐笔成交)。超过 BACKTEST_RUNS_KEEP 条删最旧的。"""
+    keep_out = {"trades", "drawdowns", "positions_log", "rebalance_log"}
+    slim = {k: v for k, v in result.items() if k not in keep_out}
+    conn = sqlite3.connect(db_path or DB_PATH, timeout=30)
+    try:
+        _ensure_backtest_runs_table(conn)
+        now = datetime.now().isoformat(timespec="seconds")
+        cur = conn.execute(
+            "INSERT INTO backtest_runs (created_at, params_json, result_json, run_type, meta_json) VALUES (?,?,?,?,?)",
+            (now, json.dumps(params, ensure_ascii=False, default=str), json.dumps(slim, ensure_ascii=False, default=str),
+             run_type, json.dumps(meta if meta is not None else backtest_run_meta(), ensure_ascii=False, default=str)),
+        )
+        rid = cur.lastrowid
+        conn.execute("DELETE FROM backtest_runs WHERE id <= ?", (rid - BACKTEST_RUNS_KEEP,))
+        conn.commit()
+    finally:
+        conn.close()
     return {"id": rid, "created_at": now}
 
 
-def list_backtest_runs(limit: int = 10) -> dict:
-    conn = sqlite3.connect(DB_PATH)
+def _summary_metrics(run_type: str, res: dict) -> dict:
+    if run_type == "walkforward":
+        return {"total_return_pct": res.get("test_return_pct"), "sharpe": res.get("test_sharpe")}
+    if run_type == "rolling":  # 各窗口平均收益 / 窗口收益序列的年化 Sharpe
+        return {"total_return_pct": res.get("avg_return"), "sharpe": res.get("sharpe")}
+    if run_type == "scan":
+        best = res.get("best") if isinstance(res.get("best"), dict) else {}
+        return {"total_return_pct": best.get("total_return_pct"), "sharpe": best.get("sharpe")}
+    return {"total_return_pct": res.get("total_return_pct"), "sharpe": res.get("sharpe")}
+
+
+def list_backtest_runs(limit: int = 10, db_path: str | None = None) -> dict:
+    conn = sqlite3.connect(db_path or DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
-    _ensure_backtest_runs_table(conn)
-    rows = conn.execute(
-        "SELECT id, created_at, params_json, result_json FROM backtest_runs ORDER BY id DESC LIMIT ?",
-        (limit,),
-    ).fetchall()
-    conn.close()
+    try:
+        _ensure_backtest_runs_table(conn)
+        rows = conn.execute(
+            "SELECT id, created_at, params_json, result_json, run_type FROM backtest_runs ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    finally:
+        conn.close()
     runs = []
     for r in rows:
         params = json.loads(r["params_json"])
         res = json.loads(r["result_json"])
-        runs.append(
-            {
-                "id": r["id"],
-                "created_at": r["created_at"],
-                "params": params,
-                "total_return_pct": res.get("total_return_pct"),
-                "sharpe": res.get("sharpe"),
-                "strategy": params.get("strategy"),
-            }
-        )
+        rt = r["run_type"] or "single"
+        runs.append({"id": r["id"], "created_at": r["created_at"], "run_type": rt, "params": params,
+                     "strategy": params.get("strategy"), **_summary_metrics(rt, res)})
     return {"runs": runs}
+
+
+def get_backtest_run(run_id: int, db_path: str | None = None) -> dict:
+    conn = sqlite3.connect(db_path or DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    try:
+        _ensure_backtest_runs_table(conn)
+        r = conn.execute("SELECT * FROM backtest_runs WHERE id=?", (run_id,)).fetchone()
+    finally:
+        conn.close()
+    if not r:
+        return {"error": f"回测记录 {run_id} 不存在"}
+    return {"id": r["id"], "created_at": r["created_at"], "run_type": r["run_type"] or "single",
+            "params": json.loads(r["params_json"]), "result": json.loads(r["result_json"]),
+            "meta": json.loads(r["meta_json"]) if r["meta_json"] else None}
 
 
 def _compute_benchmark_curve(quotes: dict, dates: List[str]) -> List[dict]:

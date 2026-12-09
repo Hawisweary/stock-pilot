@@ -889,9 +889,13 @@ export const api = {
     ),
 
   backtestHistory: (limit = 10) =>
-    request<{ runs: { id: number; created_at: string; params: Record<string, unknown>; total_return_pct?: number; sharpe?: number }[] }>(
+    request<{ runs: { id: number; created_at: string; run_type?: string; params: Record<string, unknown>; total_return_pct?: number; sharpe?: number }[] }>(
       `/backtest/history?limit=${limit}`,
     ),
+
+  backtestHistoryDetail: (id: number | string) =>
+    request<{ id: number; created_at: string; run_type: string; params: Record<string, unknown>;
+      result: Record<string, unknown>; meta: Record<string, unknown> | null; error?: string }>(`/backtest/history/${id}`),
 
   factorIc: (period = 60, forwardDays = 20) =>
     request<{ factors: Record<string, import("@/types/beta").FactorIcRow>; meta?: import("@/types/beta").BetaMeta }>(

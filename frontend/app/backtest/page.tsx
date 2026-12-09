@@ -19,6 +19,8 @@ import { Filter } from "lucide-react";
 
 type Tab = "single" | "rolling" | "scan" | "walkforward" | "history";
 
+const RUN_TYPE_LABEL: Record<string, string> = { single: "单次", rolling: "滚动窗口", scan: "参数扫描", walkforward: "Walk-forward" };
+
 const EXTRA_BACKTEST = [
   { v: "ml_pred", l: "ML 预测（实验）" },
 ];
@@ -44,6 +46,7 @@ function BacktestInner() {
   const [comparing, setComparing] = useState(false);
   const [history, setHistory] = useState<{ runs: Record<string, unknown>[] } | null>(null);
   const [selectedRuns, setSelectedRuns] = useState<Set<string>>(new Set());
+  const [runDetail, setRunDetail] = useState<Record<string, unknown> | null>(null);
   const [combinations, setCombinations] = useState<Record<string, unknown>[]>([]);
   const [strategies, setStrategies] = useState<{ v: string; l: string; d?: string }[]>([
     ...FALLBACK_STRATEGIES.map((s) => ({ v: s.id, l: s.label, d: s.description })),
@@ -85,18 +88,24 @@ function BacktestInner() {
     }).catch(() => {});
   }, []);
 
-  const loadHistory = () => api.backtestHistory(10).then(setHistory).catch(() => {});
+  const loadHistory = () => api.backtestHistory(30).then(setHistory).catch(() => {});
+  const openRun = (id: string) => {
+    if (runDetail && String(runDetail.id) === id) { setRunDetail(null); return; }
+    api.backtestHistoryDetail(id).then((d) => {
+      if (d.error) throw new Error(d.error);
+      setRunDetail(d as unknown as Record<string, unknown>);
+    }).catch((e) => toast.error(e instanceof Error ? e.message : "读取失败"));
+  };
 
   useEffect(() => { if (tab === "history") loadHistory(); }, [tab]);
 
-  const run = async (save = false) => {
+  const run = async () => {
     setLoading(true);
     setResult(null);
     try {
-      const data = await api.backtestRun({ ...params, engine: "python", save });
+      const data = await api.backtestRun({ ...params, engine: "python", save: true });
       if (data.error) throw new Error(data.error);
       setResult(data);
-      if (save) { toast.success("回测已保存"); loadHistory(); }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "回测失败";
       setResult({ error: msg });
@@ -254,13 +263,11 @@ function BacktestInner() {
             <span className="text-xs self-end pb-2 px-2 py-1 rounded bg-muted text-muted-foreground">
               引擎 Python（默认）
             </span>
-            <button disabled={loading} onClick={() => tab === "single" ? run(false) : tab === "rolling" ? runRolling() : tab === "scan" ? runScan() : tab === "walkforward" ? runWalk() : loadHistory()}
+            <button disabled={loading} onClick={() => tab === "single" ? run() : tab === "rolling" ? runRolling() : tab === "scan" ? runScan() : tab === "walkforward" ? runWalk() : loadHistory()}
               className="rounded bg-primary text-primary-foreground px-4 py-2 text-sm disabled:opacity-50">
               {loading ? "运行中…" : "运行"}
             </button>
-            {tab === "single" && (
-              <button disabled={loading} onClick={() => run(true)} className="rounded border px-4 py-2 text-sm">保存结果</button>
-            )}
+            <span className="text-[11px] text-muted-foreground self-center">每次运行自动存入"历史"</span>
             {tab === "single" && result && !result.error && (
               <button disabled={comparing} onClick={runCompare}
                 className="rounded border border-amber-500/50 text-amber-700 dark:text-amber-500 px-4 py-2 text-sm disabled:opacity-50">
@@ -396,14 +403,42 @@ function BacktestInner() {
                       return next;
                     });
                   }} />
-                  <span className="flex-1 font-mono text-[11px]">#{rid} {String(r.created_at).slice(0, 10)} · {strategy}</span>
+                  <button type="button" onClick={() => openRun(rid)} className="flex-1 text-left font-mono text-[11px] hover:underline">
+                    #{rid} {String(r.created_at).slice(0, 16).replace("T", " ")} · {RUN_TYPE_LABEL[String(r.run_type || "single")] || String(r.run_type)} · {strategy}
+                  </button>
                   <span className={`font-mono tabular-nums ${Number(r.total_return_pct) >= 0 ? "text-up" : "text-down"}`}>
-                    {String(r.total_return_pct)}% / Sharpe {Number(r.sharpe).toFixed(2)}
+                    {r.total_return_pct == null ? "—" : `${String(r.total_return_pct)}%`} / Sharpe {r.sharpe == null ? "—" : Number(r.sharpe).toFixed(2)}
                   </span>
                 </div>
               );
             })}
           </CardContent></Card>
+          {runDetail && (() => {
+            const res = (runDetail.result || {}) as Record<string, unknown>;
+            const meta = (runDetail.meta || {}) as Record<string, unknown>;
+            const dv = res.daily_values as { date: string; value: number }[] | undefined;
+            return (
+              <Card>
+                <CardHeader><CardTitle className="text-sm">
+                  #{String(runDetail.id)} · {RUN_TYPE_LABEL[String(runDetail.run_type)] || String(runDetail.run_type)} · {String(runDetail.created_at).replace("T", " ")}
+                </CardTitle></CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  <div>
+                    <p className="text-muted-foreground mb-1">参数</p>
+                    <p className="font-mono break-all">{Object.entries((runDetail.params || {}) as Record<string, unknown>)
+                      .filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `${k}=${String(v)}`).join("  ")}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground mb-1">复现信息</p>
+                    <p className="font-mono break-all">{Object.keys(meta).length ? Object.entries(meta).map(([k, v]) => `${k}=${String(v)}`).join("  ") : "旧记录,没有"}</p>
+                  </div>
+                  {dv && dv.length > 1 && (
+                    <BetaDualChart strategy={dv} benchmark={res.benchmark_curve as { date: string; value: number }[] | undefined} />
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })()}
           {selectedRuns.size > 0 && (() => {
             const chartData = history.runs
               .filter((r) => selectedRuns.has(String(r.id)))
