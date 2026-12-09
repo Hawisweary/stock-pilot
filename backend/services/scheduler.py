@@ -840,7 +840,7 @@ def run_daily_tasks():
             from services.factor_incremental import compute_factors_incremental
 
             r = compute_factors_incremental()
-            msg += f"因子增量({r.get('cells_written', 0)}) "
+            msg += f"因子增量({r.get('cells_written', 0)}{',factor_tech' if r.get('tech_source') == 'factor_tech' else ''}) "
         else:
             from services.factor_factory import compute_factors
 

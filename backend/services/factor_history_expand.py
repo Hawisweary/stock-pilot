@@ -42,12 +42,27 @@ def expand_factor_history(days: int = 90, db_path: str = None) -> dict:
         tech_count = 0
         computed_days = 0
         skipped_days = 0
+        from_tech_days = 0
+        from services.factor_tech_daily import use_daily_from_tech, write_day
+
+        from_tech = use_daily_from_tech()
+        code_map = dict(conn.execute("SELECT id, code FROM stocks WHERE is_active=1").fetchall()) if from_tech else {}
         for dt in trade_dates:
             if covered.get(dt, 0) >= threshold:
                 skipped_days += 1
                 continue
-            for (sid,) in stocks:
-                tech_count += _compute_technical_factors(conn, sid, dt)
+            w = None
+            if from_tech:  # D7 第 2 批 ③:这天 factor_tech 有就直接取,没有再逐只算
+                try:
+                    w = write_day(conn, dt, [s for (s,) in stocks], code_map)
+                except Exception:  # noqa: BLE001
+                    w = None
+            if w is not None:
+                tech_count += w
+                from_tech_days += 1
+            else:
+                for (sid,) in stocks:
+                    tech_count += _compute_technical_factors(conn, sid, dt)
             # 每个交易日(全市场慢计算+写入)提交一次，避免跨日长事务持有写锁
             conn.commit()
             computed_days += 1
@@ -69,6 +84,7 @@ def expand_factor_history(days: int = 90, db_path: str = None) -> dict:
         "trade_dates_processed": len(trade_dates),
         "computed_days": computed_days,
         "skipped_days": skipped_days,
+        "from_factor_tech_days": from_tech_days,
         "technical_writes": tech_count,
         "score_backfill_writes": score_count,
         "factor_history_days": factor_days,

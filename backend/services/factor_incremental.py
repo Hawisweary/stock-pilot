@@ -191,13 +191,27 @@ def compute_factors_incremental(stock_ids: Optional[List[int]] = None) -> dict:
                 touch_list,
             ).fetchall()
         }
-    for n, sid in enumerate(touch_list, 1):
-        cells += _compute_technical_factors(
-            conn, sid, target_date, code=code_map.get(sid, "")
-        )
-        # 技术因子逐股计算较慢，每100只释放一次写锁
-        if n % 100 == 0:
-            conn.commit()
+    tech_source = "sqlite"
+    from services.factor_tech_daily import use_daily_from_tech
+
+    if use_daily_from_tech() and touch_list:  # D7 第 2 批 ③:技术因子直接取 ArcticDB factor_tech
+        try:
+            from services.factor_tech_daily import write_day
+
+            w = write_day(conn, target_date, touch_list, dict(code_map))
+        except Exception:  # noqa: BLE001 —— 读不了 ArcticDB 就退回逐只计算
+            w = None
+        if w is not None:
+            cells += w
+            tech_source = "factor_tech"
+    if tech_source == "sqlite":
+        for n, sid in enumerate(touch_list, 1):
+            cells += _compute_technical_factors(
+                conn, sid, target_date, code=code_map.get(sid, "")
+            )
+            # 技术因子逐股计算较慢，每100只释放一次写锁
+            if n % 100 == 0:
+                conn.commit()
     conn.commit()
 
     try:
@@ -249,4 +263,5 @@ def compute_factors_incremental(stock_ids: Optional[List[int]] = None) -> dict:
         "duration_ms": duration_ms,
         "comprehensive_date": latest_cs,
         "neutral_cells_written": neutral_writes,
+        "tech_source": tech_source,
     }
