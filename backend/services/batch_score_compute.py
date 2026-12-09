@@ -25,13 +25,16 @@ def _active_ids(stock_ids: list[int] | None) -> list[int]:
 
 def _quotes_df_from_db(stock_id: int, *, min_rows: int = 20):
     """从 stock_daily_quotes 构建技术指标所需 OHLCV。
-    AFR_LIVE_ENGINE=arctic 时改用 ArcticDB 前复权行情(live_quotes):SQLite 里约四成股票近半年跨除权日是原始价、
-    有的段被改写成前复权,均线 / MACD / 突破在除权日会假跳(2026-12-09 发现)。"""
+    AFR_TECH_INPUT=arctic 时改用 ArcticDB 前复权行情(live_quotes,近 400 天):SQLite 里约四成股票近半年跨除权日是
+    原始价、有的段被改写成前复权,均线 / MACD / 突破在除权日会假跳(2026-12-09 发现)。单独开关、默认关:
+    打开会立刻改变约一半股票的 V5 技术面档位,先用 scripts/tech_input_compare.py 对比再由 Harry 定。"""
+    import os
+
     import pandas as pd
 
-    from services.live_quotes import rows as _live_rows, use_live_arctic
+    from services.live_quotes import rows as _live_rows
 
-    if use_live_arctic():
+    if os.getenv("AFR_TECH_INPUT", "sqlite").strip().lower() == "arctic":
         rows = list(reversed(_live_rows(stock_id, 100000, ("trade_date", "open", "high", "low", "close", "volume"))))
     else:
         conn = sqlite3.connect(config.DB_PATH)

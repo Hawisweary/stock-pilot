@@ -1,10 +1,10 @@
-"""V5 技术面的行情输入跟 AFR_LIVE_ENGINE 开关走(开 → ArcticDB 前复权,关 → SQLite 原样)。"""
+"""V5 技术面的行情输入跟 AFR_TECH_INPUT 开关走(arctic → ArcticDB 前复权,默认 → SQLite 原样)。"""
 from services import batch_score_compute as bsc
 from services import live_quotes as lq
 
 
 def test_switch_on_reads_live_quotes_oldest_first(monkeypatch):
-    monkeypatch.setenv("AFR_LIVE_ENGINE", "arctic")
+    monkeypatch.setenv("AFR_TECH_INPUT", "arctic")
     newest_first = [(f"2026-10-{30 - i:02d}", 10.0, 11.0, 9.0, 10.0 + i, 1e5) for i in range(25)]
     seen = {}
 
@@ -24,7 +24,8 @@ def test_switch_off_never_touches_live(monkeypatch, tmp_path):
 
     import config
 
-    monkeypatch.delenv("AFR_LIVE_ENGINE", raising=False)
+    monkeypatch.delenv("AFR_TECH_INPUT", raising=False)
+    monkeypatch.setenv("AFR_LIVE_ENGINE", "arctic")  # 只开 live 开关不影响技术面
     db = tmp_path / "q.db"
     c = sqlite3.connect(db)
     c.execute("CREATE TABLE stock_daily_quotes (stock_id INT, trade_date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL)")

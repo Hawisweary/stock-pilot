@@ -2,7 +2,7 @@
 """V5 技术面:SQLite 行情 vs ArcticDB 前复权行情算出来的档位差多少(只读)。
 
 背景(2026-12-09):线上技术面读 SQLite stock_daily_quotes 全部历史,约四成股票近半年跨除权日是原始价或分段前复权,
-均线 / MACD / 突破在除权日假跳。改为跟 AFR_LIVE_ENGINE 开关读 ArcticDB 前复权前,先看会有多少股票档位变化。
+均线 / MACD / 突破在除权日假跳。打开 AFR_TECH_INPUT=arctic 改读 ArcticDB 前复权前,先看会有多少股票档位变化。
 
 用法:cd backend && python scripts/tech_input_compare.py [--limit 0] [--report x.json]
 """
@@ -35,12 +35,12 @@ def main(argv=None) -> int:
     conn.close()
     if args.limit:
         ids = ids[:args.limit]
-    old_env = os.environ.get("AFR_LIVE_ENGINE")
+    old_env = os.environ.get("AFR_TECH_INPUT")
     pairs, missing, lag = [], Counter(), Counter()
     for sid in ids:
-        os.environ["AFR_LIVE_ENGINE"] = "sqlite"
+        os.environ["AFR_TECH_INPUT"] = "sqlite"
         a = bsc._quotes_df_from_db(sid)
-        os.environ["AFR_LIVE_ENGINE"] = "arctic"
+        os.environ["AFR_TECH_INPUT"] = "arctic"
         b = bsc._quotes_df_from_db(sid)
         if a is None or b is None:
             missing["sqlite" if a is None else "arctic"] += 1
@@ -52,9 +52,9 @@ def main(argv=None) -> int:
             continue
         pairs.append((compute_technical_tier(a)["final_technical_tier"], compute_technical_tier(b)["final_technical_tier"]))
     if old_env is None:
-        os.environ.pop("AFR_LIVE_ENGINE", None)
+        os.environ.pop("AFR_TECH_INPUT", None)
     else:
-        os.environ["AFR_LIVE_ENGINE"] = old_env
+        os.environ["AFR_TECH_INPUT"] = old_env
     n = len(pairs)
     moves = Counter(b - a for a, b in pairs)
     out = {"stocks": n, "missing": dict(missing),
