@@ -63,7 +63,7 @@ def run_backtest_with_engine(params: dict, engine: str = "python") -> dict:
         "momentum",
         "dual_ma",
     }
-    if params.get("combination_id") or params.get("strategy") in py_only:
+    if params.get("combination_id") or params.get("strategy") in py_only or (params.get("universe") or "all") != "all":
         requested = "python"
     if requested == "rust" and RUST_BACKTEST_APPROVED:
         rust_result = run_rust_backtest(params)
@@ -93,6 +93,7 @@ def run_backtest_with_engine(params: dict, engine: str = "python") -> dict:
         slippage_override=params.get("slippage_override"),
         stamp_tax_override=params.get("stamp_tax_override"),
         risk_free_rate=params.get("risk_free_rate", 0.02),
+        universe=params.get("universe") or "all",
     )
     if isinstance(result.get("params"), dict):
         result["params"]["engine"] = "python"

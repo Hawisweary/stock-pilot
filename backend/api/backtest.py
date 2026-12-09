@@ -35,6 +35,7 @@ async def run_backtest_api(
     slippage: float | None = Query(None, description="覆盖滑点（如 0.001）"),
     stamp_tax: float | None = Query(None, description="覆盖印花税（如 0.0005）"),
     risk_free_rate: float = Query(0.02, description="年化无风险利率，Sharpe 用"),
+    universe: str = Query("all", description="股票池:all|csi300|csi500|csi800|csi1000(按当时成分)"),
 ):
     from services.backtest_rust_adapter import run_backtest_with_engine
 
@@ -58,6 +59,7 @@ async def run_backtest_api(
         "slippage_override": slippage,
         "stamp_tax_override": stamp_tax,
         "risk_free_rate": risk_free_rate,
+        "universe": universe,
     }
     result = run_backtest_with_engine(params, engine=engine)
     if save and "error" not in result:

@@ -233,11 +233,25 @@ function BacktestInner() {
                   onChange={(e) => setParams({ ...params, [k]: +e.target.value })} />
               </label>
             ))}
+            <label className="text-xs" title="按每个调仓日当时的指数成分选股(避免用现在的成分回测过去)">股票池
+              <select className="block mt-1 border rounded px-2 py-1 text-sm" value={params.universe || "all"}
+                onChange={(e) => {
+                  const u = e.target.value as NonNullable<BacktestParams["universe"]>;
+                  setParams({ ...params, universe: u, benchmark_mode: u === "all" && params.benchmark_mode === "index" ? "equal" : params.benchmark_mode });
+                }}>
+                <option value="all">全市场</option>
+                <option value="csi300">沪深300 成分</option>
+                <option value="csi500">中证500 成分</option>
+                <option value="csi800">中证800 成分</option>
+                <option value="csi1000">中证1000 成分</option>
+              </select>
+            </label>
             <label className="text-xs">基准
               <select className="block mt-1 border rounded px-2 py-1 text-sm" value={params.benchmark_mode || "equal"}
-                onChange={(e) => setParams({ ...params, benchmark_mode: e.target.value as "equal" | "csi300" })}>
-                <option value="equal">等权池</option>
+                onChange={(e) => setParams({ ...params, benchmark_mode: e.target.value as NonNullable<BacktestParams["benchmark_mode"]> })}>
+                <option value="equal">{params.universe && params.universe !== "all" ? "成分等权" : "等权池"}</option>
                 <option value="csi300">沪深300</option>
+                {params.universe && params.universe !== "all" && <option value="index">该指数</option>}
               </select>
             </label>
             {LOOKBACK_STRATEGIES.has(params.strategy || "") && (

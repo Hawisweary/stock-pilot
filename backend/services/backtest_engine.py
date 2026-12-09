@@ -68,6 +68,7 @@ def run_backtest(
     slippage_override: float | None = None,     # 覆盖滑点
     stamp_tax_override: float | None = None,    # 覆盖印花税
     risk_free_rate: float = 0.02,               # 年化无风险利率，Sharpe 用
+    universe: str = "all",                      # all | csi300 | csi500 | csi800 | csi1000(按当时成分,P10)
 ) -> dict:
     """主回测入口。strategy: composite|turtle|sector_rotation|momentum|..."""
     strategy = normalize_strategy_id(strategy)
@@ -289,14 +290,39 @@ def run_backtest(
     rebalance_map = {"daily": 1, "weekly": 5, "monthly": 20}
     rebalance_every = rebalance_map.get(rebalance, 5)
 
-    if bench_mode == "csi300":
+    from services.backtest_universe import UNIVERSES, load_membership, normalize_universe
+
+    universe = normalize_universe(universe)
+    membership = None
+    if universe != "all":
+        try:
+            membership = load_membership(universe, dates[0], dates[-1])
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"读取{UNIVERSES[universe][2]}历史成分失败:{str(e)[:80]}"}
+        if not membership or not membership.members(dates[0]):
+            return {"error": f"没有{UNIVERSES[universe][2]}在 {dates[0]} 之前的成分数据(ArcticDB index_weight 未导入?)"}
+
+    def _in_universe(avail: dict, day) -> dict:
+        if membership is None or not day:
+            return avail
+        m = membership.members(day)
+        return {c: v for c, v in avail.items() if c in m}
+
+    benchmark, benchmark_curve = None, []
+    if universe != "all" and bench_mode == "index":  # 该指数本身的行情;取不到退回成分等权
+        _, idx_code, idx_name = UNIVERSES[universe]
+        benchmark, benchmark_curve = _compute_index_benchmark(idx_code, idx_name, dates)
+    elif bench_mode == "csi300":
         benchmark, benchmark_curve = _compute_index_benchmark("sh000300", "沪深300", dates)
-        if not benchmark:
-            benchmark = _compute_benchmark(quotes, dates)
-            benchmark_curve = _compute_benchmark_curve(quotes, dates)
-    else:
-        benchmark = _compute_benchmark(quotes, dates)
-        benchmark_curve = _compute_benchmark_curve(quotes, dates)
+    if not benchmark:
+        bq = quotes
+        if universe != "all":  # 期初那天的成分等权买入持有
+            m0 = membership.members(dates[0])
+            bq = {c: q for c, q in quotes.items() if c in m0}
+        benchmark = _compute_benchmark(bq, dates)
+        benchmark_curve = _compute_benchmark_curve(bq, dates)
+        if benchmark and universe != "all":
+            benchmark["name"] = f"{UNIVERSES[universe][2]}成分等权({benchmark['name'].split('(')[-1]}"
     cash = float(initial_cash)
     holdings: Dict[str, dict] = {}
     daily_values: List[dict] = []
@@ -424,7 +450,7 @@ def run_backtest(
                 dates=dates,
                 di=sig_di,
                 dt=sig_dt,
-                available=sig_available,
+                available=_in_universe(sig_available, sig_dt),
                 score_snap=score_snap,
                 industry_map=industry_map,
                 lookback=lookback,
@@ -486,7 +512,7 @@ def run_backtest(
                 dates=dates,
                 di=sig_di,
                 dt=sig_dt,
-                available=sig_available,
+                available=_in_universe(sig_available, sig_dt),
                 score_snap=score_snap,
                 industry_map=industry_map,
                 lookback=lookback,
@@ -647,6 +673,10 @@ def run_backtest(
         initial_cash=initial_cash,
         risk_free_rate=risk_free_rate,
     )
+    if isinstance(result, dict) and "error" not in result:
+        result["universe"] = universe
+        if membership is not None:
+            result["universe_periods"] = len([d for d in membership.periods if dates[0] <= d <= dates[-1]]) + 1
     from services.beta_health import attach_meta
 
     return attach_meta(result)
