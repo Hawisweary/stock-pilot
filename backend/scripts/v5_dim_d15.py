@@ -92,7 +92,10 @@ def check_against_online(conn, dims, recon: dict[str, pd.Series], day: str) -> d
     return out
 
 
-def d15_report(sig: pd.DataFrame, close: pd.DataFrame, base: dict, extra: dict, step: int, lag: int, seed: int = 0) -> dict:
+def d15_report(sig: pd.DataFrame, close: pd.DataFrame, base: dict, extra: dict, step: int, lag: int, seed: int = 0,
+               tiers: int | None = None) -> dict:
+    """tiers=None:信号本身就是档位(V5 维度 1–5);连续因子给 tiers=5,分档和最高档换手按当天截面五分位算。"""
+    tsig = sig if tiers is None else np.ceil(sig.rank(axis=1, pct=True) * tiers)
     rep: dict = {"coverage_median": int(sig.notna().sum(axis=1).median()), "signal_dates": int(sig.notna().any(axis=1).sum())}
     fwd = {h: de.forward_returns(close, h, lag).reindex(index=sig.index) for h in HORIZONS}
     ics = {}
@@ -110,7 +113,7 @@ def d15_report(sig: pd.DataFrame, close: pd.DataFrame, base: dict, extra: dict, 
         if ics[60].mean() == ics[60].mean() and ic20.mean():
             rep["decay_60_over_20"] = round(float(ics[60].mean() / ic20.mean()), 2)
     # 五档分组
-    s, f = sig.align(fwd[20], join="inner")
+    s, f = tsig.align(fwd[20], join="inner")
     grp = defaultdict_list()
     for d in s.index:
         a, b = s.loc[d], f.loc[d]
@@ -160,7 +163,7 @@ def d15_report(sig: pd.DataFrame, close: pd.DataFrame, base: dict, extra: dict, 
     rep["ic_up_market"] = round(float(ic20[mkt > 0].mean()), 4) if (mkt > 0).any() else None
     rep["ic_down_market"] = round(float(ic20[mkt <= 0].mean()), 4) if (mkt <= 0).any() else None
     # 最高档换手(相邻信号日)
-    tops = [set(sig.loc[d][sig.loc[d] == sig.loc[d].max()].index) for d in sig.index if sig.loc[d].notna().sum() >= 50]
+    tops = [set(tsig.loc[d][tsig.loc[d] == tsig.loc[d].max()].index) for d in tsig.index if tsig.loc[d].notna().sum() >= 50]
     tv = [1 - len(a & b) / len(b) for a, b in zip(tops, tops[1:]) if b]
     rep["top_tier_turnover"] = round(float(np.mean(tv)), 2) if tv else None
     rep["top_tier_size_median"] = int(np.median([len(t) for t in tops])) if tops else None

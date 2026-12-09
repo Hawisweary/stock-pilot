@@ -4,6 +4,7 @@ import sqlite3
 import sys
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -26,7 +27,10 @@ def test_lightgbm_train_uses_all_samples(tmp_path, monkeypatch):
     monkeypatch.setattr(w, "_predict_latest", lambda *a, **kw: [])
 
     seen = {}
-    import lightgbm as lgb
+    try:
+        import lightgbm as lgb
+    except (ImportError, OSError) as e:  # 主机没装 libomp 时 lightgbm 加载不了(12/9),那里也训练不了这两个模型
+        pytest.skip(f"lightgbm 加载不了:{str(e)[:80]}")
 
     real = lgb.Dataset
 
