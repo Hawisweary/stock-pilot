@@ -10,6 +10,9 @@
 - 写事务计时:从开始到 commit / rollback / close 超过 AFR_LONG_TX_SECS(默认 5 秒)记一行 warning
   (logger afr.db,带开始事务的文件:行号:函数)。D8 第 2 步:跑一段时间看还有哪些长事务,逐个改
 - 写事务里不要调网络 / LLM;批量写每 N 行提交一次
+- install_tx_timer()(config 导入时自动装,AFR_TX_TIMER=0 关):裸 sqlite3.connect 也换成 TimedConnection,
+  只计时、不改事务开法;长写事务另写一份到 data/logs/db_long_tx.log。12/9 发现:每日 / 夜间 / 每周任务在子进程里跑,
+  成功时调度器丢掉子进程的 stderr,原来那行 warning 看不到;400 多处裸连接也没计时 → 主机"长写事务 0 次"不能当基线
 """
 from __future__ import annotations
 
@@ -59,15 +62,34 @@ class TimedConnection(sqlite3.Connection):
         if secs >= LONG_TX_SECS:
             logger.warning("[D8] 长写事务 %.1fs(%s)起于 %s", secs, how, self._tx_origin)
 
+    def _sync(self) -> None:
+        """语句之后对一下状态:事务被 SQL 的 COMMIT / ROLLBACK 结束了就收尾,新开了就记起点。"""
+        if self._tx_start is not None and not self.in_transaction:
+            self._finish("语句结束")
+        self._mark()
+
     def execute(self, *args, **kwargs):
         cur = super().execute(*args, **kwargs)
-        self._mark()
+        self._sync()
         return cur
 
     def executemany(self, *args, **kwargs):
         cur = super().executemany(*args, **kwargs)
-        self._mark()
+        self._sync()
         return cur
+
+    def executescript(self, *args, **kwargs):  # 脚本前会先提交未完成的事务
+        if self._tx_start is not None:
+            self._finish("executescript")
+        cur = super().executescript(*args, **kwargs)
+        self._sync()
+        return cur
+
+    def __exit__(self, *exc):  # `with conn:` 在 C 层提交 / 回滚,不经过下面的 commit()
+        r = super().__exit__(*exc)
+        if self._tx_start is not None and not self.in_transaction:
+            self._finish("with 块结束")
+        return r
 
     def commit(self) -> None:
         super().commit()
@@ -123,3 +145,53 @@ def write_tx(conn: Optional[sqlite3.Connection] = None) -> Iterator[sqlite3.Conn
     finally:
         if own:
             c.close()
+
+
+# 原始 connect 存在 sqlite3 模块上:importlib.reload(db_util)(有测试这么做)后不会一层套一层
+_REAL_CONNECT = getattr(sqlite3, "_afr_real_connect", sqlite3.connect)
+sqlite3._afr_real_connect = _REAL_CONNECT
+_installed = False
+
+
+def install_tx_timer(log_dir: Optional[str] = None) -> bool:
+    """裸 sqlite3.connect 默认用 TimedConnection(调用方自己给了 factory 就不动);长写事务写到 log_dir/db_long_tx.log。
+    只计时,不改 isolation_level / 超时,行为不变。重复调用无副作用。返回这次是否新装。"""
+    global _installed
+    if _installed:
+        return False
+
+    def _connect(*args, **kwargs):
+        if len(args) < 6 and "factory" not in kwargs:   # 第 6 个位置参数是 factory
+            kwargs["factory"] = TimedConnection
+        return _REAL_CONNECT(*args, **kwargs)
+
+    sqlite3.connect = _connect
+    if log_dir:
+        try:
+            os.makedirs(log_dir, exist_ok=True)
+            path = os.path.abspath(os.path.join(log_dir, "db_long_tx.log"))
+            if not any(getattr(x, "baseFilename", None) == path for x in logger.handlers):
+                h = logging.FileHandler(path, encoding="utf-8", delay=True)
+                h.setFormatter(logging.Formatter("%(asctime)s pid=%(process)d %(message)s"))
+                h.setLevel(logging.WARNING)
+                logger.addHandler(h)
+        except OSError:
+            pass
+    _installed = True
+    return True
+
+
+def auto_install() -> bool:
+    """config / db_util 导入时调用:AFR_TX_TIMER=0 不装;测试里只计时不写日志文件。"""
+    if os.getenv("AFR_TX_TIMER", "1") == "0":
+        return False
+    import config
+
+    testing = "pytest" in sys.modules or os.getenv("TESTING") == "1"
+    return install_tx_timer(None if testing else os.path.join(config.DATA_DIR, "logs"))
+
+
+try:
+    auto_install()
+except Exception:  # noqa: BLE001
+    pass

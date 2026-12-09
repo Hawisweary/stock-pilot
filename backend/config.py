@@ -379,3 +379,13 @@ SCORING_MODE = os.getenv("AFR_SCORING_MODE", "legacy")
 V5_RECALC_INLINE_ON_SINGLE_FETCH = env_bool("AFR_V5_RECALC_INLINE", True)
 # Path B — batch-fill / bulk sync 末尾统一触发一次 V5 batch 重算
 V5_RECALC_AT_BATCH_END = env_bool("AFR_V5_RECALC_BATCH_END", True)
+
+
+# D8:所有 SQLite 连接(包括裸 sqlite3.connect)都给写事务计时,长写事务记到 data/logs/db_long_tx.log。
+# 只计时不改行为;AFR_TX_TIMER=0 关掉。先导入 db_util 的进程由 db_util 末尾自己装
+try:
+    import db_util as _db_util
+
+    _db_util.auto_install()
+except Exception:  # noqa: BLE001  计时装不上不影响任何功能(含 db_util 还在初始化的循环导入)
+    pass
