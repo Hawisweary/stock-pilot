@@ -213,8 +213,10 @@ async def lifespan(app: FastAPI):
     try:
         import os as _os, sys as _sys, subprocess as _sp
         _warm = _os.path.join(_os.path.dirname(__file__), "scripts", "run_scheduled_job.py")
-        _sp.Popen([_sys.executable, _warm, "warm_cache"],
-                  stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+        _wp = _sp.Popen([_sys.executable, _warm, "warm_cache"],
+                        stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+        # 结束后要回收,否则一直是僵尸进程(12/9 主机:kill -0 以为它还在跑,多等了 15 分钟)
+        threading.Thread(target=_wp.wait, daemon=True, name="warm_cache_reaper").start()
     except Exception as e:
         print(f"[App] 缓存预热子进程跳过: {e}")
     try:
