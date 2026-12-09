@@ -563,7 +563,10 @@ def _arctic_factor_daily(timeout: int = 600) -> str:
 
 def _valuation_snapshot_retry(min_rows: int = 1000, timeout: int = 300) -> str:
     """最新完整交易日的估值快照不到 min_rows 行时,只跑 tushare_bulk_backfill 的估值一步(1–2 次请求)。
-    够了返回空串;补拉后返回"N 行"。"""
+    够了返回空串;补拉后返回"N 行"。
+
+    明确拉"库里最新完整交易日"那天:每日任务里(北京 15:50 前后)daily_basic 可能还没发布(12/9 补拉后仍 0 行),
+    夜间任务(北京 02:00)会再调一次,那时 Tushare 日历上的最近交易日已是当天,不指定日期会拉错天。"""
     import json as _json
     import os
     import subprocess
@@ -582,7 +585,8 @@ def _valuation_snapshot_retry(min_rows: int = 1000, timeout: int = 300) -> str:
         return ""
     script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "tushare_bulk_backfill.py")
     r = subprocess.run([sys.executable, script, "--skip-quotes", "--skip-financials", "--skip-fund-flow",
-                        "--skip-suspend", "--skip-sector-flow"], capture_output=True, text=True, timeout=timeout)
+                        "--skip-suspend", "--skip-sector-flow", "--valuation-date", day],
+                       capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError(f"exit={r.returncode} {(r.stderr or '')[-120:]}")
     last = (r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else ""

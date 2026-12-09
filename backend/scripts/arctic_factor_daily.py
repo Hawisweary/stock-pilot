@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import config  # noqa: E402
 from scripts.arctic_daily_sync import arctic_dir  # noqa: E402
-from scripts.arctic_factor_backfill import FACTOR_TECH, build  # noqa: E402
+from scripts.arctic_factor_backfill import FACTOR_TECH, META, build  # noqa: E402
 from services import arctic_store as st  # noqa: E402
 from services import factor_panel as fp  # noqa: E402
 
@@ -53,7 +53,10 @@ def update(lib, uri=None, dry_run: bool = False) -> dict:
         with st.writer_lock(FACTOR_TECH, uri=uri):
             if st.last_date(FACTOR_TECH, lib) != last:      # 等锁期间别人已经写过
                 return {**out, "appended_days": 0, "note": "已被其他进程更新"}
-            lib.append(FACTOR_TECH, new, prune_previous_versions=True)
+            # append 出的新版本默认不带元数据(12/9 主机 --check 显示"版本 None"):沿用上一版的,没有就用回算口径
+            prev = lib.read_metadata(FACTOR_TECH).metadata or {}
+            meta = prev if prev.get("version") else {**META, **prev}
+            lib.append(FACTOR_TECH, new, metadata=meta, prune_previous_versions=True)
     out["appended_days"] = 0 if dry_run else len(days)
     out["secs"] = round(time.time() - t0, 1)
     return out

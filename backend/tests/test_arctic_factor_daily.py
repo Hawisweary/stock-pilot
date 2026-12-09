@@ -62,6 +62,7 @@ def test_daily_update_matches_full_backfill(tmp_path):
     r = fd.update(lib, uri=uri)
     assert r["appended_days"] == 10 and r["rows"] == 40 and r["daily_last"] == str(DAYS[-1].date())
     assert fd.update(lib, uri=uri)["appended_days"] == 0                 # 再跑不重复
+    assert lib.read_metadata(fb.FACTOR_TECH).metadata["version"] == fb.META["version"]   # 追加后版本标记还在
 
     got = lib.read(fb.FACTOR_TECH).data
     full, _ = fb.build(lib)                                              # 整表重算作对照

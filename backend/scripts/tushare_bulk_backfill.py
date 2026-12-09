@@ -315,10 +315,11 @@ def backfill_suspend(conn: sqlite3.Connection, ts_to_id: dict[str, int], days: i
     return {"trading_days": len(trading_days), "marked": total_marked}
 
 
-def backfill_valuation(conn: sqlite3.Connection, ts_to_id: dict[str, int]) -> dict:
+def backfill_valuation(conn: sqlite3.Connection, ts_to_id: dict[str, int], day: str | None = None) -> dict:
+    """day=YYYY-MM-DD 时拉那一天(夜间补拉前一交易日用);不给就拉 Tushare 日历上最近的交易日。"""
     from services.tushare_adapter import latest_trading_date
 
-    trade_date = latest_trading_date(date.today().strftime("%Y%m%d"))
+    trade_date = day.replace("-", "") if day else latest_trading_date(date.today().strftime("%Y%m%d"))
     print(f"估值快照: 最近交易日 {trade_date}")
     data = fetch_market_daily_basic(trade_date)
     # 快照日期记数据所属的交易日(以前记"今天":周末跑会多出周六 / 周日两份内容同周五的快照)
@@ -357,6 +358,7 @@ def main() -> None:
     parser.add_argument("--skip-quotes", action="store_true")
     parser.add_argument("--skip-financials", action="store_true")
     parser.add_argument("--skip-valuation", action="store_true")
+    parser.add_argument("--valuation-date", default=None, help="估值快照拉哪天(YYYY-MM-DD,默认最近交易日)")
     parser.add_argument("--skip-fund-flow", action="store_true")
     parser.add_argument("--fund-flow-days", type=int, default=10, help="资金流回溯交易日数（默认10）")
     parser.add_argument("--skip-suspend", action="store_true")
@@ -382,7 +384,7 @@ def main() -> None:
         summary["financials"] = backfill_financials(conn, ts_to_id, args.years)
         print()
     if not args.skip_valuation:
-        summary["valuation"] = backfill_valuation(conn, ts_to_id)
+        summary["valuation"] = backfill_valuation(conn, ts_to_id, args.valuation_date)
         print()
     if not args.skip_fund_flow:
         summary["fund_flow"] = backfill_fund_flow(conn, ts_to_id, args.fund_flow_days)

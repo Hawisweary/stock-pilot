@@ -95,6 +95,16 @@ def main() -> int:
                 ok = False
                 summary += f" {label}_err:{str(e)[:40]}"
                 log(f"✗ {label} {time.time() - t0:.0f}s 失败: {str(e)[:200]}")
+        try:  # 每日任务那次补拉时 daily_basic 可能还没发布(12/9 补拉后仍 0 行):夜里再查一次前一交易日的估值快照
+            from services.scheduler import _valuation_snapshot_retry
+
+            vr = _valuation_snapshot_retry()
+            log(f"· 估值快照补拉 {vr or '已齐,不用补'}")
+            if vr:
+                summary += f" 估值快照补拉({vr})"
+        except Exception as e:  # noqa: BLE001  补不上不影响夜间任务其他步骤
+            summary += f" 估值快照补拉_err:{str(e)[:40]}"
+            log(f"✗ 估值快照补拉 失败: {str(e)[:200]}")
         log(f"════ nightly 结束 {time.time() - t_all:.0f}s ok={ok} ════")
         log.close()
     elif args.job == "policy_scan":
