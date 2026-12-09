@@ -27,7 +27,7 @@ async def run_backtest_api(
     save: bool = Query(True, description="保存到历史(默认自动保存)"),
     engine: str = Query("python", description="python|rust"),
     ml_horizon: int | None = Query(None, description="ml_pred 策略预测周期 5/20/60"),
-    benchmark_mode: str = Query("equal", description="equal|csi300"),
+    benchmark_mode: str = Query("equal", description="equal|csi300|index(index = 所选股票池对应指数,需 universe ≠ all)"),
     sector_window: int = Query(5, ge=2, le=20, description="行业轮动回看交易日"),
     exec_mode: str = Query("next_open", description="next_open（T+1 开盘，默认）|close（legacy 当日收盘）"),
     initial_cash: float = Query(100_000, description="初始资金（元）"),
