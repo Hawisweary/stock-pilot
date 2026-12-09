@@ -860,7 +860,9 @@ def save_backtest_run(params: dict, result: dict, run_type: str = "single", meta
     """保存一次回测(摘要指标 + 净值序列,不存逐笔成交)。超过 BACKTEST_RUNS_KEEP 条删最旧的。"""
     keep_out = {"trades", "drawdowns", "positions_log", "rebalance_log"}
     slim = {k: v for k, v in result.items() if k not in keep_out}
-    conn = sqlite3.connect(db_path or DB_PATH, timeout=30)
+    from db_util import connect_db
+
+    conn = connect_db(write=True, path=db_path)
     try:
         _ensure_backtest_runs_table(conn)
         now = datetime.now().isoformat(timespec="seconds")
@@ -889,8 +891,9 @@ def _summary_metrics(run_type: str, res: dict) -> dict:
 
 
 def list_backtest_runs(limit: int = 10, db_path: str | None = None) -> dict:
-    conn = sqlite3.connect(db_path or DB_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
+    from db_util import connect_db
+
+    conn = connect_db(path=db_path)
     try:
         _ensure_backtest_runs_table(conn)
         rows = conn.execute(
@@ -910,8 +913,9 @@ def list_backtest_runs(limit: int = 10, db_path: str | None = None) -> dict:
 
 
 def get_backtest_run(run_id: int, db_path: str | None = None) -> dict:
-    conn = sqlite3.connect(db_path or DB_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
+    from db_util import connect_db
+
+    conn = connect_db(path=db_path)
     try:
         _ensure_backtest_runs_table(conn)
         r = conn.execute("SELECT * FROM backtest_runs WHERE id=?", (run_id,)).fetchone()

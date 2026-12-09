@@ -61,3 +61,20 @@ def test_merge_equal_does_not_reuse_colliding_registry_row(tmp_path, monkeypatch
     c = sqlite3.connect(db)
     assert c.execute("SELECT COUNT(*) FROM factor_values WHERE factor_id='F016' AND value=99.0").fetchone()[0] == 3
     assert c.execute("SELECT COUNT(*) FROM factor_values WHERE factor_id='F900'").fetchone()[0] == 3
+
+
+def test_merge_output_id_reuses_same_name_f900_and_skips_old_duplicates():
+    from services.factor_ids import merge_output_id
+
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE factor_registry (id INTEGER PRIMARY KEY AUTOINCREMENT, factor_id TEXT UNIQUE, "
+              "name TEXT, category TEXT, formula TEXT)")
+    c.executemany("INSERT INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,'合成','old')",
+                  [("F017", "tech_multi_ic_ir"), ("F034", "tech_multi_ic_ir"), ("F218", "tech_multi_ic_ir"),
+                   ("F900", "tech_multi_equal")])
+    assert merge_output_id(c, "tech_multi_ic_ir", "ic_ir(a)") == ("F901", True)   # F017 撞号、F034/F218 旧重复都不沿用
+    assert merge_output_id(c, "tech_multi_ic_ir", "ic_ir(b)") == ("F901", False)  # 第二天沿用
+    assert merge_output_id(c, "tech_multi_equal", "equal(x)") == ("F900", False)
+    assert merge_output_id(c, "tech_multi_rolling", "r") == ("F902", True)
+    assert c.execute("SELECT formula FROM factor_registry WHERE factor_id='F901'").fetchone()[0] == "ic_ir(b)"
+    assert c.execute("SELECT COUNT(*) FROM factor_registry").fetchone()[0] == 6

@@ -11,6 +11,10 @@
 2. 被覆盖的日子:用 ArcticDB factor_tech 当天的新值替换(保留 2 位小数);F023 / F031 在
    factor_tech 里定义已改(v2),没有旧定义的正确值,直接删掉那几天。
 3. 登记表里撞号的行改回内置因子的名字 / 类别 / 公式。
+4. 合成预设的重复登记:以前 IC_IR / 滚动最优每跑一次都新登记一个编号(F032–F899 里一大串同名的
+   tech_multi_ic_ir / tech_multi_rolling,每个只有一天的值),代码已改成按名字沿用 F900+ 的编号
+   (services/factor_ids.merge_output_id)。这些重复的登记行和它们的值一起删掉(只认三个预设名,
+   "因子组合"等别的派生因子不动)。
 
 写库前把要动的行备份到 factor_values_collision_bak_<日期>、整张登记表备份到
 factor_registry_bak_<日期>(备份表已存在就拒绝);写入在一个短事务里完成。
@@ -44,6 +48,31 @@ MATCH_FRAC = 0.9
 MIN_STOCKS = 20  # 5/31 那种非交易日只有合成写的几十行,也要认出来;20 只全部对到分不可能是巧合
 
 BUILTIN = {fid: (name, cat, formula) for fid, name, cat, formula in BUILTIN_FACTORS}
+PRESET_NAMES = ("tech_multi_equal", "tech_multi_ic_ir", "tech_multi_rolling")  # factor_merge_preset.PRESETS
+DUP_RANGE = (32, 899)  # 内置段之后、F900 之前:旧分配法留下的重复登记
+
+
+def duplicate_merges(conn) -> list[str]:
+    """合成预设名下、编号落在 F032–F899 的登记行(不含撞内置编号的那些,那些另行改回)。"""
+    ph = ",".join("?" * len(PRESET_NAMES))
+    out = []
+    for (fid,) in conn.execute(
+        f"SELECT factor_id FROM factor_registry WHERE category='合成' AND name IN ({ph})", PRESET_NAMES
+    ).fetchall():
+        if fid in BUILTIN or not (fid or "").startswith("F") or not fid[1:].isdigit():
+            continue
+        if DUP_RANGE[0] <= int(fid[1:]) <= DUP_RANGE[1]:
+            out.append(fid)
+    return sorted(out, key=lambda f: int(f[1:]))
+
+
+def _count_values(conn, fids: list[str]) -> int:
+    n = 0
+    for i in range(0, len(fids), 500):
+        chunk = fids[i:i + 500]
+        n += conn.execute(f"SELECT COUNT(*) FROM factor_values WHERE factor_id IN ({','.join('?' * len(chunk))})",
+                          chunk).fetchone()[0]
+    return n
 
 
 def colliding_merges(conn) -> list[dict]:
@@ -120,7 +149,9 @@ def plan(conn) -> dict:
         else:
             item["note"] = "登记里没有方法 / 权重,只改登记、不动值"
         items.append(item)
-    return {"items": items, "registry_fix": [m["factor_id"] for m in merges]}
+    dups = duplicate_merges(conn)
+    return {"items": items, "registry_fix": [m["factor_id"] for m in merges],
+            "duplicates": dups, "duplicate_values": _count_values(conn, dups)}
 
 
 def replacement_rows(fid: str, dates: list[str], code_to_sid: dict[str, int], lib=None) -> list[tuple]:
@@ -176,6 +207,15 @@ def apply(db_path: str, p: dict, *, tag: str | None = None, lib=None) -> dict:
             conn.execute("UPDATE factor_registry SET name=?, category=?, formula=? WHERE factor_id=?",
                          (name, cat, formula, fid))
         res["registry_fixed"] = len(p["registry_fix"])
+        dups = p.get("duplicates") or []
+        dup_vals = 0
+        for i in range(0, len(dups), 500):
+            chunk = dups[i:i + 500]
+            ph = ",".join("?" * len(chunk))
+            conn.execute(f"INSERT INTO {bak_vals} SELECT * FROM factor_values WHERE factor_id IN ({ph})", chunk)
+            dup_vals += conn.execute(f"DELETE FROM factor_values WHERE factor_id IN ({ph})", chunk).rowcount
+            conn.execute(f"DELETE FROM factor_registry WHERE factor_id IN ({ph}) AND category='合成'", chunk)
+        res["duplicates_removed"] = {"registry": len(dups), "values": dup_vals}
         res["backup_rows"] = conn.execute(f"SELECT COUNT(*) FROM {bak_vals}").fetchone()[0]
         conn.commit()
         return res
@@ -206,6 +246,9 @@ def main(argv=None) -> int:
                          ensure_ascii=False))
     print(json.dumps({"登记要改回内置": p["registry_fix"],
                       "被覆盖的日子合计": sum(len(it["dates"]) for it in p["items"])}, ensure_ascii=False))
+    d = p["duplicates"]
+    print(json.dumps({"重复登记要删": len(d), "编号范围": [d[0], d[-1]] if d else None,
+                      "这些编号的值行数": p["duplicate_values"]}, ensure_ascii=False))
     if not args.apply:
         print("预览:未写库(加 --apply 才写)")
         return 0

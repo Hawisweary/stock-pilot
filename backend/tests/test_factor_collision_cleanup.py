@@ -35,6 +35,10 @@ def _db(tmp_path):
               ("F023", "tech_multi_ic_ir", "合成",
                json.dumps({"method": "ic_ir", "inputs": ["F010", "F012"], "weights": {"F010": 0.75, "F012": 0.25}})))
     c.execute("INSERT INTO factor_registry (factor_id,name,category,formula) VALUES ('F009','momentum_20d','动量','x')")
+    # 旧分配法留下的重复登记(要删)+ 不该动的:F900 现用合成、F050 别的派生因子(因子组合)
+    c.executemany("INSERT INTO factor_registry (factor_id,name,category,formula) VALUES (?,?,'合成','{}')",
+                  [("F034", "tech_multi_ic_ir"), ("F120", "tech_multi_rolling"), ("F900", "tech_multi_equal"),
+                   ("F050", "my_combo")])
     rows = []
     for d in DATES:
         for sid in range(1, N + 1):
@@ -48,6 +52,8 @@ def _db(tmp_path):
                 rows.append((sid, d, "F023", round((ins["F010"] * 0.75 + ins["F012"] * 0.25), 2)))
             else:
                 rows.append((sid, d, "F023", round(float(rng.uniform(10, 60)), 2)))
+    for fid in ("F034", "F120", "F900", "F050"):
+        rows += [(sid, DATES[0], fid, 1.0) for sid in range(1, N + 1)]
     c.executemany("INSERT INTO factor_values (stock_id,date,factor_id,value) VALUES (?,?,?,?)", rows)
     c.commit()
     c.close()
@@ -74,6 +80,7 @@ def test_plan_finds_exact_overwritten_days(tmp_path):
     assert by["F016"]["dates"] == ["2026-10-13"] and by["F016"]["action"] == "replace"
     assert by["F023"]["dates"] == ["2026-10-14"] and by["F023"]["action"] == "delete"
     assert p["registry_fix"] == ["F016", "F023"]
+    assert p["duplicates"] == ["F034", "F120"] and p["duplicate_values"] == 2 * N
 
 
 def test_apply_backs_up_replaces_deletes_and_fixes_registry(tmp_path):
@@ -83,9 +90,14 @@ def test_apply_backs_up_replaces_deletes_and_fixes_registry(tmp_path):
     r = fcc.apply(str(db), p, tag="T", lib=_Lib())
     assert r["factors"]["F016"] == {"dates": 1, "deleted": N, "inserted": N}
     assert r["factors"]["F023"] == {"dates": 1, "deleted": N, "inserted": 0}
-    assert r["backup_rows"] == 2 * N and r["registry_fixed"] == 2
+    assert r["backup_rows"] == 4 * N and r["registry_fixed"] == 2
+    assert r["duplicates_removed"] == {"registry": 2, "values": 2 * N}
     c = sqlite3.connect(db)
-    assert c.execute("SELECT COUNT(*) FROM factor_values").fetchone()[0] == before - N
+    assert c.execute("SELECT COUNT(*) FROM factor_values").fetchone()[0] == before - 3 * N
+    assert c.execute("SELECT COUNT(*) FROM factor_values WHERE factor_id IN ('F034','F120')").fetchone()[0] == 0
+    assert c.execute("SELECT COUNT(*) FROM factor_values WHERE factor_id IN ('F900','F050')").fetchone()[0] == 2 * N
+    assert {r[0] for r in c.execute("SELECT factor_id FROM factor_registry")} == {
+        "F009", "F016", "F023", "F900", "F050"}
     v = c.execute("SELECT value FROM factor_values WHERE factor_id='F016' AND date='2026-10-13' AND stock_id=1"
                   ).fetchone()[0]
     assert v == round((N * 1 + 0) / 7, 2)  # 第 2 天第 1 只 = 索引 N
@@ -94,7 +106,7 @@ def test_apply_backs_up_replaces_deletes_and_fixes_registry(tmp_path):
     assert c.execute("SELECT name, category FROM factor_registry WHERE factor_id='F016'").fetchone() == (
         "momentum_60d", "动量")
     assert c.execute("SELECT name FROM factor_registry WHERE factor_id='F009'").fetchone()[0] == "momentum_20d"
-    assert c.execute("SELECT COUNT(*) FROM factor_registry_bak_T").fetchone()[0] == 3
+    assert c.execute("SELECT COUNT(*) FROM factor_registry_bak_T").fetchone()[0] == 7
     # 其它日子不动
     assert c.execute("SELECT COUNT(*) FROM factor_values WHERE factor_id='F016' AND date<>'2026-10-13'"
                      ).fetchone()[0] == 3 * N

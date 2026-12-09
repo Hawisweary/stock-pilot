@@ -23,7 +23,6 @@ export const FALLBACK_STRATEGIES: StrategyOption[] = [
     id: "volume_stability", label: "量能平稳", kind: "volume", default_top_n: 5, default_min_score: 50,
     description: "当天成交量越接近近期均量分越高:完全一致 100 分,偏离 10% 是 50 分,偏离 40% 是 20 分;停牌不打分",
   },
-  { id: "dual_ma", label: "双均线", kind: "factor", default_top_n: 10, default_min_score: 0 },
   { id: "dual_ma", label: "双均线", kind: "factor", default_top_n: 10, default_min_score: 1 },
   { id: "reversal", label: "反转策略", kind: "factor", default_top_n: 10, default_min_score: 0 },
   { id: "dividend_defensive", label: "红利防御", kind: "defensive", default_top_n: 15, default_min_score: 55 },

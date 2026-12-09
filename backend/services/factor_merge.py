@@ -9,7 +9,7 @@ from typing import List, Optional
 
 from config import DB_PATH, FACTOR_MERGE_ENABLED
 from services.factor_factory import init_factor_store, _upsert_factor
-from services.factor_ids import allocate_synthetic_id, is_builtin_id
+from services.factor_ids import merge_output_id
 from services.ic_engine import analyze_factor_id
 
 MIN_SAMPLE_DAYS = 60
@@ -47,21 +47,8 @@ def merge_factors_equal(factor_ids: List[str], name: str) -> dict:
         return {"error": "无因子数据"}
 
     stocks = conn.execute("SELECT id FROM stocks WHERE is_active=1").fetchall()
-    merged_id = conn.execute(
-        "SELECT factor_id FROM factor_registry WHERE name=? ORDER BY factor_id DESC LIMIT 1",
-        (name,),
-    ).fetchone()
-    # 登记表里同名的旧合成因子如果落在内置编号段(历史撞号),不再沿用,另取 F900+ 新号
-    if merged_id and not is_builtin_id(merged_id[0]):
-        out_id = merged_id[0]
-        created_new = False
-    else:
-        out_id = allocate_synthetic_id(conn)
-        conn.execute(
-            "INSERT INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,?,?)",
-            (out_id, name, "合成", f"equal({','.join(factor_ids)})"),
-        )
-        created_new = True
+    # 同名、F900+ 的合成因子沿用;落在内置段(历史撞号)或 F032–F899 重复的旧行不沿用
+    out_id, created_new = merge_output_id(conn, name, f"equal({','.join(factor_ids)})")
 
     count = 0
     for (sid,) in stocks:
@@ -129,11 +116,7 @@ def merge_factors_rolling_optimal(factor_ids: List[str], name: str, window: int 
         conn.close()
         return {"error": "无因子数据"}
 
-    out_id = allocate_synthetic_id(conn)
-    conn.execute(
-        "INSERT INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,?,?)",
-        (out_id, name, "合成", f"rolling_opt({','.join(factor_ids)},w={window})"),
-    )
+    out_id, _ = merge_output_id(conn, name, f"rolling_opt({','.join(factor_ids)},w={window})")
 
     stocks = conn.execute("SELECT id FROM stocks WHERE is_active=1").fetchall()
     count = 0
@@ -192,11 +175,7 @@ def merge_factors_ic_ir(factor_ids: List[str], name: str, forward_days: int = 20
 
     conn = init_factor_store()
     latest = conn.execute("SELECT MAX(date) FROM factor_values").fetchone()[0]
-    out_id = allocate_synthetic_id(conn)
-    conn.execute(
-        "INSERT INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,?,?)",
-        (out_id, name, "合成", f"ic_ir({','.join(factor_ids)})"),
-    )
+    out_id, _ = merge_output_id(conn, name, f"ic_ir({','.join(factor_ids)})")
 
     stocks = conn.execute("SELECT id FROM stocks WHERE is_active=1").fetchall()
     count = 0
