@@ -16,6 +16,7 @@ portfolio_svc._turtle_stop_on)可以直接比较。进程内缓存 CACHE_SECS �
 """
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
@@ -25,6 +26,9 @@ from typing import Iterable, Optional
 import numpy as np
 
 LOOKBACK_DAYS = 400
+EXRIGHTS_TOL = 0.005  # 补数那天交易所昨收和序列里前一天收盘差超过 0.5% → 当天除权
+
+logger = logging.getLogger(__name__)
 CACHE_SECS = 600
 COLS = ("open", "high", "low", "close", "volume", "amount", "turnover")
 
@@ -70,20 +74,45 @@ def _load(db_path: str, lib=None) -> dict:
         since = last.strftime("%Y-%m-%d") if last is not None else (date.today() - timedelta(days=LOOKBACK_DAYS)).isoformat()
         have = {r[1] for r in conn.execute("PRAGMA table_info(stock_daily_quotes)")}
         cols = [c if c in have else "NULL" for c in ("open", "high", "low", "close", "volume", "amount", "turnover")]
+        chg_col = "change_pct" if "change_pct" in have else "NULL"
         fill = conn.execute(
-            f"""SELECT stock_id, trade_date, {','.join(cols)} FROM stock_daily_quotes
+            f"""SELECT stock_id, trade_date, {','.join(cols)}, {chg_col} FROM stock_daily_quotes
                 WHERE trade_date > ? AND close IS NOT NULL ORDER BY stock_id, trade_date""", (since,)).fetchall()
+        rebased: list[str] = []
         for r in fill:
             sid = int(r[0])
-            row = np.array([np.nan if v is None else float(v) for v in r[2:]], dtype="float64")
+            row = np.array([np.nan if v is None else float(v) for v in r[2:-1]], dtype="float64")
             if sid in out:
                 ds, v = out[sid]
+                # 补的是原始价,接在前复权序列后面。补的那天如果除权(交易所昨收 ≠ 序列前一天收盘),
+                # 把前面的价格按 昨收 / 前收 整体换算到当天口径(= 以当天为基准重新前复权),否则会出现假跌
+                ratio = _exrights_ratio(row[3], r[-1], v[-1, 3])
+                if ratio is not None:
+                    v = v.copy()
+                    v[:, :4] *= ratio
+                    rebased.append(f"{sid}@{r[1]}×{ratio:.4f}")
                 out[sid] = (ds + [str(r[1])], np.vstack([v, row]))
             else:
                 out[sid] = ([str(r[1])], row.reshape(1, -1))
+        if rebased:
+            logger.warning("[live_quotes] ArcticDB 之后补的 SQLite 行情当天有除权,前面价格已换算: %s",
+                           ", ".join(rebased[:20]) + (f" 等 {len(rebased)} 只" if len(rebased) > 20 else ""))
         return out
     finally:
         conn.close()
+
+
+def _exrights_ratio(close, change_pct, prev_close) -> Optional[float]:
+    """补数那天的交易所昨收(close / (1 + 涨跌幅))和序列前一天收盘差超过 EXRIGHTS_TOL → 换算系数,否则 None。"""
+    try:
+        close, change_pct, prev_close = float(close), float(change_pct), float(prev_close)
+    except (TypeError, ValueError):
+        return None
+    if not (close > 0 and prev_close > 0) or change_pct <= -100 or np.isnan(change_pct):
+        return None
+    ref = close / (1 + change_pct / 100)
+    ratio = ref / prev_close
+    return ratio if abs(ratio - 1) > EXRIGHTS_TOL else None
 
 
 def panel(db_path: Optional[str] = None, lib=None) -> dict:

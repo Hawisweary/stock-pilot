@@ -94,3 +94,29 @@ def test_shadow_temp_table(env, monkeypatch):
     lq.drop_shadow(c)
     assert c.execute("SELECT COUNT(*) FROM stock_daily_quotes").fetchone()[0] == 2   # 去掉后又是原表
     c.close()
+
+
+def test_fill_day_exrights_rebases_earlier_prices(env):
+    """ArcticDB 停在 11/11(收 10),SQLite 补 11/12:10 送 10 除权,收 5.25、涨 5% → 交易所昨收 5.0。
+    前面的价格要按 0.5 换算,不能出现 10 → 5.25 的假跌;11/13 没除权,不再换算。"""
+    lib, db = env
+    c = sqlite3.connect(db)
+    c.execute("ALTER TABLE stock_daily_quotes ADD COLUMN change_pct REAL")
+    c.execute("DELETE FROM stock_daily_quotes WHERE trade_date='2026-11-12'")
+    c.executemany("INSERT INTO stock_daily_quotes VALUES (7,?,?,?,?,?,?,?,?,?)", [
+        ("2026-11-12", 5.1, 5.3, 5.0, 5.25, 2000, 10500, 2.0, 5.0),
+        ("2026-11-13", 5.3, 5.6, 5.2, 5.5, 2100, 11500, 2.1, 4.76)])
+    c.commit()
+    c.close()
+    lq.clear_cache()
+    r = lq.rows(7, 4, ("trade_date", "close"))
+    assert r[0] == ("2026-11-13", 5.5) and r[1] == ("2026-11-12", 5.25)
+    assert r[2] == ("2026-11-11", 5.0) and r[3] == ("2026-11-10", 5.0)
+    assert lq.rows(7, 100, ("trade_date", "close"))[-1] == ("2026-11-02", 5.0)
+
+
+def test_exrights_ratio_threshold():
+    assert lq._exrights_ratio(10.05, 0.5, 10.0) is None          # 昨收 10.0 = 前收
+    assert lq._exrights_ratio(5.25, 5.0, 10.0) == pytest.approx(0.5)
+    assert lq._exrights_ratio(10.0, None, 10.0) is None
+    assert lq._exrights_ratio(10.0, 1.0, 0) is None

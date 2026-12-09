@@ -186,14 +186,16 @@ def _lightgbm_train(
 
     X_arr = np.array(X, dtype=np.float32)
     y_arr = np.array(y, dtype=np.float32)
-    split = int(len(X_arr) * 0.85)
+    # 不留验证段:这里不早停、也不出验证指标,以前切掉的最新 15% 样本只是白白丢了。
+    # 样本标签在最后一个行情日之前都已实现(_build_training_panel 只取 i + forward_days 有行情的日子),
+    # 全量训练不会偷看未来;验证指标看 walk-forward 那条路径(ml_walkforward)。
 
     model = None
     mode = "lightgbm"
     try:
         import lightgbm as lgb
 
-        train_data = lgb.Dataset(X_arr[:split], label=y_arr[:split], feature_name=feat_names)
+        train_data = lgb.Dataset(X_arr, label=y_arr, feature_name=feat_names)
         model = lgb.train(
             {"objective": "regression", "metric": "l2", "verbosity": -1, "num_leaves": 31},
             train_data,
@@ -202,7 +204,7 @@ def _lightgbm_train(
     except Exception:
         from sklearn.linear_model import Ridge
 
-        model = Ridge(alpha=1.0).fit(X_arr[:split], y_arr[:split])
+        model = Ridge(alpha=1.0).fit(X_arr, y_arr)
         mode = "ridge"
 
     mv = model_version_for(mode, forward_days)

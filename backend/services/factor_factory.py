@@ -8,6 +8,42 @@ from datetime import date
 from config import DB_PATH
 
 
+# 内置因子登记(编号固定;派生因子从 F900 起,见 services/factor_ids.py)
+BUILTIN_FACTORS = [
+    ("F001", "composite_score", "综合", "评分系统"),
+    ("F002", "fundamental_score", "基本面", "评分系统"),
+    ("F003", "technical_score", "技术面", "评分系统"),
+    ("F004", "sentiment_score", "情绪面", "评分系统"),
+    ("F005", "capital_score", "资金面", "评分系统"),
+    ("F006", "policy_score", "政策面", "评分系统"),
+    ("F007", "mood_score", "情绪", "评分系统"),
+    ("F008", "val_score", "估值", "评分系统"),
+    ("F009", "momentum_20d", "动量", "close/shift(20)-1"),
+    ("F010", "volatility_20d", "低波", "-std(ret,20)"),
+    ("F011", "volume_ratio", "量价", "vol_5d/vol_20d"),
+    ("F012", "rsi_divergence", "反转", "RSI(14)"),
+    ("F013", "ma_crossover", "趋势", "MA5>MA20?1:-1"),
+    ("F014", "turnover_adj", "流动性", "turnover/mean(20)"),
+    ("F015", "debate_final", "AI", "辩论最终分"),
+    ("F016", "momentum_60d", "动量", "close/shift(60)-1"),
+    ("F017", "momentum_120d", "动量", "close/shift(120)-1"),
+    ("F018", "momentum_250d", "动量", "close/shift(250)-1"),
+    ("F019", "reversal_5d", "反转", "-momentum_5d"),
+    ("F020", "reversal_20d", "反转", "-momentum_20d"),
+    ("F021", "volatility_5d", "低波", "-std(ret,5)"),
+    ("F022", "volatility_60d", "低波", "-std(ret,60)"),
+    ("F023", "adx_14", "趋势", "ADX(14)"),
+    ("F024", "pv_corr_5d", "量价", "corr(close,volume,5)"),
+    ("F025", "pv_corr_20d", "量价", "corr(close,volume,20)"),
+    ("F026", "amplitude_std_120d", "波动", "std((H-L)/C,120)"),
+    ("F027", "wq_alpha6", "WQ", "-corr(open,volume,10)"),
+    ("F028", "wq_alpha12", "WQ", "sign(dV)*(-dC)"),
+    ("F029", "margin_chg_5d", "融资", "margin/shift(5)-1"),
+    ("F030", "margin_chg_20d", "融资", "margin/shift(20)-1"),
+    ("F031", "ma_crossover_filtered", "趋势", "MA5/MA20+ADX+迟滞"),
+]
+
+
 def init_factor_store() -> sqlite3.Connection:
     """初始化因子表"""
     conn = sqlite3.connect(DB_PATH, timeout=30)
@@ -24,39 +60,7 @@ def init_factor_store() -> sqlite3.Connection:
         );
     """)
     conn.commit()
-    factors = [
-        ("F001", "composite_score", "综合", "评分系统"),
-        ("F002", "fundamental_score", "基本面", "评分系统"),
-        ("F003", "technical_score", "技术面", "评分系统"),
-        ("F004", "sentiment_score", "情绪面", "评分系统"),
-        ("F005", "capital_score", "资金面", "评分系统"),
-        ("F006", "policy_score", "政策面", "评分系统"),
-        ("F007", "mood_score", "情绪", "评分系统"),
-        ("F008", "val_score", "估值", "评分系统"),
-        ("F009", "momentum_20d", "动量", "close/shift(20)-1"),
-        ("F010", "volatility_20d", "低波", "-std(ret,20)"),
-        ("F011", "volume_ratio", "量价", "vol_5d/vol_20d"),
-        ("F012", "rsi_divergence", "反转", "RSI(14)"),
-        ("F013", "ma_crossover", "趋势", "MA5>MA20?1:-1"),
-        ("F014", "turnover_adj", "流动性", "turnover/mean(20)"),
-        ("F015", "debate_final", "AI", "辩论最终分"),
-        ("F016", "momentum_60d", "动量", "close/shift(60)-1"),
-        ("F017", "momentum_120d", "动量", "close/shift(120)-1"),
-        ("F018", "momentum_250d", "动量", "close/shift(250)-1"),
-        ("F019", "reversal_5d", "反转", "-momentum_5d"),
-        ("F020", "reversal_20d", "反转", "-momentum_20d"),
-        ("F021", "volatility_5d", "低波", "-std(ret,5)"),
-        ("F022", "volatility_60d", "低波", "-std(ret,60)"),
-        ("F023", "adx_14", "趋势", "ADX(14)"),
-        ("F024", "pv_corr_5d", "量价", "corr(close,volume,5)"),
-        ("F025", "pv_corr_20d", "量价", "corr(close,volume,20)"),
-        ("F026", "amplitude_std_120d", "波动", "std((H-L)/C,120)"),
-        ("F027", "wq_alpha6", "WQ", "-corr(open,volume,10)"),
-        ("F028", "wq_alpha12", "WQ", "sign(dV)*(-dC)"),
-        ("F029", "margin_chg_5d", "融资", "margin/shift(5)-1"),
-        ("F030", "margin_chg_20d", "融资", "margin/shift(20)-1"),
-        ("F031", "ma_crossover_filtered", "趋势", "MA5/MA20+ADX+迟滞"),
-    ]
+    factors = BUILTIN_FACTORS
     for fid, name, cat, formula in factors:
         conn.execute(
             "INSERT OR IGNORE INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,?,?)",
