@@ -24,20 +24,27 @@ def _active_ids(stock_ids: list[int] | None) -> list[int]:
 
 
 def _quotes_df_from_db(stock_id: int, *, min_rows: int = 20):
-    """从 stock_daily_quotes 构建技术指标所需 OHLCV。"""
+    """从 stock_daily_quotes 构建技术指标所需 OHLCV。
+    AFR_LIVE_ENGINE=arctic 时改用 ArcticDB 前复权行情(live_quotes):SQLite 里约四成股票近半年跨除权日是原始价、
+    有的段被改写成前复权,均线 / MACD / 突破在除权日会假跳(2026-12-09 发现)。"""
     import pandas as pd
 
-    conn = sqlite3.connect(config.DB_PATH)
-    try:
-        rows = conn.execute(
-            """SELECT trade_date, open, high, low, close, volume
-               FROM stock_daily_quotes
-               WHERE stock_id=? AND close IS NOT NULL
-               ORDER BY trade_date ASC""",
-            (stock_id,),
-        ).fetchall()
-    finally:
-        conn.close()
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    if use_live_arctic():
+        rows = list(reversed(_live_rows(stock_id, 100000, ("trade_date", "open", "high", "low", "close", "volume"))))
+    else:
+        conn = sqlite3.connect(config.DB_PATH)
+        try:
+            rows = conn.execute(
+                """SELECT trade_date, open, high, low, close, volume
+                   FROM stock_daily_quotes
+                   WHERE stock_id=? AND close IS NOT NULL
+                   ORDER BY trade_date ASC""",
+                (stock_id,),
+            ).fetchall()
+        finally:
+            conn.close()
     if len(rows) < min_rows:
         return None
     df = pd.DataFrame(

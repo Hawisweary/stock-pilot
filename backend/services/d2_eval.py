@@ -104,7 +104,7 @@ def topn_excess(signal: pd.DataFrame, fwd: pd.DataFrame, h: int, top_n: int = 20
     return pd.DataFrame(rows)
 
 
-def baseline_factors(close: pd.DataFrame, basic: dict[str, pd.DataFrame], industry: dict[str, str],
+def baseline_factors(close: pd.DataFrame, basic: dict[str, pd.DataFrame], industry,
                      dates) -> tuple[dict[str, pd.DataFrame], dict[str, pd.DataFrame]]:
     """→ (基线因子 {名: 日期 × 代码}, 哑变量 {"loss": …})。close 要包含 dates 之前至少 252 个交易日。"""
     dates = [d for d in dates if d in close.index]
@@ -117,12 +117,13 @@ def baseline_factors(close: pd.DataFrame, basic: dict[str, pd.DataFrame], indust
     }
     ep = (1 / pe.where(pe > 0))
     loss = (pe.isna() | (pe <= 0)).astype(float).where(mv.notna())
-    ind = pd.Series(industry)
+    static = None if callable(industry) else pd.Series(industry)
     ep_ind = {}
     for d in dates:
         if d not in ep.index:
             continue
         row = ep.loc[d]
+        ind = static if static is not None else pd.Series(industry(d))
         g = ind.reindex(row.index).fillna("其他")
         r = row.groupby(g).rank(pct=True)
         ep_ind[d] = r.fillna(0.0).where(mv.loc[d].notna())  # 亏损股排名记 0,另有亏损哑变量

@@ -5,6 +5,8 @@
 V5 评分历史更短时自动从有数据的第一天开始,并在输出里注明。
 
 用法:
+  线上早期预警(每月一次;综合分 + 回算不了的四个维度,只看方向,不按它裁决):
+    python scripts/v5_d2_evaluation.py --online-watch --report ../data/logs/v5_online_watch_YYYYMM.json
   cd backend && python scripts/v5_d2_evaluation.py [--start 2025-07-01] [--end …] [--horizon 20] [--top-n 20]
                                                   [--universe all|csi300|csi500|csi800|csi1000] [--report x.json]
 """
@@ -25,6 +27,7 @@ import config  # noqa: E402
 from services import d2_eval as de  # noqa: E402
 
 FINAL_TEST_START = "2025-07-01"
+ONLINE_WATCH = ("composite_v5", "capital", "policy", "news", "mood")  # 2026-12-09 Harry 定:这四个维度只看线上记录
 
 
 def load_scores(conn, start: str, end: str, dims: bool = True) -> dict[str, pd.DataFrame]:
@@ -68,8 +71,15 @@ def main(argv=None) -> int:
     ap.add_argument("--cost-bps", type=float, default=30.0, help="一次完整换手的往返成本(基点)")
     ap.add_argument("--universe", default="all")
     ap.add_argument("--no-dims", action="store_true", help="只检验综合分")
+    ap.add_argument("--only", default=None, help="只检验这些(逗号分隔,如 composite_v5,capital)")
+    ap.add_argument("--online-watch", action="store_true",
+                    help="线上早期预警:综合分 + 资金 / 政策 / 新闻 / 情绪,从有 V5 记录的第一天起")
     ap.add_argument("--report", default=None)
     args = ap.parse_args(argv)
+    if args.online_watch:
+        args.only = args.only or ",".join(ONLINE_WATCH)
+        if args.start == FINAL_TEST_START:
+            args.start = "2026-01-01"
 
     from services import arctic_store as st
     from services.backtest_universe import UNIVERSES, load_membership, normalize_universe
@@ -82,10 +92,13 @@ def main(argv=None) -> int:
         industry = {c: i for c, i in conn.execute("SELECT code, industry_sw FROM stocks") if c}
     finally:
         conn.close()
-    if not sigs:
+    if args.only:
+        keep = set(args.only.split(","))
+        sigs = {k: v for k, v in sigs.items() if k in keep}
+    if not sigs or "composite_v5" not in sigs and not args.only:
         print(json.dumps({"error": f"{args.start}~{end} 没有 V5 评分"}, ensure_ascii=False))
         return 1
-    first = sigs["composite_v5"].index.min()
+    first = min(v.index.min() for v in sigs.values())
 
     lib = st.get_library(st.LIB_CN, create=False)
     lo = pd.Timestamp(first) - timedelta(days=420)
@@ -111,7 +124,7 @@ def main(argv=None) -> int:
         for k, v in sigs.items():
             mask = pd.DataFrame({d: v.columns.isin(list(membership.members(d))) for d in v.index}, index=v.columns).T
             sigs[k] = v.where(mask)
-    dates = list(sigs["composite_v5"].index)
+    dates = sorted(set().union(*[v.index for v in sigs.values()]))
     base, extra = de.baseline_factors(close, basic, industry, dates)
     lag = int(getattr(config, "IC_ENTRY_LAG", 1) or 0)
 
@@ -133,6 +146,10 @@ def main(argv=None) -> int:
               f"② 残差 IC {r['c2']['mean_resid_rank_ic']} t {r['c2']['nw_t']} {'过' if r['c2']['pass'] else '不过'} | "
               f"③ 超额 {r['c3'].get('total_excess_pct')}% 换手 {r['c3'].get('mean_turnover')} "
               f"{ {True: '过', False: '不过', None: '样本不足'}[r['c3']['pass']] } → {r['verdict']}")
+    if args.online_watch:
+        out["watch"] = {k: ("负" if (r["c1"]["mean_rank_ic"] or 0) < 0 else "正") + f"(IC {r['c1']['mean_rank_ic']}, t {r['c1']['nw_t']})"
+                        for k, r in out["results"].items()}
+        print("早期预警(只看方向):", json.dumps(out["watch"], ensure_ascii=False))
     print(json.dumps(out["params"], ensure_ascii=False))
     if args.report:
         with open(args.report, "w", encoding="utf-8") as fh:

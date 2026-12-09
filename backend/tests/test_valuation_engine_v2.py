@@ -47,7 +47,11 @@ def test_industry_percentile_scores(val_db, monkeypatch):
     import config
     from services.valuation_engine import compute_valuation_scores
 
+    from services import valuation_engine
+
     monkeypatch.setattr(config, "DB_PATH", str(val_db))
+    # valuation_engine 导入时就绑定了 DB_PATH;别的测试先导入过它时只改 config 不够,会写到真实库
+    monkeypatch.setattr(valuation_engine, "DB_PATH", str(val_db))
     r = compute_valuation_scores(sync_comprehensive=False, score_date="2026-06-08")
     assert r["computed"] == 3
 
