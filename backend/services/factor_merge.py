@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from config import DB_PATH, FACTOR_MERGE_ENABLED
 from services.factor_factory import init_factor_store, _upsert_factor
+from services.factor_ids import allocate_synthetic_id, is_builtin_id
 from services.ic_engine import analyze_factor_id
 
 MIN_SAMPLE_DAYS = 60
@@ -50,15 +51,12 @@ def merge_factors_equal(factor_ids: List[str], name: str) -> dict:
         "SELECT factor_id FROM factor_registry WHERE name=? ORDER BY factor_id DESC LIMIT 1",
         (name,),
     ).fetchone()
-    if merged_id:
+    # 登记表里同名的旧合成因子如果落在内置编号段(历史撞号),不再沿用,另取 F900+ 新号
+    if merged_id and not is_builtin_id(merged_id[0]):
         out_id = merged_id[0]
         created_new = False
     else:
-        max_row = conn.execute(
-            "SELECT MAX(CAST(SUBSTR(factor_id,2) AS INTEGER)) FROM factor_registry WHERE factor_id LIKE 'F%'"
-        ).fetchone()[0]
-        n = (max_row or 15) + 1
-        out_id = f"F{n:03d}"
+        out_id = allocate_synthetic_id(conn)
         conn.execute(
             "INSERT INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,?,?)",
             (out_id, name, "合成", f"equal({','.join(factor_ids)})"),
@@ -131,10 +129,7 @@ def merge_factors_rolling_optimal(factor_ids: List[str], name: str, window: int 
         conn.close()
         return {"error": "无因子数据"}
 
-    max_row = conn.execute(
-        "SELECT MAX(CAST(SUBSTR(factor_id,2) AS INTEGER)) FROM factor_registry WHERE factor_id LIKE 'F%'"
-    ).fetchone()[0]
-    out_id = f"F{(max_row or 15) + 1:03d}"
+    out_id = allocate_synthetic_id(conn)
     conn.execute(
         "INSERT INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,?,?)",
         (out_id, name, "合成", f"rolling_opt({','.join(factor_ids)},w={window})"),
@@ -197,10 +192,7 @@ def merge_factors_ic_ir(factor_ids: List[str], name: str, forward_days: int = 20
 
     conn = init_factor_store()
     latest = conn.execute("SELECT MAX(date) FROM factor_values").fetchone()[0]
-    max_row = conn.execute(
-        "SELECT MAX(CAST(SUBSTR(factor_id,2) AS INTEGER)) FROM factor_registry WHERE factor_id LIKE 'F%'"
-    ).fetchone()[0]
-    out_id = f"F{(max_row or 15) + 1:03d}"
+    out_id = allocate_synthetic_id(conn)
     conn.execute(
         "INSERT INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,?,?)",
         (out_id, name, "合成", f"ic_ir({','.join(factor_ids)})"),

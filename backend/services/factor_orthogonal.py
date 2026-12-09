@@ -37,6 +37,7 @@ def orthogonalize_factors(
 ) -> dict:
     """对多因子按日对称正交化，各输出一个正交因子 F0xx。"""
     from services.factor_factory import _upsert_factor, init_factor_store
+    from services.factor_ids import allocate_synthetic_ids
 
     if len(factor_ids) < 2:
         return {"error": "至少 2 个因子"}
@@ -55,12 +56,8 @@ def orthogonalize_factors(
     dates = sorted(dates)
 
     out_ids: List[str] = []
-    max_row = conn.execute(
-        "SELECT MAX(CAST(SUBSTR(factor_id,2) AS INTEGER)) FROM factor_registry WHERE factor_id LIKE 'F%'"
-    ).fetchone()[0]
-    next_n = (max_row or 15) + 1
-    for i, fid in enumerate(factor_ids):
-        out_id = f"F{next_n + i:03d}"
+    new_ids = allocate_synthetic_ids(conn, len(factor_ids))
+    for fid, out_id in zip(factor_ids, new_ids):
         out_ids.append(out_id)
         conn.execute(
             "INSERT OR IGNORE INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,?,?)",

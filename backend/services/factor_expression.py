@@ -366,11 +366,9 @@ def compute_expression(
 
 
 def _allocate_expr_id(conn: sqlite3.Connection) -> str:
-    row = conn.execute(
-        "SELECT MAX(CAST(SUBSTR(factor_id,2) AS INTEGER)) FROM factor_registry WHERE factor_id LIKE 'F%'"
-    ).fetchone()
-    n = (row[0] or 15) + 1
-    return f"F{n:03d}"
+    from services.factor_ids import allocate_synthetic_id
+
+    return allocate_synthetic_id(conn)
 
 
 def ensure_expression_tables(conn: Optional[sqlite3.Connection] = None) -> None:

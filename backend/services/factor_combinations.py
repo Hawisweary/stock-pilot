@@ -38,10 +38,9 @@ def ensure_tables(conn: Optional[sqlite3.Connection] = None) -> None:
 
 
 def _allocate_factor_id(conn: sqlite3.Connection) -> str:
-    max_row = conn.execute(
-        "SELECT MAX(CAST(SUBSTR(factor_id,2) AS INTEGER)) FROM factor_registry WHERE factor_id LIKE 'F%'"
-    ).fetchone()[0]
-    return f"F{(max_row or 15) + 1:03d}"
+    from services.factor_ids import allocate_synthetic_id
+
+    return allocate_synthetic_id(conn)
 
 
 def _resolve_weights(factor_ids: List[str], method: str, weights: Optional[Dict[str, float]] = None) -> Dict[str, float]:
