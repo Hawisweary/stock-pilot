@@ -1303,6 +1303,14 @@ MIGRATIONS: list[tuple[int, str]] = [
         ALTER TABLE stock_news ADD COLUMN pub_time TEXT;
         ALTER TABLE stock_announcements ADD COLUMN pub_time TEXT
     """),
+    (65, """
+        -- P16 改法 4:因子挖掘每次运行的完整明细(切段、选择偏差、全部候选含落选),P12 试验账本先行版
+        CREATE TABLE IF NOT EXISTS factor_gp_run_details (
+            run_id      INTEGER PRIMARY KEY,
+            report_json TEXT,
+            created_at  TEXT DEFAULT (datetime('now'))
+        )
+    """),
 ]
 
 

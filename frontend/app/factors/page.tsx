@@ -59,6 +59,7 @@ function FactorsLabInner() {
   const [exprValid, setExprValid] = useState<{ valid?: boolean; kind?: string; error?: string } | null>(null);
   const [gpRunning, setGpRunning] = useState(false);
   const [gpWinners, setGpWinners] = useState<Record<string, unknown>[]>([]);
+  const [gpReport, setGpReport] = useState<Record<string, unknown> | null>(null);
   const [mlPreds, setMlPreds] = useState<Record<string, unknown>[]>([]);
   const [mlValidation, setMlValidation] = useState<Record<string, unknown> | null>(null);
   const [mlEnabled, setMlEnabled] = useState(false);
@@ -131,6 +132,7 @@ function FactorsLabInner() {
       api.factorGpRuns(10).then((r) => {
         const last = r.runs?.[0];
         if (last?.candidates) setGpWinners(last.candidates as Record<string, unknown>[]);
+        setGpReport((last?.report as Record<string, unknown>) || null);
       }).catch(() => {});
     }
   }, [tab, selected, forwardDays]);
@@ -209,6 +211,7 @@ function FactorsLabInner() {
       const r = await api.factorGpRun({ population: 8, generations: 4 });
       if (r.error) throw new Error(r.error);
       setGpWinners((r.winners as Record<string, unknown>[]) || []);
+      setGpReport((r.report as Record<string, unknown>) || null);
       toast.success(`GP 完成: ${r.winners?.length ?? 0} 候选`);
       api.factorsList().then((d) => setFactors(d.factors || []));
     } catch (e) { toast.error(e instanceof Error ? e.message : "GP 失败"); }
@@ -554,20 +557,55 @@ function FactorsLabInner() {
         <Card>
           <CardHeader><CardTitle className="text-sm">遗传规划因子挖掘</CardTitle></CardHeader>
           <CardContent className="text-xs space-y-3">
-            <p className="text-muted-foreground">随机搜索时序表达式模板，按 Rank IC 筛选 Top 候选</p>
+            <p className="text-muted-foreground">
+              随机搜索时序表达式模板。按时间切段:前段挑选(按 Rank IC 的 NW t 排名),后 30% 检验;前几名只看检验段结果。
+              全部候选(含落选)记入运行明细;结果研究用,未经准入。
+            </p>
+            {gpReport && (() => {
+              const sel = gpReport.select as { start: string; end: string; days: number } | undefined;
+              const tst = gpReport.test as { start: string; end: string; days: number } | undefined;
+              const sb = gpReport.selection_bias as { n_trials: number; expected_max_t_null: number; t_minus_expected_max: number; dsr_ref: number } | undefined;
+              return (
+                <div className="rounded border p-2 bg-muted/30 space-y-0.5">
+                  {sel && tst && <p>挑选段 {sel.start} ~ {sel.end}({sel.days} 天)· 检验段 {tst.start} ~ {tst.end}({tst.days} 天)</p>}
+                  {sb && (
+                    <p className="text-muted-foreground">
+                      本轮试了 {sb.n_trials} 个公式:全无效时最好那个的 t 期望约 {sb.expected_max_t_null},第一名挑选段 t 扣掉后剩 {sb.t_minus_expected_max}
+                      · DSR(参考){sb.dsr_ref} · 多重检验门槛 t ≥ {String(gpReport.bonferroni_t ?? "-")}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
             <button onClick={runGp} disabled={gpRunning}
               className="bg-primary text-primary-foreground px-3 py-1 rounded disabled:opacity-50">
               {gpRunning ? "挖掘中…" : "运行 GP 搜索"}
             </button>
             {gpWinners.length > 0 && (
               <table className="w-full">
-                <thead><tr><th className="text-left p-1">因子</th><th className="text-left p-1">公式</th><th className="text-right p-1">IC</th></tr></thead>
+                <thead><tr>
+                  <th className="text-left p-1">因子</th><th className="text-left p-1">公式</th>
+                  <th className="text-right p-1">挑选段 NW t</th><th className="text-right p-1">检验段 IC</th>
+                  <th className="text-right p-1">检验段 NW t</th><th className="text-right p-1">有效样本</th><th className="text-left p-1">结论</th>
+                </tr></thead>
                 <tbody>
-                  {gpWinners.map((w) => (
-                    <tr key={String(w.factor_id)} className="border-t">
-                      <td className="p-1 font-mono">{String(w.factor_id)}</td>
-                      <td className="p-1 font-mono">{String(w.formula)}</td>
-                      <td className="p-1 text-right">{Number(w.mean_ic).toFixed(4)}</td>
+                  {gpWinners.map((w, i) => (
+                    <tr key={String(w.factor_id ?? w.formula ?? i)} className="border-t">
+                      <td className="p-1 font-mono">{String(w.factor_id ?? "-")}</td>
+                      <td className="p-1 font-mono">{String(w.formula_used ?? w.formula)}</td>
+                      {w.test_nw_t !== undefined ? (
+                        <>
+                          <td className="p-1 text-right">{String(w.sel_nw_t ?? "-")}</td>
+                          <td className="p-1 text-right">{String(w.test_mean_ic ?? "-")}</td>
+                          <td className="p-1 text-right">{String(w.test_nw_t ?? "-")}</td>
+                          <td className="p-1 text-right">{String(w.test_n_eff ?? "-")}</td>
+                          <td className="p-1">
+                            {w.test_significant_bonferroni ? "检验段显著(过多重检验)" : w.test_significant ? "检验段显著(未过多重检验)" : "检验段不显著"}
+                          </td>
+                        </>
+                      ) : (
+                        <td className="p-1 text-muted-foreground" colSpan={5}>旧记录(样本内 IC {String(w.mean_ic)},不可信)</td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -762,9 +800,15 @@ function FactorsLabInner() {
             </button>
             {mergeResult?.results && (
               <ul className="space-y-1">
-                {(mergeResult.results as { preset: string; factor_id?: string; merged_count?: number; error?: string }[]).map((r) => (
+                {(mergeResult.results as { preset: string; factor_id?: string; merged_count?: number; error?: string;
+                  oos?: { fit_end?: string; test_start?: string; test?: { ic_ir: { mean_ic: number | null; nw_t: number | null; n_eff: number }; equal: { mean_ic: number | null; nw_t: number | null } } | null } }[]).map((r) => (
                   <li key={r.preset} className="border-b py-1">
                     {r.error ? `${r.preset}: ${r.error}` : `${r.preset} → ${r.factor_id} (${r.merged_count} 只)`}
+                    {r.oos?.test && (
+                      <span className="block text-muted-foreground">
+                        权重用 {r.oos.fit_end} 之前的数据定;检验段({r.oos.test_start} 起)IC_IR 合成 IC {String(r.oos.test.ic_ir.mean_ic)} / NW t {String(r.oos.test.ic_ir.nw_t ?? "-")}(有效样本 {r.oos.test.ic_ir.n_eff})vs 等权 IC {String(r.oos.test.equal.mean_ic)} / NW t {String(r.oos.test.equal.nw_t ?? "-")}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>

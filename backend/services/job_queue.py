@@ -544,6 +544,9 @@ def _register_builtin_handlers() -> None:
             generations=int(payload.get("generations", 8)),
             forward_days=int(payload.get("forward_days", 20)),
             top_k=int(payload.get("top_k", 3)),
+            test_frac=float(payload.get("test_frac", 0.3)),
+            history_days=int(payload.get("history_days", 750)),
+            seed=payload.get("seed"),
         )
 
     register_handler("factor_compute", _factor_compute)

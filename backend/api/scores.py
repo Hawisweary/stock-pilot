@@ -758,7 +758,7 @@ async def materialize_factor_combination(combo_id: int):
 
 
 @router.post("/factors/merge")
-async def factor_merge_api(req: FactorMergeRequest):
+def factor_merge_api(req: FactorMergeRequest):
     from services.factor_merge import merge_factors_equal, merge_factors_ic_ir
 
     if req.method == "ic_ir":
@@ -867,6 +867,9 @@ class FactorGpRunRequest(BaseModel):
     generations: int = 8
     forward_days: int = 20
     top_k: int = 3
+    test_frac: float = 0.3
+    history_days: int = 750
+    seed: int | None = None
     async_mode: bool = False
 
 
@@ -906,7 +909,7 @@ async def compute_factor_expression_api(body: FactorExpressionCompute):
 
 
 @router.post("/factors/gp/run")
-async def factor_gp_run_api(body: FactorGpRunRequest):
+def factor_gp_run_api(body: FactorGpRunRequest):
     from config import FACTOR_GP_ENABLED
     from services.beta_health import attach_meta
 
@@ -922,6 +925,9 @@ async def factor_gp_run_api(body: FactorGpRunRequest):
                 "generations": body.generations,
                 "forward_days": body.forward_days,
                 "top_k": body.top_k,
+                "test_frac": body.test_frac,
+                "history_days": body.history_days,
+                "seed": body.seed,
             },
         )
         return {"job_id": job.id, "status": job.status.value}
@@ -934,6 +940,9 @@ async def factor_gp_run_api(body: FactorGpRunRequest):
             generations=body.generations,
             forward_days=body.forward_days,
             top_k=body.top_k,
+            test_frac=body.test_frac,
+            history_days=body.history_days,
+            seed=body.seed,
         )
     )
 

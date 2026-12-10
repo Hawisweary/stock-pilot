@@ -43,19 +43,24 @@ def _allocate_factor_id(conn: sqlite3.Connection) -> str:
     return allocate_synthetic_id(conn)
 
 
-def _resolve_weights(factor_ids: List[str], method: str, weights: Optional[Dict[str, float]] = None) -> Dict[str, float]:
+def _resolve_weights(factor_ids: List[str], method: str, weights: Optional[Dict[str, float]] = None,
+                     info: Optional[dict] = None) -> Dict[str, float]:
+    """权重带符号、按 Σ|w| 归一(P16 改法 5):IR 为负的因子反向用。
+    ic_ir:只用检验段之前的数据定权重(factor_oos.ic_ir_weights_oos),检验段结果放进 info["oos"]。"""
     if weights and method == "custom":
-        total = sum(weights.get(fid, 0) for fid in factor_ids) or 1.0
+        total = sum(abs(weights.get(fid, 0)) for fid in factor_ids) or 1.0
         return {fid: weights.get(fid, 0) / total for fid in factor_ids}
 
     if method == "ic_ir":
-        raw = {}
-        for fid in factor_ids:
-            r = analyze_factor_id(fid, forward_days=20, max_dates=60)
-            ir = abs(r.get("ir") or 0)
-            raw[fid] = ir if ir > 0 else 0.01
-        total = sum(raw.values()) or 1.0
-        return {k: v / total for k, v in raw.items()}
+        from services.factor_oos import ic_ir_weights_oos
+
+        oos = ic_ir_weights_oos(factor_ids, forward_days=20)
+        if info is not None:
+            info["oos"] = oos
+        if not oos.get("error"):
+            return dict(oos["weights"])
+        n = len(factor_ids) or 1
+        return {fid: 1.0 / n for fid in factor_ids}
 
     if method == "rolling_optimal":
         raw = {}
@@ -66,10 +71,12 @@ def _resolve_weights(factor_ids: List[str], method: str, weights: Optional[Dict[
             if len(recent) >= 5:
                 mean_ic = sum(recent) / len(recent)
                 std = math.sqrt(sum((x - mean_ic) ** 2 for x in recent) / max(len(recent) - 1, 1)) or 0.01
-                raw[fid] = abs(mean_ic / std)
+                raw[fid] = mean_ic / std
             else:
-                raw[fid] = abs(r.get("ir") or 0) or 0.01
-        total = sum(raw.values()) or 1.0
+                raw[fid] = float(r.get("ir") or 0)
+        total = sum(abs(v) for v in raw.values())
+        if not total > 0:
+            return {k: 1.0 / len(raw) for k in raw}
         return {k: v / total for k, v in raw.items()}
 
     n = len(factor_ids) or 1
@@ -100,7 +107,8 @@ def materialize_combination(
     factor_ids: List[str] = json.loads(combo["factor_ids_json"])
     method = combo["weight_method"]
     weights = json.loads(combo["weights_json"]) if combo.get("weights_json") else None
-    wmap = _resolve_weights(factor_ids, method, weights)
+    info: dict = {}
+    wmap = _resolve_weights(factor_ids, method, weights, info)
 
     out_id = combo.get("output_factor_id")
     if not out_id:
@@ -124,21 +132,22 @@ def materialize_combination(
         ).fetchall()
     ]
 
+    from services.factor_oos import zscore_values
+
+    wsum = sum(abs(wmap[f]) for f in factor_ids) or 1.0
     writes = 0
     for dt in dates:
-        for sid_row in conn.execute("SELECT DISTINCT stock_id FROM factor_values WHERE date=?", (dt,)):
-            sid = sid_row[0]
-            vals = {}
-            for fid in factor_ids:
-                v = conn.execute(
-                    "SELECT value FROM factor_values WHERE stock_id=? AND factor_id=? AND date=?",
-                    (sid, fid, dt),
-                ).fetchone()
-                if v and v[0] is not None:
-                    vals[fid] = float(v[0])
-            if len(vals) < len(factor_ids):
-                continue
-            merged = sum(vals[fid] * wmap[fid] for fid in factor_ids)
+        # 每个因子当天截面 z-score 后再加权(以前直接加原始值,量纲大的因子主导)
+        day: dict = {f: {} for f in factor_ids}
+        for sid, fid, v in conn.execute(
+            f"SELECT stock_id, factor_id, value FROM factor_values WHERE date=? AND factor_id IN ({ph}) "
+            "AND value IS NOT NULL", (dt, *factor_ids),
+        ):
+            day[fid][sid] = float(v)
+        z = {f: zscore_values(day[f]) for f in factor_ids}
+        common = set.intersection(*[set(z[f]) for f in factor_ids]) if factor_ids else set()
+        for sid in common:
+            merged = sum(z[f][sid] * wmap[f] for f in factor_ids) / wsum
             _upsert_factor(conn, sid, dt, out_id, merged)
             writes += 1
 
@@ -148,7 +157,13 @@ def materialize_combination(
         "inputs": factor_ids,
         "weights": wmap,
         "materialized_dates": len(dates),
+        "standardize": "cross_section_zscore",
     }
+    oos = info.get("oos") or {}
+    if oos.get("fit_end"):
+        # 权重用 fit_end 之前的数据定:回填到 fit_end 及以前的历史值是样本内的,回测这段要打折看
+        formula["weights_fit_end"] = oos["fit_end"]
+        formula["oos_test"] = oos.get("test")
     conn.execute(
         "UPDATE factor_registry SET formula=? WHERE factor_id=?",
         (json.dumps(formula, ensure_ascii=False), out_id),
@@ -166,6 +181,8 @@ def materialize_combination(
         "materialized_cells": writes,
         "dates": len(dates),
         "weights": wmap,
+        "weights_fit_end": formula.get("weights_fit_end"),
+        "oos_test": formula.get("oos_test"),
     }
 
 

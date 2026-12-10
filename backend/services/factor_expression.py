@@ -191,10 +191,12 @@ def _rolling_std(s: List[float], n: int) -> List[float]:
 
 
 def _ref(s: List[float], n: int) -> List[float]:
+    """n 期之前的值(序列按时间升序)。开头不足 n 期用第一个值补。
+    12/9 修:以前取 s[i+n],是 n 期之后的值 —— Delta(x, n) 在最新一天恒为 0、中间各天偷看未来。"""
     out: List[float] = []
     for i in range(len(s)):
-        j = i + n
-        out.append(s[j] if j < len(s) else s[-1] if s else 0.0)
+        j = min(max(i - n, 0), len(s) - 1)
+        out.append(s[j] if s else 0.0)
     return out
 
 
