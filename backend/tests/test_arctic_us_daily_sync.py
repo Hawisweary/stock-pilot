@@ -84,3 +84,60 @@ def test_incomplete_last_day_held_back(tmp_path):
 def test_main_skips_without_lmdb(tmp_path, capsys):
     assert us.main(["--uri", f"lmdb://{tmp_path / 'nope'}"]) == 0
     assert "skipped" in capsys.readouterr().out
+
+
+def test_retry_only_missing_then_append(tmp_path):
+    """第一轮被限流(一只都没拿到)→ 等一下只重拉没拿到的 → 追加;摘要报下载到几只、试了几次。"""
+    uri, lib = _lib(tmp_path)
+    calls, waits = [], []
+
+    def dl(t, s):
+        calls.append(sorted(t))
+        if len(calls) == 1:
+            return pd.DataFrame()
+        full = _yf()
+        return full[[c for c in full.columns if c[0] in t]]
+
+    r = us.update(lib, uri=uri, download=dl, sleep=waits.append)
+    assert calls == [["AAA", "BRK-B"], ["AAA", "BRK-B"]] and waits == [us.RETRY_WAIT]
+    assert r["fetched"] == 2 and r["attempts"] == 2 and "error" not in r and r["appended_days"] == 3
+
+
+def test_partial_fetch_retries_missing_only(tmp_path):
+    uri, lib = _lib(tmp_path)
+    calls = []
+
+    def dl(t, s):
+        calls.append(sorted(t))
+        full = _yf()
+        keep = ["AAA"] if len(calls) == 1 else t
+        return full[[c for c in full.columns if c[0] in keep]]
+
+    r = us.update(lib, uri=uri, download=dl, sleep=lambda s: None)
+    assert calls == [["AAA", "BRK-B"], ["BRK-B"]] and r["fetched"] == 2 and r["appended_days"] == 3
+
+
+def test_still_empty_after_retries_reports_error(tmp_path, monkeypatch, capsys):
+    uri, lib = _lib(tmp_path)
+    n = []
+    r = us.update(lib, uri=uri, download=lambda t, s: n.append(1) or pd.DataFrame(), sleep=lambda s: None)
+    assert len(n) == us.RETRIES + 1 and r["fetched"] == 0 and r["appended_days"] == 0 and "限流" in r["error"]
+    assert st.last_date(st.DAILY, lib) == OLD[-1]
+    monkeypatch.setattr(us, "yf_download", lambda t, s: (_ for _ in ()).throw(RuntimeError("rate limited")))
+    monkeypatch.setattr(us.time, "sleep", lambda s: None)
+    assert us.main(["--uri", uri]) == 2                                    # 退出码 2 → 美股任务记 partial
+    cap = capsys.readouterr()
+    assert "只下载到 0/2" in cap.err
+    assert '"yf_errors": ["RuntimeError: rate limited"]' in cap.out
+
+
+def test_yfinance_log_errors_sampled(tmp_path):
+    import logging
+    uri, lib = _lib(tmp_path)
+
+    def dl(t, s):
+        logging.getLogger("yfinance").error("YFRateLimitError('Too Many Requests. Rate limited.')")
+        return pd.DataFrame()
+
+    r = us.update(lib, uri=uri, download=dl, sleep=lambda s: None)
+    assert r["yf_errors"] == ["YFRateLimitError('Too Many Requests. Rate limited.')"]

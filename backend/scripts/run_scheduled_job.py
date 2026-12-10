@@ -220,8 +220,9 @@ def main() -> int:
         ]
         try:  # D1 / D7:标普 500 成分新交易日追加进 ArcticDB us_market(没有库时脚本自己跳过);失败不影响上面两步
             outs.append("ArcticDB " + _run_script_subprocess("arctic_us_daily_sync.py", [], 600)[:200])
-        except Exception as e:  # noqa: BLE001
-            outs.append(f"ArcticDB 美股双写失败:{str(e)[:120]}")
+        except Exception as e:  # noqa: BLE001 —— 含下载不全(退出码 2):记 partial,别再显示 ok
+            ok = False
+            outs.append(f"ArcticDB 美股双写失败:{str(e)[-160:]}")
         summary = " | ".join(outs)[:600]
     else:  # daily
         from services.scheduler import daily_ok, run_daily_tasks
