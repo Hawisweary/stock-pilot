@@ -155,14 +155,15 @@ async def backfill_factor_history_api(days: int = 90, async_mode: bool = True):
 
 
 @router.get("/ic-review")
-async def ic_review_api():
-    from services.ic_stability import review_factor_ic
+def ic_review_api():
+    """IC 稳定性复核(只作提醒),读缓存;没算好返回 pending(warm_cache 子进程算)。"""
+    from services.ic_stability import cached_ic_review
 
-    return review_factor_ic()
+    return cached_ic_review()
 
 
 @router.post("/factor-merge/preset")
-async def factor_merge_preset_api(async_mode: bool = False, skip_ic_check: bool = False):
+def factor_merge_preset_api(async_mode: bool = False, skip_ic_check: bool = False):
     if async_mode:
         from services.job_queue import enqueue
 

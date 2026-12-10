@@ -106,7 +106,18 @@ function FactorsLabInner() {
       fetchDecay();
     }
     if (tab === "merge") {
-      api.icReview().then(setIcReview).catch(() => setIcReview(null));
+      // IC 复核按需在后台子进程算(4 因子 × 240 日期),没算好返回 pending,隔几秒再取
+      let tries = 0;
+      const fetchReview = () => {
+        api.icReview().then((d) => {
+          setIcReview(d);
+          if ((d as { pending?: boolean })?.pending && tries < 60) {
+            tries++;
+            setTimeout(fetchReview, 5000);
+          }
+        }).catch(() => setIcReview(null));
+      };
+      fetchReview();
       api.factorCombinationsList().then((d) => setCombinations(d.combinations || [])).catch(() => {});
     }
     if (tab === "ml") {
@@ -329,7 +340,9 @@ function FactorsLabInner() {
             <div className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground leading-relaxed">
               <span className="font-mono text-foreground">{factor.factor_id as string}</span>
               <span className="font-medium text-foreground ml-1">{factor.name as string}</span>
-              <span className="ml-1">({factor.category as string})</span> — {factorDescription(factor)}
+              <span className="ml-1">({factor.category as string})</span>
+              {factor.category === "合成" && <span className="ml-1 text-amber-700 dark:text-amber-500">研究用,未经准入</span>}
+              {" "}— {factorDescription(factor)}
             </div>
           )}
           {analysis && factor && (
@@ -722,24 +735,28 @@ function FactorsLabInner() {
         <Card>
           <CardHeader><CardTitle className="text-sm">预设因子合成（F010-F013 技术面）</CardTitle></CardHeader>
           <CardContent className="text-xs space-y-3">
-            {icReview ? (
+            {icReview && !icReview.pending ? (
               <div className="rounded border p-2 bg-muted/30">
-                <p className="inline-flex items-center gap-1">IC 审查：
+                <p className="inline-flex items-center gap-1">IC 稳定性复核(只作提醒,不挡合成)：
                   {icReview.ic_stable_ready
-                    ? <span className="inline-flex items-center gap-1 text-primary"><CheckCircle2 className="h-3.5 w-3.5" />通过</span>
-                    : <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-500"><AlertTriangle className="h-3.5 w-3.5" />未就绪</span>}
+                    ? <span className="inline-flex items-center gap-1 text-primary"><CheckCircle2 className="h-3.5 w-3.5" />稳定</span>
+                    : <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-500"><AlertTriangle className="h-3.5 w-3.5" />未达标</span>}
                   <span className="text-muted-foreground">（稳定因子 {String(icReview.stable_count)}/{String(icReview.min_stable_required)}）</span></p>
+                <p className="text-muted-foreground">{String(icReview.rule ?? "")} · 最近 {String(icReview.max_dates ?? "")} 个日期</p>
                 <ul className="mt-1 space-y-0.5">
-                  {((icReview.factors as { factor_id: string; ir: number; stable: boolean }[]) || []).map((f) => (
-                    <li key={f.factor_id} className="font-mono">{f.factor_id} IR {f.ir?.toFixed?.(2) ?? f.ir} {f.stable ? "✓" : ""}</li>
+                  {((icReview.factors as { factor_id: string; mean_ic: number | null; nw_t: number | null; n_eff: number | null; status: string }[]) || []).map((f) => (
+                    <li key={f.factor_id} className="font-mono">
+                      {f.factor_id} IC {f.mean_ic ?? "-"} · NW t {f.nw_t ?? "-"} · 有效样本 {f.n_eff ?? "-"} ·{" "}
+                      {f.status === "stable" ? "✓ 稳定" : f.status === "insufficient_sample" ? "样本不足" : "不显著"}
+                    </li>
                   ))}
                 </ul>
               </div>
             ) : (
-              <p>加载 IC 审查…</p>
+              <p>IC 稳定性复核后台计算中(约几分钟)…</p>
             )}
-            <p className="text-muted-foreground">等权 + IC_IR 加权各生成一个合成因子（需 AFR_FACTOR_MERGE_ENABLED=true）</p>
-            <button onClick={runPresetMerge} disabled={merging || !icReview?.ic_stable_ready}
+            <p className="text-muted-foreground">等权 / IC_IR / 滚动最优各生成一个合成因子(需 AFR_FACTOR_MERGE_ENABLED=true)。每晚不再自动跑,要用时在这里手动运行;结果是研究用、未经准入(IC_IR 权重在样本内定的)</p>
+            <button onClick={runPresetMerge} disabled={merging}
               className="bg-primary text-primary-foreground px-3 py-1 rounded text-sm disabled:opacity-50">
               {merging ? "合成中…" : "运行预设合成"}
             </button>

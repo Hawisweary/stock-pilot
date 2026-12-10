@@ -40,7 +40,7 @@ def _run_script_subprocess(script_name: str, args: list[str], timeout_sec: int =
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("job", choices=["nightly", "weekly", "daily", "morning", "technical_retry", "warm_cache", "warm_decay", "regime_l2_l3", "us_daily", "policy_scan"])
+    parser.add_argument("job", choices=["nightly", "weekly", "daily", "morning", "technical_retry", "warm_cache", "warm_decay", "warm_ic_review", "regime_l2_l3", "us_daily", "policy_scan"])
     parser.add_argument("--factor", default=None, help="warm_decay: 因子ID")
     parser.add_argument("--fd", type=int, default=20, help="warm_decay: 未来收益天数")
     args = parser.parse_args()
@@ -182,6 +182,12 @@ def main() -> int:
         get_beta_health(force=True)
         warm_ic_tabs()
         summary = "beta-health + IC tabs 已预热"
+    elif args.job == "warm_ic_review":
+        # IC 稳定性复核(4 个因子 × 240 个日期,只作提醒),打开因子页"合成"时按需在子进程算并落缓存
+        from services.ic_stability import warm_ic_review
+
+        warm_ic_review()
+        summary = "IC 复核已缓存"
     elif args.job == "warm_decay":
         # 针对单因子的 IC 衰减(18s CPU密集),按需在子进程计算并落缓存
         from services.factor_analysis_cache import cached_by_date, latest_any_factor_date, store

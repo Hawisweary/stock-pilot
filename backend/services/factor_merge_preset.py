@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import List
 
 from services.factor_merge import merge_factors_equal, merge_factors_ic_ir, merge_factors_rolling_optimal
-from services.ic_stability import review_factor_ic
+from services.ic_stability import cached_ic_review
 
 # 低波 + 量价 + RSI + 趋势（IC 审查通过的技术面因子）
 TECH_MERGE_INPUTS: List[str] = ["F010", "F011", "F012", "F013"]
@@ -17,18 +17,15 @@ PRESETS = [
 
 
 def run_preset_merges(skip_ic_check: bool = False) -> dict:
+    """手动触发(因子页 / /api/system/factor-merge/preset)。每晚任务不再跑(Harry 12/9 定)。
+    IC 稳定性复核只作提醒、不挡(P16 改法 2),读缓存不现算;skip_ic_check 保留参数但已不起作用。
+    合成因子是研究用、未经准入:IC_IR 权重是在样本内定的(P16 问题 3)。"""
     from config import FACTOR_MERGE_ENABLED
 
     if not FACTOR_MERGE_ENABLED:
         return {"error": "AFR_FACTOR_MERGE_ENABLED=false", "results": []}
 
-    ic_review = review_factor_ic(TECH_MERGE_INPUTS)
-    if not skip_ic_check and not ic_review["ic_stable_ready"]:
-        return {
-            "error": "ic_not_stable",
-            "ic_review": ic_review,
-            "results": [],
-        }
+    ic_review = cached_ic_review()
 
     results = []
     for preset in PRESETS:
@@ -46,4 +43,5 @@ def run_preset_merges(skip_ic_check: bool = False) -> dict:
         "presets_run": len(PRESETS),
         "success_count": len(ok),
         "results": results,
+        "note": "研究用,未经准入(IC 复核只作提醒;IC_IR 权重为样本内)",
     }

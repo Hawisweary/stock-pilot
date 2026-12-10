@@ -162,7 +162,7 @@ def get_migration_progress(db_path: str = None, include_ic: bool = True) -> dict
 
             ic_stable = is_ic_stable()
         except Exception:
-            ic_stable = score_days >= 20
+            ic_stable = None
 
     manifest_path = os.path.join(DATA_DIR, "pilot_manifest.json")
     pilot = {"enabled": False, "stock_count": 0}

@@ -888,17 +888,8 @@ def run_daily_tasks():
     except Exception as e:
         msg += f"利息保障:{e} "
 
-    try:
-        _dlog(_fh, "▶ 因子合成")
-        from services.factor_merge_preset import run_preset_merges
-
-        r = run_preset_merges()
-        if r.get("error"):
-            msg += f"因子合成({r['error']}) "
-        else:
-            msg += f"因子合成({r.get('success_count', 0)}/{r.get('presets_run', 0)}) "
-    except Exception as e:
-        msg += f"因子合成:{e} "
+    # 因子合成预设(tech_multi_*)不再每晚跑(Harry 12/9 定):没有组合用它,门槛判定近乎随机导致时有时无,
+    # 还白算 4 次 IC 分析。要用时在因子页手动触发;手动合成 / 因子组合 / GP / 表达式不受影响。
 
     try:
         _dlog(_fh, "▶ 评分历史")
