@@ -148,3 +148,28 @@ def test_merge_write_standardized(tmp_path, monkeypatch):
     vals = [v for (v,) in sqlite3.connect(db).execute(
         "SELECT value FROM factor_values WHERE factor_id=?", (r["factor_id"],))]
     assert len(vals) == 3 and np.allclose(vals, 0)
+
+
+def test_gp_winner_history_only_from_test_start(tmp_path, monkeypatch):
+    """write_signal_history 只写 start 起的日子,代码映射到 stock_id,NaN 跳过。"""
+    import sqlite3
+
+    import config
+    import services.factor_factory as ff
+    import services.factor_gp as fg
+
+    db = str(tmp_path / "h.db")
+    monkeypatch.setattr(config, "DB_PATH", db)
+    monkeypatch.setattr(ff, "DB_PATH", db)
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE stocks (id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active INTEGER DEFAULT 1)")
+    c.executemany("INSERT INTO stocks VALUES (?,?,?,1)", [(1, "600000", "a"), (2, "600001", "b")])
+    c.commit()
+    c.close()
+    idx = ["2026-01-02", "2026-01-05", "2026-01-06", "2026-01-07"]
+    sig = pd.DataFrame({"600000": [1.0, 2.0, 3.0, np.nan], "600001": [4.0, 5.0, 6.0, 7.0], "999999": 1.0}, index=idx)
+    r = fg.write_signal_history("E900", sig, "2026-01-05", commit_every=2)
+    assert r == {"rows": 5, "start": "2026-01-05", "end": "2026-01-07", "dates": 3}
+    c = sqlite3.connect(db)
+    got = c.execute("SELECT stock_id, date, value FROM factor_values WHERE factor_id='E900' ORDER BY date, stock_id").fetchall()
+    assert got[0] == (1, "2026-01-05", 2.0) and min(d for _, d, _ in got) == "2026-01-05" and len(got) == 5

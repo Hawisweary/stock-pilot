@@ -547,6 +547,7 @@ def _register_builtin_handlers() -> None:
             test_frac=float(payload.get("test_frac", 0.3)),
             history_days=int(payload.get("history_days", 750)),
             seed=payload.get("seed"),
+            backfill_history=bool(payload.get("backfill_history", True)),
         )
 
     register_handler("factor_compute", _factor_compute)

@@ -64,22 +64,11 @@ def review_factor_ic(
     }
 
 
-_proc = None  # 按需计算的子进程(同一时间只起一个)
-
-
 def _spawn_warm() -> None:
-    global _proc
-    import os
-    import subprocess
-    import sys
-    import threading
+    """按需计算的子进程:同一时间只起一个,结束后回收(services.bg_spawn)。"""
+    from services.bg_spawn import spawn_once
 
-    if _proc is not None and _proc.poll() is None:
-        return
-    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "run_scheduled_job.py")
-    _proc = subprocess.Popen([sys.executable, script, "warm_ic_review"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    threading.Thread(target=_proc.wait, daemon=True, name="ic_review_reaper").start()  # 回收,免得留僵尸
+    spawn_once(CACHE_KEY, ["run_scheduled_job.py", "warm_ic_review"])
 
 
 def cached_ic_review(spawn: bool = True) -> dict:

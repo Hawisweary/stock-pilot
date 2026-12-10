@@ -137,8 +137,10 @@ def materialize_combination(
     if dynamic:
         ic_by = {f: daily_rank_ic(panels[f], fwd) for f in factor_ids}
         wf = walk_forward_weights(ic_by, set(_all_dates) | set(fwd.index), method, FWD)
+    from services.factor_ids import is_builtin_id
+
     out_id = combo.get("output_factor_id")
-    if not out_id:
+    if not out_id or is_builtin_id(out_id):  # 旧分配法落在内置段(撞号)的换一个 F900+ 编号
         out_id = _allocate_factor_id(conn)
         conn.execute(
             "INSERT INTO factor_registry (factor_id, name, category, formula) VALUES (?,?,?,?)",
@@ -148,6 +150,9 @@ def materialize_combination(
             "UPDATE factor_combinations SET output_factor_id=?, updated_at=datetime('now') WHERE id=?",
             (out_id, combination_id),
         )
+    else:
+        # 重新计算:先清掉旧值(逐日定权时前面历史不够的日子不写值,不清的话旧的有前视的值会留在那里)
+        conn.execute("DELETE FROM factor_values WHERE factor_id=?", (out_id,))
 
     ph = ",".join("?" * len(factor_ids))
     dates = [

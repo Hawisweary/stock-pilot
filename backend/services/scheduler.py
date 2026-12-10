@@ -307,9 +307,8 @@ def start_scheduler(app):
                     logger.info("[Scheduler] V5 weekly sync(子进程): %s", out)
                     _record_job_result("weekly", _status_from_output(out), out)
                     # 每周同步申万行业分类
-                    import subprocess, sys, os
-                    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "sync_industry_batch.py")
-                    subprocess.Popen([sys.executable, script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    from services.bg_spawn import spawn_once  # 结束后回收,不留僵尸
+                    spawn_once("sync_industry_batch", ["sync_industry_batch.py"])
                 except Exception as e:
                     logger.warning("[Scheduler] V5 weekly sync failed: %s", e)
                     _record_job_result("weekly", _status_from_error(e), str(e))

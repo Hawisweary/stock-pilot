@@ -1,6 +1,7 @@
 """统一回测引擎 — 综合分/单因子/动量策略，含成本、T+1、基准"""
 from __future__ import annotations
 
+import contextvars
 import json
 import math
 import os
@@ -47,6 +48,20 @@ def _arctic_backtest_quotes(start_str: str, end_str: str, extra_codes=()) -> Dic
     return quotes
 
 
+# 参数扫描(P13 性能 4 的简化版):同一次扫描里各组参数共用一份读进来的行情 / 交易日 / 评分 / 排除名单,
+# 不再每组重读。只在 run_parameter_scan 里打开;回测过程不修改这些数据(只读),共用是安全的。
+_SCAN_MEMO: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("bt_scan_memo", default=None)
+
+
+def _memo(key, fn):
+    m = _SCAN_MEMO.get()
+    if m is None:
+        return fn()
+    if key not in m:
+        m[key] = fn()
+    return m[key]
+
+
 def run_backtest(
     days: int = 90,
     top_n: int = 5,
@@ -88,86 +103,94 @@ def run_backtest(
     arctic = use_arctic()  # AFR_RESEARCH_ENGINE=arctic:行情改从 ArcticDB 取(D7 第 1 批)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    if arctic:
-        from services.research_quotes import arctic_trade_dates
+    def _load_dates():
+        if arctic:
+            from services.research_quotes import arctic_trade_dates
 
-        all_dates = arctic_trade_dates(start_str, end_str)
-    else:
-        all_dates = [
-            r["trade_date"]
-            for r in conn.execute(
-                """SELECT DISTINCT trade_date FROM stock_daily_quotes
-                   WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date""",
-                (start_str, end_str),
-            ).fetchall()
-        ]
+            all_dates = arctic_trade_dates(start_str, end_str)
+        else:
+            all_dates = [
+                r["trade_date"]
+                for r in conn.execute(
+                    """SELECT DISTINCT trade_date FROM stock_daily_quotes
+                       WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date""",
+                    (start_str, end_str),
+                ).fetchall()
+            ]
+        return all_dates
+
+    all_dates = _memo(("dates", arctic, start_str, end_str), _load_dates)
     if len(all_dates) < lookback + 10:
         conn.close()
         return {"error": f"数据不足，需至少{lookback + 10}个交易日"}
 
     dates = all_dates[-days:] if len(all_dates) >= days else all_dates
 
-    quotes: Dict[str, Dict[str, dict]] = {}
-    # 幸存者偏差:股票池加回窗口内退市的股票(以前只用 is_active=1,退市股整段消失,回测偏乐观)
-    delisted: set[str] = set()
-    if arctic:
-        if BACKTEST_INCLUDE_DELISTED:
-            from services.research_quotes import arctic_delisted_codes, stock_codes
+    def _load_quotes():
+        quotes: Dict[str, Dict[str, dict]] = {}
+        # 幸存者偏差:股票池加回窗口内退市的股票(以前只用 is_active=1,退市股整段消失,回测偏乐观)
+        delisted: set[str] = set()
+        if arctic:
+            if BACKTEST_INCLUDE_DELISTED:
+                from services.research_quotes import arctic_delisted_codes, stock_codes
 
-            delisted = set(arctic_delisted_codes(start_str, end_str, stock_codes(True)))
-        quotes = _arctic_backtest_quotes(start_str, end_str, extra_codes=sorted(delisted))
-    else:
-        inactive = (
-            {r[0] for r in conn.execute("SELECT code FROM stocks WHERE is_active = 0").fetchall()}
-            if BACKTEST_INCLUDE_DELISTED else set()
-        )
-        universe_sql = "" if BACKTEST_INCLUDE_DELISTED else "s.is_active = 1 AND "
-        qcols = "q.close, q.volume, q.high, q.low"
-        try:
-            info = conn.execute("PRAGMA table_info(stock_daily_quotes)").fetchall()
-            names = {r[1] for r in info}
-            if "open" in names:
-                qcols += ", q.open"
-            if "change_pct" in names:
-                qcols += ", q.change_pct"
-            if "is_suspended" in names:
-                qcols += ", q.is_suspended"
-            if "high" not in names:
+                delisted = set(arctic_delisted_codes(start_str, end_str, stock_codes(True)))
+            quotes = _arctic_backtest_quotes(start_str, end_str, extra_codes=sorted(delisted))
+        else:
+            inactive = (
+                {r[0] for r in conn.execute("SELECT code FROM stocks WHERE is_active = 0").fetchall()}
+                if BACKTEST_INCLUDE_DELISTED else set()
+            )
+            universe_sql = "" if BACKTEST_INCLUDE_DELISTED else "s.is_active = 1 AND "
+            qcols = "q.close, q.volume, q.high, q.low"
+            try:
+                info = conn.execute("PRAGMA table_info(stock_daily_quotes)").fetchall()
+                names = {r[1] for r in info}
+                if "open" in names:
+                    qcols += ", q.open"
+                if "change_pct" in names:
+                    qcols += ", q.change_pct"
+                if "is_suspended" in names:
+                    qcols += ", q.is_suspended"
+                if "high" not in names:
+                    qcols = "q.close, q.volume"
+                if "low" not in names and "q.low" in qcols:
+                    qcols = qcols.replace(", q.low", "")
+            except sqlite3.OperationalError:
                 qcols = "q.close, q.volume"
-            if "low" not in names and "q.low" in qcols:
-                qcols = qcols.replace(", q.low", "")
-        except sqlite3.OperationalError:
-            qcols = "q.close, q.volume"
 
-        for r in conn.execute(
-            f"""SELECT s.code, q.trade_date, {qcols}
-               FROM stock_daily_quotes q JOIN stocks s ON q.stock_id = s.id
-               WHERE {universe_sql}q.trade_date BETWEEN ? AND ?
-               ORDER BY q.trade_date""",
-            (start_str, end_str),
-        ).fetchall():
-            entry = {
-                "close": float(r["close"] or 0),
-                "volume": float(r["volume"] or 0),
-            }
-            if "open" in r.keys():
-                entry["open"] = float(r["open"] or r["close"] or 0)
-            if "high" in r.keys():
-                entry["high"] = float(r["high"] or r["close"] or 0)
-            if "low" in r.keys():
-                entry["low"] = float(r["low"] or r["close"] or 0)
-            if "change_pct" in r.keys():
-                entry["change_pct"] = float(r["change_pct"] or 0)
-            if "is_suspended" in r.keys():
-                entry["is_suspended"] = int(r["is_suspended"] or 0)
-            quotes.setdefault(r["code"], {})[r["trade_date"]] = entry
-        if inactive:
-            # 和 ArcticDB 分支同口径:只补窗口里停止交易的(最后一个有行情的日子早于窗口最后一个交易日)
-            end_day = max((max(v) for v in quotes.values() if v), default="")
-            for c in inactive:
-                if c in quotes and max(quotes[c]) >= end_day:
-                    quotes.pop(c)
-            delisted = {c for c in inactive if c in quotes}
+            for r in conn.execute(
+                f"""SELECT s.code, q.trade_date, {qcols}
+                   FROM stock_daily_quotes q JOIN stocks s ON q.stock_id = s.id
+                   WHERE {universe_sql}q.trade_date BETWEEN ? AND ?
+                   ORDER BY q.trade_date""",
+                (start_str, end_str),
+            ).fetchall():
+                entry = {
+                    "close": float(r["close"] or 0),
+                    "volume": float(r["volume"] or 0),
+                }
+                if "open" in r.keys():
+                    entry["open"] = float(r["open"] or r["close"] or 0)
+                if "high" in r.keys():
+                    entry["high"] = float(r["high"] or r["close"] or 0)
+                if "low" in r.keys():
+                    entry["low"] = float(r["low"] or r["close"] or 0)
+                if "change_pct" in r.keys():
+                    entry["change_pct"] = float(r["change_pct"] or 0)
+                if "is_suspended" in r.keys():
+                    entry["is_suspended"] = int(r["is_suspended"] or 0)
+                quotes.setdefault(r["code"], {})[r["trade_date"]] = entry
+            if inactive:
+                # 和 ArcticDB 分支同口径:只补窗口里停止交易的(最后一个有行情的日子早于窗口最后一个交易日)
+                end_day = max((max(v) for v in quotes.values() if v), default="")
+                for c in inactive:
+                    if c in quotes and max(quotes[c]) >= end_day:
+                        quotes.pop(c)
+                delisted = {c for c in inactive if c in quotes}
+        return quotes, delisted
+
+    quotes, delisted = _memo(("quotes", arctic, start_str, end_str, BACKTEST_INCLUDE_DELISTED), _load_quotes)
 
     name_map = {
         r["code"]: r["name"]
@@ -270,12 +293,14 @@ def run_backtest(
     elif score_spec:
         if score_strategy == "composite" and v5_tech_mode() != "asis":
             # AFR_V5_TECH_MODE:历史综合分按同一技术面用法重算,和线上选股一致
-            score_snap, v5_switch["tech_mode_rows"] = load_composite_snap_mode(
-                conn, start_str, end_str, v5_tech_mode()
+            score_snap, v5_switch["tech_mode_rows"] = _memo(
+                ("score_mode", v5_tech_mode(), start_str, end_str),
+                lambda: load_composite_snap_mode(conn, start_str, end_str, v5_tech_mode()),
             )
             v5_switch["tech_mode"] = v5_tech_mode()
         else:
-            score_snap = load_score_snap_range(conn, score_spec, start_str, end_str)
+            score_snap = _memo(("score", score_strategy, start_str, end_str),
+                               lambda: load_score_snap_range(conn, score_spec, start_str, end_str))
         strategy_label = "指数增强" if strategy == "index_enhance" else score_spec.label
         conn.close()
         if not score_snap:
@@ -539,8 +564,11 @@ def run_backtest(
 
             if exclude_kinds:
                 # AFR_V5_EXCLUDE:同线上,当天股票池里高波动 / 量能乱各最差 20% 不选(截至信号日的行情)
-                bad = backtest_excluded_codes(
-                    quotes, dates, sig_di, list(_in_universe(sig_available, sig_dt)), exclude_kinds
+                bad = _memo(
+                    ("excl", sig_dt, tuple(sorted(exclude_kinds)), universe, exec_mode, start_str, end_str),
+                    lambda: backtest_excluded_codes(
+                        quotes, dates, sig_di, list(_in_universe(sig_available, sig_dt)), exclude_kinds
+                    ),
                 )
                 v5_switch["excluded_per_rebalance"].append(len(bad))
                 day_scores = {c: v for c, v in day_scores.items() if c not in bad}
@@ -719,20 +747,22 @@ def run_parameter_scan(
     top_n_list = top_n_list or [3, 5, 8]
     min_score_list = min_score_list or [45, 50, 55, 60]
     results = []
-    for tn in top_n_list:
-        for ms in min_score_list:
-            r = run_backtest(days=days, top_n=tn, min_score=ms, strategy=strategy, end_date=end_date)
-            if "error" in r:
-                continue
-            results.append(
-                {
-                    "top_n": tn,
-                    "min_score": ms,
-                    "total_return_pct": r["total_return_pct"],
-                    "sharpe": r["sharpe"],
-                    "max_drawdown_pct": r["max_drawdown_pct"],
-                }
-            )
+    token = _SCAN_MEMO.set({})  # 各组共用一份数据(以前每组重读行情和评分)
+    try:
+        runs = [(tn, ms, run_backtest(days=days, top_n=tn, min_score=ms, strategy=strategy, end_date=end_date))
+                for tn in top_n_list for ms in min_score_list]
+    finally:
+        _SCAN_MEMO.reset(token)
+    for tn, ms, r in runs:
+        if "error" in r:
+            continue
+        results.append({
+            "top_n": tn,
+            "min_score": ms,
+            "total_return_pct": r["total_return_pct"],
+            "sharpe": r["sharpe"],
+            "max_drawdown_pct": r["max_drawdown_pct"],
+        })
     results.sort(key=lambda x: -x["sharpe"])
     from services.beta_health import attach_meta
 

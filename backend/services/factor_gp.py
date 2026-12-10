@@ -52,13 +52,14 @@ def _random_formula(rng: random.Random) -> str:
 
 # ---------- 面板 ----------
 
-def load_panel(history_days: int = HISTORY_DAYS, end: Optional[str] = None) -> Dict[str, pd.DataFrame]:
-    """{adj_close, high, low, volume, close}: 日期 × 代码。"""
+def load_panel(history_days: int = HISTORY_DAYS, end: Optional[str] = None,
+               engine: Optional[str] = None) -> Dict[str, pd.DataFrame]:
+    """{adj_close, high, low, volume, close}: 日期 × 代码。engine="sqlite" 强制读 SQLite(核对旧数据用)。"""
     from services.research_quotes import use_arctic
 
     end_d = date.fromisoformat(end) if end else date.today()
     start = (end_d - timedelta(days=int(history_days * 1.6) + 60)).isoformat()
-    if use_arctic():
+    if engine != "sqlite" and use_arctic():
         from services.research_quotes import arctic_quotes
 
         df = arctic_quotes(start, end_d.isoformat(), columns=("close", "high", "low", "volume"))
@@ -162,6 +163,7 @@ def run_gp_search(
     register: bool = True,
     log: bool = True,
     panel: Optional[Dict[str, pd.DataFrame]] = None,
+    backfill_history: bool = True,
 ) -> dict:
     """随机抽 population × generations 个模板公式(去重),挑选段按 NW t 排名,前 top_k 名在检验段上报告。"""
     from scipy.stats import norm
@@ -255,6 +257,13 @@ def run_gp_search(
             out = compute_expression(w["formula_used"], f"gp_{w['rank']}_{date.today():%m%d}")
             w["factor_id"] = out.get("factor_id")
             w["register_error"] = out.get("error")
+            if backfill_history and w["factor_id"] and w["test_significant"]:
+                # 检验段显著的才补历史,而且只补检验段起(挑选时没看过的日子):拿它回测才是样本外
+                try:
+                    w["history"] = write_signal_history(w["factor_id"], sigs[w["formula"]] * w["direction"],
+                                                        test[0])
+                except Exception as e:  # noqa: BLE001
+                    w["history"] = {"error": str(e)[:120]}
 
     run_id = _log_gp_run(winners, population, generations, report) if log else None
     return {
@@ -266,6 +275,32 @@ def run_gp_search(
         "report": {k: v for k, v in report.items() if k != "trials"},
         "note": "挑选只用挑选段;前几名的 IC / NW t 只看检验段;研究用,未经准入",
     }
+
+
+def write_signal_history(factor_id: str, signal: pd.DataFrame, start: str,
+                         commit_every: int = 20000) -> dict:
+    """把面板求出的因子值(日期 × 代码)从 start 起写进 factor_values(分批提交,不长时间占写锁)。"""
+    from services.factor_factory import _upsert_factor, init_factor_store
+
+    sig = signal.loc[signal.index >= start]
+    conn = init_factor_store()
+    try:
+        sid_of = {code: sid for sid, code in conn.execute("SELECT id, code FROM stocks")}
+        n = 0
+        for dt, row in sig.iterrows():
+            for code, v in row.dropna().items():
+                sid = sid_of.get(code)
+                if sid is None or not np.isfinite(v):
+                    continue
+                _upsert_factor(conn, sid, str(dt), factor_id, float(v))
+                n += 1
+                if n % commit_every == 0:
+                    conn.commit()
+        conn.commit()
+    finally:
+        conn.close()
+    return {"rows": n, "start": str(sig.index.min()) if len(sig) else None,
+            "end": str(sig.index.max()) if len(sig) else None, "dates": int(len(sig))}
 
 
 def _log_gp_run(winners: List[dict], population: int, generations: int, report: dict) -> int:

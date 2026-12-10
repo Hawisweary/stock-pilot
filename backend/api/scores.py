@@ -681,16 +681,14 @@ async def compute_factors_endpoint(
 @router.get("/factors/{factor_id}/decay")
 def factor_decay(factor_id: str, forward_days: int = 20):
     """IC 衰减(18s CPU密集)按数据日期缓存;未命中不在API进程算,触发子进程后返回 pending。"""
-    import os as _os, subprocess as _sp, sys as _sys
+    from services.bg_spawn import spawn_once
     from services.factor_analysis_cache import cached_by_date
 
     key = f"decay:{factor_id}:{forward_days}"
     r = cached_by_date(key, lambda: None, allow_inprocess=False)
     if r.get("pending"):
-        try:
-            _warm = _os.path.join(_os.path.dirname(_os.path.dirname(__file__)), "scripts", "run_scheduled_job.py")
-            _sp.Popen([_sys.executable, _warm, "warm_decay", "--factor", factor_id, "--fd", str(forward_days)],
-                      stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+        try:  # 同一个因子同一时间只起一个,结束后回收(以前每次未命中都 Popen 一个且不回收,留僵尸)
+            spawn_once(key, ["run_scheduled_job.py", "warm_decay", "--factor", factor_id, "--fd", str(forward_days)])
         except Exception:
             pass
     return r
@@ -870,6 +868,7 @@ class FactorGpRunRequest(BaseModel):
     test_frac: float = 0.3
     history_days: int = 750
     seed: int | None = None
+    backfill_history: bool = True  # 检验段显著的前几名补检验段起的历史值(可直接回测)
     async_mode: bool = False
 
 
@@ -928,6 +927,7 @@ def factor_gp_run_api(body: FactorGpRunRequest):
                 "test_frac": body.test_frac,
                 "history_days": body.history_days,
                 "seed": body.seed,
+                "backfill_history": body.backfill_history,
             },
         )
         return {"job_id": job.id, "status": job.status.value}
@@ -943,6 +943,7 @@ def factor_gp_run_api(body: FactorGpRunRequest):
             test_frac=body.test_frac,
             history_days=body.history_days,
             seed=body.seed,
+            backfill_history=body.backfill_history,
         )
     )
 
