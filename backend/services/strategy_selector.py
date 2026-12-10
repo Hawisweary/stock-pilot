@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 import sqlite3
 from typing import List, Optional
 
@@ -44,17 +45,69 @@ def _row_to_selected(r: sqlite3.Row | dict) -> SelectedStock:
     )
 
 
+V5_EXCLUDE_FRAC = 0.2  # 排除条件:截面最差 20%(研究口径同 scripts/v5_variants_study.py)
+
+
+def v5_exclude_kinds() -> set[str]:
+    """AFR_V5_EXCLUDE = vol(高波动)、vstab(量能乱),逗号分隔;默认空 = 不排除(2026-12-09 研究,只装不开)。
+    只作用于按 V5 综合分选股的策略(composite / index_enhance)。"""
+    raw = os.getenv("AFR_V5_EXCLUDE", "")
+    return {k for k in (x.strip().lower() for x in raw.split(",")) if k in ("vol", "vstab")}
+
+
+def v5_excluded_ids(conn: sqlite3.Connection, kinds: set[str], *, lookback: int = 20) -> set[int]:
+    """活跃股里低波动分 / 量能平稳分各自最差 V5_EXCLUDE_FRAC 的股票 id(行情读法同 _select_by_quotes)。"""
+    if not kinds:
+        return set()
+    from services.live_quotes import rows as _live_rows, use_live_arctic
+
+    live = use_live_arctic()
+    need = lookback + 5
+    vol: dict[int, float] = {}
+    vstab: dict[int, float] = {}
+    for (sid,) in conn.execute("SELECT id FROM stocks WHERE is_active=1").fetchall():
+        if live:
+            qrows = _live_rows(sid, need, ("trade_date", "close", "volume"))
+        else:
+            qrows = conn.execute(
+                """SELECT trade_date, close, volume FROM stock_daily_quotes
+                   WHERE stock_id=? AND close IS NOT NULL ORDER BY trade_date DESC LIMIT ?""",
+                (sid, need),
+            ).fetchall()
+        if "vol" in kinds:
+            v = _low_volatility_score_from_quotes(qrows)
+            if v is not None:
+                vol[int(sid)] = v
+        if "vstab" in kinds:
+            v = _volume_stability_score_from_quotes(qrows)
+            if v is not None:
+                vstab[int(sid)] = v
+    out: set[int] = set()
+    for scores in (vol, vstab):
+        if scores:
+            cut = sorted(scores.values())[int(len(scores) * V5_EXCLUDE_FRAC)]
+            out |= {sid for sid, v in scores.items() if v < cut}
+    return out
+
+
 def _select_v5(
     conn: sqlite3.Connection,
     strategy: str,
     min_score: float,
     top_n: int,
 ) -> List[SelectedStock]:
-    spec = resolve_score_spec(effective_v5_strategy(strategy))
+    key = effective_v5_strategy(strategy)
+    spec = resolve_score_spec(key)
     if not spec:
         return []
-    rows = fetch_latest_top_n(conn, spec, min_score, top_n)
-    return [_row_to_selected(r) for r in rows]
+    kinds = v5_exclude_kinds() if key == "composite" else set()
+    if not kinds:
+        rows = fetch_latest_top_n(conn, spec, min_score, top_n)
+        return [_row_to_selected(r) for r in rows]
+    bad = v5_excluded_ids(conn, kinds)
+    rows = fetch_latest_top_n(conn, spec, min_score, top_n + len(bad) + 50)
+    out = [_row_to_selected(r) for r in rows if int(r["stock_id"]) not in bad]
+    return out[:top_n]
 
 
 MOMENTUM_SCORE_K = 10.0  # 10 日累计涨幅 → 0–100 分的 logistic 斜率:0%→50,+6%≈65,+10%≈73,+20%≈88

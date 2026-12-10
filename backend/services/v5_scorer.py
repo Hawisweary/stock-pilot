@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
 from typing import Any, Callable, TypeVar
@@ -89,6 +90,23 @@ def pct_to_tier(score: float | None) -> int:
 
 def _clamp_tier(t: int) -> int:
     return max(-2, min(2, int(t)))
+
+
+def v5_tech_mode() -> str:
+    """综合分里技术面怎么用(2026-12-09 研究,默认照旧):AFR_V5_TECH_MODE = asis(默认)| flip(档位取反)| drop(不计入)。
+    只影响 composite_v5(加权和短板惩罚);各维度分照旧显示原档位,momentum / dividend 衍生分不受影响。"""
+    m = os.getenv("AFR_V5_TECH_MODE", "asis").strip().lower()
+    return m if m in ("flip", "drop") else "asis"
+
+
+def composite_tiers(tiers: dict[str, int | None], mode: str | None = None) -> dict[str, int | None]:
+    mode = mode or v5_tech_mode()
+    t = tiers.get("technical")
+    if mode == "asis" or t is None:
+        return tiers
+    out = dict(tiers)
+    out["technical"] = None if mode == "drop" else -int(t)
+    return out
 
 
 def _weighted_base(tiers: dict[str, int | None], weights: dict[str, float] | None = None) -> float:
@@ -839,8 +857,10 @@ def compute_stock_v5_tiers(
         }
 
         weights = _regime_weights(conn, calc_date)
-        base = _weighted_base(tiers, weights)
-        penalty = _shortboard_penalty(tiers)
+        tech_mode = v5_tech_mode()
+        ctiers = composite_tiers(tiers, tech_mode)
+        base = _weighted_base(ctiers, weights)
+        penalty = _shortboard_penalty(ctiers)
         raw_composite = max(0.0, base - penalty)
 
         veto_status, veto_reasons, discount_flags = check_veto(
@@ -862,7 +882,10 @@ def compute_stock_v5_tiers(
             dim: round(tier_to_pct(tiers[dim]), 1) if tiers[dim] is not None else None
             for dim in tiers
         }
-        meta = _score_metadata(tiers, weights)
+        meta = _score_metadata(tiers, weights)  # 缺维度判断照原档位(drop 不算缺数据)
+        if tech_mode != "asis":
+            meta["effective_weights"] = _score_metadata(ctiers, weights)["effective_weights"]
+            meta["composite_tech_mode"] = tech_mode
         try:
             regime = conn.execute(
                 """SELECT regime FROM market_regime_daily
@@ -896,6 +919,7 @@ def compute_stock_v5_tiers(
             "missing_dims": meta["missing_dims"],
             "dims_available": meta["dims_available"],
             "effective_weights": meta["effective_weights"],
+            "composite_tech_mode": meta.get("composite_tech_mode", "asis"),
             "market_regime": market_regime,
             "market_beta": round(stock_beta, 3),
             "capital_breakdown": cap_v5,

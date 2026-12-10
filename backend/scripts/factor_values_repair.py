@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -208,6 +209,36 @@ def _pairs(spec: Optional[str]) -> list[tuple[str, str]]:
     return out
 
 
+def replace_all_plan(conn, factors: list[str], tech) -> dict:
+    """整段替换(两边定义不同的因子,如 F023 / F031):SQLite 里有这个因子的每一天,只要 factor_tech 也有就换。
+    factor_tech 没有的日子保持原值并报告天数。另给两边截面相关的中位数,看差多远。"""
+    tech = as_frame(tech)
+    have = set(_tech_dates(tech))
+    sid_of = {str(c)[:6]: int(i) for i, c in conn.execute("SELECT id, code FROM stocks").fetchall() if c}
+    targets, out = [], {}
+    for f in factors:
+        days = [r[0] for r in conn.execute(
+            "SELECT DISTINCT date FROM factor_values WHERE factor_id=? ORDER BY date", (f,))]
+        hit = [d for d in days if d in have]
+        corrs = []
+        for d in hit[:: max(1, len(hit) // 20)]:  # 抽约 20 天算相关
+            a = _sql_day(conn, d, [f])
+            b = _tech_day(tech, d).copy()
+            b.index = b.index.map(sid_of)
+            b = b[b.index.notna()]
+            b.index = b.index.astype(int)
+            if len(a) and f in a.columns and f in b.columns:
+                x, y = a[f].align(b[f], join="inner")
+                m = x.notna() & y.notna()
+                if m.sum() > 50:
+                    corrs.append(float(x[m].rank().corr(y[m].rank())))
+        out[f] = {"sqlite_days": len(days), "first": days[0] if days else None, "last": days[-1] if days else None,
+                  "replace_days": len(hit), "keep_days_no_tech": len(days) - len(hit),
+                  "median_corr": round(float(np.median(corrs)), 3) if corrs else None}
+        targets += [(f, d) for d in hit]
+    return {"targets": targets, "summary": out}
+
+
 def apply(db_path: str, targets: list[tuple[str, str]], tech: dict, *, tag: Optional[str] = None) -> dict:
     tag = tag or datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
     bv, bw = BAK_VALUES.format(tag), BAK_WIDE.format(tag)
@@ -306,6 +337,9 @@ def main(argv=None, loader: Callable = arctic_loader) -> int:
     ap.add_argument("--merge-gate", default=None, help="F016:2026-12-08 = 确认是撞号合成写进去的才换,否则跳过这一天")
     ap.add_argument("--max-total", type=int, default=None)
     ap.add_argument("--max-per-factor", type=int, default=None)
+    ap.add_argument("--replace-all", default=None, help="F023,F031 = SQLite 里这些因子的全部历史换成 factor_tech(默认只预览)")
+    ap.add_argument("--yes", action="store_true", help="和 --replace-all 一起用才写库")
+    ap.add_argument("--tag", default=None, help="备份表后缀,默认北京今天;同一天跑第二次写库要换一个")
     a = ap.parse_args(argv)
 
     if a.restore:
@@ -322,7 +356,28 @@ def main(argv=None, loader: Callable = arctic_loader) -> int:
         print("只读:未写库")
         return 0
 
-    factors = [f for f in (a.factors.split(",") if a.factors else default_factors()) if f not in DEF_CHANGED]
+    if a.replace_all:
+        facs = [f.strip() for f in a.replace_all.split(",") if f.strip()]
+        conn = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True, timeout=30)
+        try:
+            span = conn.execute(f"SELECT MIN(date), MAX(date) FROM factor_values WHERE factor_id IN "
+                                f"({','.join('?' * len(facs))})", facs).fetchone()
+            if not span[0]:
+                print("SQLite 里没有这些因子,未写库")
+                return 0
+            tech = loader(span[0], span[1], facs)
+            plan = replace_all_plan(conn, facs, tech)
+        finally:
+            conn.close()
+        for f, r in plan["summary"].items():
+            print(json.dumps({"factor_id": f, **r}, ensure_ascii=False))
+        if not a.yes:
+            print("预览:未写库(加 --yes 才写)")
+            return 0
+        print(json.dumps(apply(a.db, plan["targets"], tech, tag=a.tag), ensure_ascii=False))
+        return 0
+
+    factors = a.factors.split(",") if a.factors else default_factors()  # 明确点名 F023 / F031 时也查(换过之后两边同口径)
     end = a.end or datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d")
     start = a.start or (pd.Timestamp(end) - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
     tech = loader(start, end, factors)
@@ -361,7 +416,7 @@ def main(argv=None, loader: Callable = arctic_loader) -> int:
     if not targets:
         print("没有要替换的日子,未写库")
         return 0
-    print(json.dumps(apply(a.db, targets, tech), ensure_ascii=False))
+    print(json.dumps(apply(a.db, targets, tech, tag=a.tag), ensure_ascii=False))
     return 0
 
 

@@ -397,6 +397,7 @@ function BacktestInner() {
       {tab === "walkforward" && walk && !walk.error && (
         <Card><CardContent className="p-4 text-sm">
           <p>样本外收益: {String(walk.test_return_pct)}% · Sharpe {String(walk.test_sharpe)}</p>
+          {walk.train_end ? <p className="text-xs text-muted-foreground">训练截至 {String(walk.train_end)} · 测试 {String(walk.test_period)}(训练、测试不重叠)</p> : null}
           <p className="text-xs text-muted-foreground">最优参数 Top{String((walk.best_params as Record<string, unknown>)?.top_n)} / 最低分 {(walk.best_params as Record<string, unknown>)?.min_score as number}</p>
         </CardContent></Card>
       )}

@@ -69,6 +69,7 @@ def run_backtest(
     stamp_tax_override: float | None = None,    # 覆盖印花税
     risk_free_rate: float = 0.02,               # 年化无风险利率，Sharpe 用
     universe: str = "all",                      # all | csi300 | csi500 | csi800 | csi1000(按当时成分,P10)
+    end_date: Optional[str] = None,             # 回测截止日 YYYY-MM-DD(默认今天;walk-forward 训练窗用)
 ) -> dict:
     """主回测入口。strategy: composite|turtle|sector_rotation|momentum|..."""
     strategy = normalize_strategy_id(strategy)
@@ -76,7 +77,7 @@ def run_backtest(
     if strategy == "index_enhance" and bench_mode == "equal":
         bench_mode = "csi300"
     score_strategy = effective_v5_strategy(strategy)
-    end_date = date.today()
+    end_date = date.fromisoformat(str(end_date)[:10]) if end_date else date.today()
     buffer_days = max(days + lookback + 30, 120)
     start_date = end_date - timedelta(days=int(buffer_days * 1.5))
     start_str, end_str = start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")
@@ -687,14 +688,15 @@ def run_parameter_scan(
     top_n_list: Optional[List[int]] = None,
     min_score_list: Optional[List[float]] = None,
     strategy: str = "composite",
+    end_date: Optional[str] = None,
 ) -> dict:
-    """简单参数网格搜索。"""
+    """简单参数网格搜索(end_date 给了就只用那天及以前的数据)。"""
     top_n_list = top_n_list or [3, 5, 8]
     min_score_list = min_score_list or [45, 50, 55, 60]
     results = []
     for tn in top_n_list:
         for ms in min_score_list:
-            r = run_backtest(days=days, top_n=tn, min_score=ms, strategy=strategy)
+            r = run_backtest(days=days, top_n=tn, min_score=ms, strategy=strategy, end_date=end_date)
             if "error" in r:
                 continue
             results.append(
@@ -712,6 +714,19 @@ def run_parameter_scan(
     return attach_meta({"strategy": strategy, "days": days, "results": results[:20], "best": results[0] if results else None})
 
 
+def rolling_segments(daily_values: list[dict], window: int, step: int, max_windows: int = 8) -> list[dict]:
+    """把一条连续净值按 [i·step, i·step + window] 切成互不相同的窗口(P13:以前每个窗口都是同一段)。"""
+    out = []
+    for k in range(max_windows):
+        seg = daily_values[k * step: k * step + window + 1]
+        if len(seg) < window + 1:
+            break
+        start_v, end_v = seg[0]["value"], seg[-1]["value"]
+        out.append({"period": f"{seg[0]['date']}~{seg[-1]['date']}",
+                    "return_pct": round((end_v / start_v - 1) * 100 if start_v else 0, 2)})
+    return out
+
+
 def run_rolling_backtest(
     window: int = 60,
     step: int = 20,
@@ -720,41 +735,21 @@ def run_rolling_backtest(
     strategy: str = "composite",
     stop_loss: float = -0.10,
     take_profit: float = 0.30,
+    max_windows: int = 8,
 ) -> dict:
-    """滚动窗口回测 — 统一引擎"""
+    """滚动窗口回测:跑一次覆盖 window + step·(max_windows − 1) 个交易日的连续回测,净值按窗口切段
+    (各窗口起点相差 step 天、长度 window 天;窗口收益含从上一段带过来的持仓)。"""
     t0 = time.time()
-    window_results = []
-    win = 0
-    while True:
-        days = window + step * win + step
-        r = run_backtest(
-            days=min(days, window + step * (win + 2)),
-            top_n=top_n,
-            min_score=min_score,
-            strategy=strategy,
-            rebalance="weekly",
-        )
-        if "error" in r:
-            break
-        dv = r.get("daily_values") or []
-        if len(dv) < window:
-            break
-        seg = dv[-window - step :] if len(dv) >= window + step else dv
-        if len(seg) < 2:
-            break
-        start_v, end_v = seg[0]["value"], seg[-1]["value"]
-        ret = (end_v / start_v - 1) * 100 if start_v else 0
-        window_results.append(
-            {
-                "period": f"{seg[0]['date']}~{seg[-1]['date']}",
-                "return_pct": round(ret, 2),
-                "trades": r.get("trade_count", 0),
-                "sharpe": r.get("sharpe", 0),
-            }
-        )
-        win += 1
-        if win >= 8:
-            break
+    r = run_backtest(
+        days=window + step * (max_windows - 1) + 1,
+        top_n=top_n,
+        min_score=min_score,
+        strategy=strategy,
+        rebalance="weekly",
+    )
+    if "error" in r:
+        return r
+    window_results = rolling_segments(r.get("daily_values") or [], window, step, max_windows)
 
     if not window_results:
         return {"error": "数据不足，无法滚动回测"}
@@ -763,11 +758,7 @@ def run_rolling_backtest(
     win_rate = sum(1 for x in returns if x > 0) / len(returns) * 100
     avg_ret = sum(returns) / len(returns)
     std_ret = math.sqrt(sum((x - avg_ret) ** 2 for x in returns) / max(len(returns) - 1, 1))
-    peak, max_dd, cum = 100.0, 0.0, 100.0
-    for ret in returns:
-        cum *= 1 + ret / 100
-        peak = max(peak, cum)
-        max_dd = min(max_dd, (cum - peak) / peak * 100)
+    max_dd = -abs(float(r.get("max_drawdown_pct") or 0))  # 窗口互相重叠,不能连乘;用整条连续净值的最大回撤
 
     from services.beta_health import attach_meta
 
@@ -794,19 +785,58 @@ def run_rolling_backtest(
     )
 
 
+def _recent_trade_dates(n: int) -> list[str]:
+    """最近 n 个交易日(和 run_backtest 同一来源)。"""
+    end = date.today()
+    start = end - timedelta(days=max(int(n * 1.6) + 30, 180))  # 和 run_backtest 的回看下限一致(行情没更新到今天时也取得到)
+    from services.research_quotes import use_arctic
+
+    if use_arctic():
+        from services.research_quotes import arctic_trade_dates
+
+        ds = arctic_trade_dates(start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d"))
+    else:
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            ds = [r[0] for r in conn.execute(
+                "SELECT DISTINCT trade_date FROM stock_daily_quotes WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date",
+                (start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")))]
+        finally:
+            conn.close()
+    return list(ds)[-n:]
+
+
+def warmup_days(strategy: str, lookback: int = 20) -> int:
+    """回测开头几天不交易(和 run_backtest 里 min_di 一致):动量 / 量能 / 低波 / 海龟要先攒 lookback 天,红利 60,双均线 20。"""
+    key = normalize_strategy_id(strategy)
+    if key == "dividend_defensive":
+        return 60
+    if key == "dual_ma":
+        return 20
+    if key in ("momentum", "volume_stability", "low_volatility", "turtle"):
+        return lookback
+    return 0
+
+
 def run_walk_forward(
     train_days: int = 60,
     test_days: int = 20,
     top_n: int = 5,
     strategy: str = "composite",
 ) -> dict:
-    """Walk-forward：训练窗选参 + 测试窗验证"""
-    scans = run_parameter_scan(days=train_days, strategy=strategy)
+    """Walk-forward:训练窗(截止到测试窗前一个交易日)扫参数选最优,测试窗(最近 test_days 个交易日)从空仓重跑验证。
+    P13:以前训练窗是最近 train_days 天、测试跑 train_days + test_days 天,测试把训练整段包在里面,没有样本外。"""
+    ds = _recent_trade_dates(test_days + 1)
+    if len(ds) < test_days + 1:
+        return {"error": "交易日不足,无法切分训练 / 测试窗"}
+    train_end, test_start = ds[0], ds[1]
+    scans = run_parameter_scan(days=train_days, strategy=strategy, end_date=train_end)
     best = scans.get("best")
     if not best:
         return {"error": "Walk-forward 训练窗参数扫描无结果"}
+    warm = warmup_days(strategy)  # 测试窗前补预热天数(这几天空仓不交易),否则 20 天测试窗动量类一笔不交易
     test = run_backtest(
-        days=train_days + test_days,
+        days=test_days + warm,
         top_n=best["top_n"],
         min_score=best["min_score"],
         strategy=strategy,
@@ -815,10 +845,15 @@ def run_walk_forward(
         return test
     from services.beta_health import attach_meta
 
+    dv = (test.get("daily_values") or [])[warm:]
+    if len(dv) >= 2 and dv[0].get("value"):
+        test["total_return_pct"] = round((dv[-1]["value"] / dv[0]["value"] - 1) * 100, 2)
     return attach_meta(
         {
             "train_days": train_days,
             "test_days": test_days,
+            "train_end": train_end,
+            "test_period": f"{dv[0]['date']}~{dv[-1]['date']}" if dv else f"{test_start}~",
             "best_params": best,
             "test_return_pct": test.get("total_return_pct"),
             "test_sharpe": test.get("sharpe"),

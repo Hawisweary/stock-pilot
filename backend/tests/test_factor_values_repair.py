@@ -128,3 +128,34 @@ def test_merge_gate_drops_unconfirmed(monkeypatch):
     monkeypatch.setattr(m, "merge_check", lambda c, f, d: {"match_frac": 0.97})
     keep, _ = m.merge_gate(None, [("F016", "2026-12-08")], [("F016", "2026-12-08")])
     assert keep == [("F016", "2026-12-08")]
+
+
+def test_replace_all_plan_and_cli(tmp_path, capsys):
+    db, tech = _setup(tmp_path)
+    c = sqlite3.connect(db)
+    for i in range(1, N + 1):                                # F023 定义不同:SQLite 多一天 factor_tech 没有的
+        for d in DAYS + ["2026-10-09"]:
+            c.execute("INSERT INTO factor_values VALUES (?,?,?,?,NULL)", (i, d, "F023", float(i % 7)))
+    c.commit()
+    for d in DAYS:
+        for k in tech[d]:
+            tech[d][k]["F023"] = float(int(k[-3:]) % 11)
+    plan = fr.replace_all_plan(c, ["F023"], tech)
+    c.close()
+    s = plan["summary"]["F023"]
+    assert s["sqlite_days"] == 4 and s["replace_days"] == 3 and s["keep_days_no_tech"] == 1
+    assert s["median_corr"] is not None and s["median_corr"] < 0.9
+    assert sorted(plan["targets"]) == [("F023", d) for d in DAYS]
+    loader = lambda start, end, facs: fr.as_frame(tech)
+    assert fr.main(["--db", db, "--replace-all", "F023"], loader=loader) == 0
+    assert "预览:未写库" in capsys.readouterr().out
+    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%repair_bak%'").fetchone()[0] == 0
+    assert fr.main(["--db", db, "--replace-all", "F023", "--yes", "--tag", "RA"], loader=loader) == 0
+    c = sqlite3.connect(db)
+    got = dict(c.execute("SELECT stock_id, value FROM factor_values WHERE factor_id='F023' AND date=?", (DAYS[0],)))
+    assert got[5] == 5.0 and got[11] == 0.0                   # 换成 factor_tech 值
+    assert c.execute("SELECT value FROM factor_values WHERE factor_id='F023' AND date='2026-10-09' AND stock_id=8").fetchone()[0] == 1.0
+    c.close()
+    fr.restore(db, "RA")
+    assert sqlite3.connect(db).execute(
+        "SELECT value FROM factor_values WHERE factor_id='F023' AND date=? AND stock_id=11", (DAYS[0],)).fetchone()[0] == 4.0
