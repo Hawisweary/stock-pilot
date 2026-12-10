@@ -13,7 +13,7 @@ class SaveRunRequest(BaseModel):
 
 
 @router.get("/run")
-async def run_backtest_api(
+def run_backtest_api(
     days: int = Query(90, description="回测交易日数"),
     top_n: int = Query(5, description="持仓数量"),
     lookback: int = Query(20, description="因子/动量窗口"),
@@ -81,7 +81,7 @@ def _save(params: dict, result: dict, run_type: str, engine: str | None = None) 
 
 
 @router.get("/scan")
-async def parameter_scan(
+def parameter_scan(
     days: int = Query(90),
     strategy: str = Query("composite"),
     save: bool = Query(True),
@@ -95,7 +95,7 @@ async def parameter_scan(
 
 
 @router.get("/rolling")
-async def rolling_backtest_api(
+def rolling_backtest_api(
     window: int = Query(60),
     step: int = Query(20),
     top_n: int = Query(5),
@@ -115,7 +115,7 @@ async def rolling_backtest_api(
 
 
 @router.get("/walk-forward")
-async def walk_forward_api(
+def walk_forward_api(
     train_days: int = Query(60),
     test_days: int = Query(20),
     top_n: int = Query(5),
@@ -132,14 +132,14 @@ async def walk_forward_api(
 
 
 @router.get("/history")
-async def backtest_history(limit: int = Query(10)):
+def backtest_history(limit: int = Query(10)):
     from services.backtest_engine import list_backtest_runs
 
     return list_backtest_runs(limit=limit)
 
 
 @router.get("/history/{run_id}")
-async def backtest_history_detail(run_id: int):
+def backtest_history_detail(run_id: int):
     """单条回测记录:参数、结果(含净值序列)、复现信息(代码版本 / 数据口径)。"""
     from services.backtest_engine import get_backtest_run
 
@@ -147,14 +147,14 @@ async def backtest_history_detail(run_id: int):
 
 
 @router.post("/history")
-async def save_backtest_history(req: SaveRunRequest):
+def save_backtest_history(req: SaveRunRequest):
     from services.backtest_engine import save_backtest_run
 
     return save_backtest_run(req.params, req.result)
 
 
 @router.get("/legacy")
-async def run_legacy_backtest(
+def run_legacy_backtest(
     days: int = Query(60),
     top_n: int = Query(5),
     min_score: int = Query(60),

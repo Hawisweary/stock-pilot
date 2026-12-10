@@ -593,6 +593,42 @@ def analyze_factor_decay(
     }
 
 
+N_EFF_MIN, NW_T_MIN = 10, 2.0
+
+
+def ic_significance(ics: list, forward_days: int) -> dict:
+    """重叠标签下的显著性(P16 改法 1):相邻两天的 forward_days 日标签重叠 forward_days−1 天,
+    按天 t 会高估约 √forward_days 倍。给出 Newey-West t(Bartlett,滞后 forward_days−1)、
+    有效样本数 n_eff ≈ n / forward_days、每 forward_days 天取一天的非重叠 t 作对照。样本 < 10 时 t 为 None。"""
+    from services.d2_eval import nw_t
+
+    h = max(1, int(forward_days))
+    xs = [float(x) for x in ics if x is not None and x == x]
+    n = len(xs)
+
+    def _clean(v):
+        return None if v is None or v != v else round(v, 2)
+
+    t_nw = nw_t(xs, h - 1) if n >= 10 else None
+    sub = xs[::h]
+    t_no = None
+    if len(sub) >= 3:
+        m = sum(sub) / len(sub)
+        sd = math.sqrt(sum((v - m) ** 2 for v in sub) / (len(sub) - 1))
+        t_no = m / (sd / math.sqrt(len(sub))) if sd > 0 else None
+    n_eff = round(n / h, 1)
+    t_nw = _clean(t_nw)
+    return {
+        "nw_t": t_nw,
+        "nw_lag": h - 1,
+        "n_eff": n_eff,
+        "nonoverlap_t": _clean(t_no),
+        "nonoverlap_n": len(sub),
+        "significant": bool(t_nw is not None and n_eff >= N_EFF_MIN and abs(t_nw) >= NW_T_MIN),
+        "sample_ok": n_eff >= N_EFF_MIN,
+    }
+
+
 def _summarize_ic(label: str, ic_series: list, rank_series: list, forward_days: int) -> dict:
     if not ic_series:
         return {"factor": label, "error": "IC 样本不足", "forward_days": forward_days}
@@ -616,6 +652,9 @@ def _summarize_ic(label: str, ic_series: list, rank_series: list, forward_days: 
         "ic_positive_ratio": round(pos, 2),
         "effectiveness": eff,
         "n_periods": len(ic_series),
+        # 按天 IR 不代表显著;显著性看 significance(NW t / n_eff)
+        "significance": ic_significance(ics, forward_days),
+        "rank_ic_significance": ic_significance(rank_ics, forward_days) if rank_ics else None,
         "ic_series": ic_series,
         "rank_ic_series": rank_series,
     }
@@ -681,6 +720,7 @@ def compute_v5_dimension_ic(
     horizon_stats = {}
     composite = 0.0
     blend_w = 0.0
+    blend_sig: list = []
     for h, series in by_horizon.items():
         if not series:
             horizon_stats[h] = {"mean_ic": None, "n_periods": 0}
@@ -688,19 +728,26 @@ def compute_v5_dimension_ic(
         ics = [x["ic"] for x in series]
         mean_ic = sum(ics) / len(ics)
         pos = sum(1 for x in ics if x > 0) / len(ics)
+        sig = ic_significance(ics, h)
         horizon_stats[h] = {
             "mean_ic": round(mean_ic, 4),
             "ic_positive_ratio": round(pos, 2),
             "n_periods": len(series),
+            **sig,
         }
         w = V5_IC_BLEND.get(h, 0)
-        if w:
+        if w and sig["sample_ok"]:  # P16 改法 3:有效样本 < 10 的期限不参与加权建议
             composite += mean_ic * w
             blend_w += w
+            blend_sig.append(sig)
 
     blended = round(composite / blend_w, 4) if blend_w else None
-    suggestion = "hold"
-    if blended is not None:
+    suggestion = "hold" if blended is not None else "insufficient_sample"
+    # 建议加权 / 降权还要求参与的期限 NW t 全部 ≥ 2(方向与混合 IC 一致)
+    sig_ok = bool(blend_sig) and all(
+        x["nw_t"] is not None and abs(x["nw_t"]) >= NW_T_MIN for x in blend_sig
+    )
+    if blended is not None and sig_ok:
         if blended < 0.02:
             suggestion = "review_downweight"
         elif blended > 0.05:
@@ -712,4 +759,5 @@ def compute_v5_dimension_ic(
         "blended_ic": blended,
         "blend_weights": V5_IC_BLEND,
         "suggestion": suggestion,
+        "suggestion_rule": f"只用 n_eff ≥ {N_EFF_MIN} 的期限;加权 / 降权要求这些期限 NW t 全部 ≥ {NW_T_MIN}",
     }

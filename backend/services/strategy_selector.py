@@ -82,12 +82,40 @@ def v5_excluded_ids(conn: sqlite3.Connection, kinds: set[str], *, lookback: int 
             v = _volume_stability_score_from_quotes(qrows)
             if v is not None:
                 vstab[int(sid)] = v
-    out: set[int] = set()
-    for scores in (vol, vstab):
+    return _worst_frac(vol, vstab)
+
+
+def _worst_frac(*score_maps: dict) -> set:
+    """每个分数表各取最差 V5_EXCLUDE_FRAC,合并。"""
+    out: set = set()
+    for scores in score_maps:
         if scores:
             cut = sorted(scores.values())[int(len(scores) * V5_EXCLUDE_FRAC)]
-            out |= {sid for sid, v in scores.items() if v < cut}
+            out |= {k for k, v in scores.items() if v < cut}
     return out
+
+
+def backtest_excluded_codes(
+    quotes: dict, dates: list, di: int, codes, kinds: set[str], *, lookback: int = 20
+) -> set[str]:
+    """回测版 v5_excluded_ids:用回测内存行情,截至 dates[di](含)往前 lookback+5 根,口径同线上。"""
+    if not kinds:
+        return set()
+    window = dates[max(0, di - lookback - 4): di + 1][::-1]  # DESC
+    vol: dict[str, float] = {}
+    vstab: dict[str, float] = {}
+    for code in codes:
+        q = quotes.get(code) or {}
+        rows = [(d, q[d].get("close"), q[d].get("volume")) for d in window if d in q and q[d].get("close")]
+        if "vol" in kinds:
+            v = _low_volatility_score_from_quotes(rows)
+            if v is not None:
+                vol[code] = v
+        if "vstab" in kinds:
+            v = _volume_stability_score_from_quotes(rows)
+            if v is not None:
+                vstab[code] = v
+    return _worst_frac(vol, vstab)
 
 
 def _select_v5(

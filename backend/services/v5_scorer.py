@@ -109,6 +109,31 @@ def composite_tiers(tiers: dict[str, int | None], mode: str | None = None) -> di
     return out
 
 
+def recompute_composite(stored: float, breakdown: dict, veto: str | None, mode: str) -> float | None:
+    """按技术面用法 mode 重算一行已存的 composite_v5(回测用;线上打分走 calc 流程)。
+    权重用该行存的 effective_weights(当天市场状态,已按缺失维度归一,_weighted_base 会再归一);
+    否决:exclude → min(新, 25);discount → 新 × (原存分 / 原未折扣分);ok → 新。
+    该行若不是按 asis 打的分(breakdown 里 composite_tech_mode ≠ asis)且 mode 不同,返回 None(调用方保留原分)。"""
+    tiers = breakdown.get("tiers") or {}
+    old_mode = breakdown.get("composite_tech_mode") or "asis"
+    if old_mode == mode or not tiers:
+        return stored
+    if old_mode != "asis":
+        return None
+    w = breakdown.get("effective_weights") or None
+
+    def raw(t):
+        return max(0.0, _weighted_base(t, w) - _shortboard_penalty(t))
+
+    old_raw = raw(tiers)
+    new_raw = raw(composite_tiers(tiers, mode))
+    if veto == "exclude":
+        return min(new_raw, 25.0)
+    if veto == "discount":
+        return new_raw * (stored / old_raw) if old_raw > 0 else new_raw
+    return new_raw
+
+
 def _weighted_base(tiers: dict[str, int | None], weights: dict[str, float] | None = None) -> float:
     weights = weights or V5_WEIGHTS
     total = 0.0
@@ -946,6 +971,8 @@ def persist_v5_score(
         "market_regime": result.get("market_regime"),
         "market_beta": result.get("market_beta"),
         "capital_breakdown": result.get("capital_breakdown"),
+        # 技术面用法(AFR_V5_TECH_MODE);回测按开关重算历史分时据此判断该行原来怎么算的
+        "composite_tech_mode": result.get("composite_tech_mode", "asis"),
     }
     cols = {
         "quality_score": result.get("quality_score"),

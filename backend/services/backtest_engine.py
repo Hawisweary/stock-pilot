@@ -20,8 +20,9 @@ from services.trading_rules import (
 )
 from services.strategies.turtle import turtle_atr, turtle_should_exit
 from services.strategy_registry import effective_v5_strategy, normalize_strategy_id
-from services.strategy_selector import compute_backtest_day_scores, load_dividend_yield_snap
-from services.v5_score_query import load_score_snap_range, resolve_score_spec
+from services.strategy_selector import backtest_excluded_codes, compute_backtest_day_scores, load_dividend_yield_snap, v5_exclude_kinds
+from services.v5_score_query import load_composite_snap_mode, load_score_snap_range, resolve_score_spec
+from services.v5_scorer import v5_tech_mode
 
 
 def _arctic_backtest_quotes(start_str: str, end_str: str, extra_codes=()) -> Dict[str, Dict[str, dict]]:
@@ -184,6 +185,11 @@ def run_backtest(
     factor_factor_id: Optional[str] = None
     strategy_label = strategy
     score_spec = resolve_score_spec(score_strategy)
+    v5_switch: dict = {}  # 记录本次回测生效的 V5 开关(技术面用法 / 排除条件),写进结果
+    exclude_kinds = v5_exclude_kinds() if score_strategy == "composite" else set()
+    if exclude_kinds:
+        v5_switch["exclude"] = sorted(exclude_kinds)
+        v5_switch["excluded_per_rebalance"] = []
 
     if strategy == "factor_combination" or combination_id:
         from services.factor_combinations import get_combination, load_factor_score_snap
@@ -262,7 +268,14 @@ def run_backtest(
         conn.close()
         strategy_label = "双均线"
     elif score_spec:
-        score_snap = load_score_snap_range(conn, score_spec, start_str, end_str)
+        if score_strategy == "composite" and v5_tech_mode() != "asis":
+            # AFR_V5_TECH_MODE:历史综合分按同一技术面用法重算,和线上选股一致
+            score_snap, v5_switch["tech_mode_rows"] = load_composite_snap_mode(
+                conn, start_str, end_str, v5_tech_mode()
+            )
+            v5_switch["tech_mode"] = v5_tech_mode()
+        else:
+            score_snap = load_score_snap_range(conn, score_spec, start_str, end_str)
         strategy_label = "指数增强" if strategy == "index_enhance" else score_spec.label
         conn.close()
         if not score_snap:
@@ -524,6 +537,13 @@ def run_backtest(
                 top_n=top_n,
             )
 
+            if exclude_kinds:
+                # AFR_V5_EXCLUDE:同线上,当天股票池里高波动 / 量能乱各最差 20% 不选(截至信号日的行情)
+                bad = backtest_excluded_codes(
+                    quotes, dates, sig_di, list(_in_universe(sig_available, sig_dt)), exclude_kinds
+                )
+                v5_switch["excluded_per_rebalance"].append(len(bad))
+                day_scores = {c: v for c, v in day_scores.items() if c not in bad}
             ranked = sorted(day_scores.items(), key=lambda x: -x[1])
             selected = [c for c, _ in ranked[:top_n]]
 
@@ -678,6 +698,11 @@ def run_backtest(
         result["universe"] = universe
         if membership is not None:
             result["universe_periods"] = len([d for d in membership.periods if dates[0] <= d <= dates[-1]]) + 1
+        if v5_switch:
+            ex = v5_switch.pop("excluded_per_rebalance", None)
+            if ex is not None:
+                v5_switch["excluded_avg"] = round(sum(ex) / len(ex), 1) if ex else 0
+            result["v5_switch"] = v5_switch
     from services.beta_health import attach_meta
 
     return attach_meta(result)

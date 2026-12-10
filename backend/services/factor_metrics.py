@@ -11,16 +11,31 @@ def _norm_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
-def ic_ttest(ics: List[float]) -> dict:
-    """IC 序列均值 t 检验（双尾）。"""
+def ic_ttest(ics: List[float], forward_days: int = 1) -> dict:
+    """IC 序列均值 t 检验(双尾,正态近似)。
+    forward_days > 1 时相邻两天标签重叠,按天 t 高估约 √forward_days 倍(P16):
+    t 改用 Newey-West(Bartlett,滞后 forward_days−1),按天 t 另存 t_stat_naive 作对照;样本 < 10 不给 p。"""
     n = len(ics)
+    h = max(1, int(forward_days or 1))
     if n < 3:
         return {"p_value": None, "t_stat": None, "n": n, "significance": None}
     mean = sum(ics) / n
     var = sum((x - mean) ** 2 for x in ics) / (n - 1)
     std = math.sqrt(var) if var > 0 else 1e-9
     se = std / math.sqrt(n)
-    t_stat = mean / se if se > 0 else 0.0
+    t_naive = mean / se if se > 0 else 0.0
+    out = {"n": n, "n_eff": round(n / h, 1), "t_stat_naive": round(t_naive, 3)}
+    if h > 1:
+        from services.d2_eval import nw_t
+
+        t = nw_t(ics, h - 1) if n >= 10 else float("nan")
+        out["method"] = f"newey_west(lag={h - 1})"
+        if t != t:
+            return {**out, "p_value": None, "t_stat": None, "significance": None}
+        t_stat = t
+    else:
+        out["method"] = "naive"
+        t_stat = t_naive
     p_value = 2.0 * (1.0 - _norm_cdf(abs(t_stat)))
     sig = None
     if p_value < 0.01:
@@ -30,9 +45,9 @@ def ic_ttest(ics: List[float]) -> dict:
     elif p_value < 0.1:
         sig = "*"
     return {
+        **out,
         "p_value": round(p_value, 4),
         "t_stat": round(t_stat, 3),
-        "n": n,
         "significance": sig,
     }
 
@@ -219,7 +234,7 @@ def analyze_factor_metrics(
         }
 
     ics = [x["ic"] for x in ic_summary.get("ic_series", [])]
-    ttest = ic_ttest(ics)
+    ttest = ic_ttest(ics, forward_days)
     q_list = benjamini_hochberg_q([ttest.get("p_value")])
     ttest["fdr_q"] = q_list[0] if q_list else None
 

@@ -100,7 +100,8 @@ def get_data_quality_metrics(db_path: str = None) -> dict:
     }
 
 
-def get_migration_progress(db_path: str = None) -> dict:
+def get_migration_progress(db_path: str = None, include_ic: bool = True) -> dict:
+    """include_ic=False 时跳过 IC 稳定性复核(4 次因子 IC 分析,缓存空时上百秒);健康检查用。"""
     path = db_path or DB_PATH  # 只读副本 afr_read.db 已停用(P4),直接读主库(WAL 可并发读)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
@@ -154,13 +155,14 @@ def get_migration_progress(db_path: str = None) -> dict:
     conn.close()
 
     factor_pct = round(min(factor_days / FACTOR_HISTORY_TARGET, 1.0) * 100, 1)
-    ic_stable = False
-    try:
-        from services.ic_stability import is_ic_stable
+    ic_stable = None
+    if include_ic:
+        try:
+            from services.ic_stability import is_ic_stable
 
-        ic_stable = is_ic_stable()
-    except Exception:
-        ic_stable = score_days >= 20
+            ic_stable = is_ic_stable()
+        except Exception:
+            ic_stable = score_days >= 20
 
     manifest_path = os.path.join(DATA_DIR, "pilot_manifest.json")
     pilot = {"enabled": False, "stock_count": 0}

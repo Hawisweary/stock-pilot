@@ -356,6 +356,12 @@ function FactorsLabInner() {
                   </p>
                   {analysis.ic_significance && typeof analysis.ic_significance === "object" && (
                     <p>
+                      {(analysis.ic_significance as Record<string, unknown>).t_stat_naive != null && (
+                        <span className="text-muted-foreground">
+                          NW t={String((analysis.ic_significance as Record<string, unknown>).t_stat ?? "样本不足")}
+                          (按天 t={String((analysis.ic_significance as Record<string, unknown>).t_stat_naive)},有效样本 {String((analysis.ic_significance as Record<string, unknown>).n_eff)}) ·{" "}
+                        </span>
+                      )}
                       p={String((analysis.ic_significance as Record<string, unknown>).p_value ?? "-")}
                       {(analysis.ic_significance as Record<string, unknown>).significance
                         ? ` ${(analysis.ic_significance as Record<string, unknown>).significance}`
@@ -464,6 +470,12 @@ function FactorsLabInner() {
                     <button onClick={() => goBacktest(SCORE_TO_STRATEGY[k] || "composite")} className="text-primary">回测 →</button>
                   </div>
                   <p className="mt-1">IC {v.mean_ic} · IR {v.ir} · 正向率 {(v.ic_positive_ratio * 100).toFixed(0)}%</p>
+                  {v.significance && (
+                    <p className="text-muted-foreground">
+                      NW t {v.significance.nw_t ?? "样本不足"} · 有效样本 {v.significance.n_eff}
+                      {v.significance.significant ? " · 显著" : ""}(按天 IR 不代表显著)
+                    </p>
+                  )}
                 </CardContent>
               </Card>
             ))}

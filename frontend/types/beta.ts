@@ -98,6 +98,16 @@ export type FactorIcRow = {
   ic_positive_ratio: number;
   effectiveness: string;
   n_periods: number;
+  /** 重叠标签修正(P16):Newey-West t、有效样本数 */
+  significance?: {
+    nw_t: number | null;
+    nw_lag: number;
+    n_eff: number;
+    nonoverlap_t: number | null;
+    nonoverlap_n: number;
+    significant: boolean;
+    sample_ok: boolean;
+  };
 };
 
 export type IcHeatmap = {

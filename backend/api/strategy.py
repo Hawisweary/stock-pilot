@@ -9,7 +9,7 @@ from config import DB_PATH
 
 
 @router.get("/list")
-async def list_strategies(portfolio_only: bool = Query(False)):
+def list_strategies(portfolio_only: bool = Query(False)):
     """统一策略列表 — 回测 / 模拟盘下拉共用。"""
     from services.strategy_registry import list_strategies
 
@@ -55,7 +55,7 @@ def factor_ic_heatmap(period: int = Query(60)):
 
 
 @router.get("/rolling-backtest")
-async def rolling_backtest(
+def rolling_backtest(
     window: int = Query(60, description="窗口天数"),
     step: int = Query(20, description="步长天数"),
     top_n: int = Query(5, description="持仓数"),
@@ -79,7 +79,7 @@ async def rolling_backtest(
 
 
 @router.get("/sector-rotation-signals")
-async def sector_rotation_signals(
+def sector_rotation_signals(
     window_days: int = Query(5, ge=2, le=20),
     force: bool = Query(False, description="跳过行业轮动缓存"),
 ):

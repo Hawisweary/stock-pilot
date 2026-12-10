@@ -50,12 +50,45 @@ def get_rust_backtest_status() -> dict:
 # 曾导致全站请求超时、组合页空白。结果每日仅变一次。
 # 策略:stale-while-revalidate —— 缓存过期也先返回旧值,后台线程刷新,
 # 保证任何请求都不阻塞;仅首个请求(无任何缓存)会等待,已在启动时预热。
+import json
+import os
 import threading as _threading
+import time as _time
 
 _health_cache: dict = {"data": None, "ts": 0.0}
 _HEALTH_TTL = 600.0
 _refresh_lock = _threading.Lock()
 _refreshing = False
+
+
+def _cache_path() -> str:
+    from config import DATA_DIR
+
+    return os.path.join(DATA_DIR, "cache", "beta_health.json")
+
+
+def _store(result: dict) -> None:
+    """内存 + 文件。文件让 warm_cache 子进程算的结果后端也能用(内存缓存只在本进程)。"""
+    _health_cache["data"] = result
+    _health_cache["ts"] = _time.time()
+    try:
+        path = _cache_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _load_file() -> tuple[dict | None, float]:
+    try:
+        path = _cache_path()
+        with open(path, encoding="utf-8") as f:
+            return json.load(f), os.path.getmtime(path)
+    except (OSError, ValueError):
+        return None, 0.0
 
 
 def _refresh_health_async() -> None:
@@ -65,33 +98,37 @@ def _refresh_health_async() -> None:
             return
         _refreshing = True
     try:
-        import time as _t
-
-        result = _compute_beta_health()
-        _health_cache["data"] = result
-        _health_cache["ts"] = _t.time()
+        _store(_compute_beta_health())
     except Exception:
         pass
     finally:
         _refreshing = False
 
 
+def _kick_refresh() -> None:
+    _threading.Thread(target=_refresh_health_async, daemon=True).start()
+
+
+def cached_beta_health() -> dict | None:
+    """不阻塞:内存 → 文件;过期则后台刷新。都没有返回 None(并后台刷新)。"""
+    if _health_cache["data"] is None:
+        data, ts = _load_file()
+        if data is not None:
+            _health_cache["data"], _health_cache["ts"] = data, ts
+    data = _health_cache["data"]
+    if data is None or _time.time() - _health_cache["ts"] >= _HEALTH_TTL:
+        _kick_refresh()
+    return data
+
+
 def get_beta_health(force: bool = False) -> dict:
-    import time as _t
-
-    fresh = _health_cache["data"] is not None and _t.time() - _health_cache["ts"] < _HEALTH_TTL
-    if fresh and not force:
-        return _health_cache["data"]
-
-    if _health_cache["data"] is not None and not force:
-        # 有旧值:立即返回,后台刷新(绝不阻塞请求)
-        _threading.Thread(target=_refresh_health_async, daemon=True).start()
-        return _health_cache["data"]
-
+    if not force:
+        data = cached_beta_health()
+        if data is not None:
+            return data
     # 无任何缓存(首个请求/强制):同步计算一次
     result = _compute_beta_health()
-    _health_cache["data"] = result
-    _health_cache["ts"] = _t.time()
+    _store(result)
     return result
 
 
@@ -156,7 +193,7 @@ def _compute_beta_health() -> dict:
     from services.upgrade_monitor import get_data_quality_metrics, get_migration_progress
 
     dq = get_data_quality_metrics()
-    migration = get_migration_progress()
+    migration = get_migration_progress(include_ic=False)
     issues.extend(dq.get("alerts", []))
     if not migration["gates"]["factor_merge_ready"]:
         issues.append(
@@ -212,10 +249,18 @@ def _compute_beta_health() -> dict:
 
 
 def attach_meta(result: dict) -> dict:
-    """为 Beta API 响应附加 meta"""
+    """为 Beta API 响应附加 meta。绝不阻塞:只用缓存的健康检查(内存 / 文件),
+    没有缓存时只附数据截至日期并后台刷新(P13:回测等接口不再等 100 秒的健康检查)。"""
     if not isinstance(result, dict) or "error" in result:
         return result
-    health = get_beta_health()
+    health = cached_beta_health()
+    if health is None:
+        try:
+            as_of = latest_trading_date()
+        except Exception:
+            as_of = None
+        result["meta"] = {"data_as_of": as_of, "warnings": [], "health": "pending"}
+        return result
     result["meta"] = {
         "data_as_of": health.get("latest_score_date") or health.get("latest_quote_date"),
         "universe_size": health["universe_size"],

@@ -129,6 +129,43 @@ def load_score_snap_range(
     return score_snap
 
 
+def load_composite_snap_mode(
+    conn: sqlite3.Connection, start: str, end: str, mode: str
+) -> tuple[Dict[str, Dict[str, float]], dict]:
+    """composite_v5 历史按技术面用法 mode 重算(AFR_V5_TECH_MODE,回测和线上口径一致)。
+    返回 (snap, 统计{rows, recomputed, kept})。kept = 该行不是 asis 打的分、无法重算,保留原分。"""
+    from services.v5_scorer import recompute_composite
+
+    snap: Dict[str, Dict[str, float]] = {}
+    stats = {"rows": 0, "recomputed": 0, "kept": 0}
+    for r in conn.execute(
+        """SELECT s.code, cs.calc_date, cs.composite_v5, cs.veto_status, cs.v5_breakdown_json
+           FROM comprehensive_scores cs JOIN stocks s ON cs.stock_id = s.id
+           WHERE s.is_active = 1 AND cs.composite_v5 IS NOT NULL
+             AND cs.calc_date BETWEEN ? AND ?
+           ORDER BY cs.calc_date""",
+        (start, end),
+    ):
+        stored = float(r["composite_v5"])
+        val = stored
+        stats["rows"] += 1
+        try:
+            bd = json.loads(r["v5_breakdown_json"]) if r["v5_breakdown_json"] else None
+        except (TypeError, ValueError):
+            bd = None
+        if bd:
+            nv = recompute_composite(stored, bd, r["veto_status"], mode)
+            if nv is None:
+                stats["kept"] += 1
+            else:
+                val = nv
+                stats["recomputed"] += 1
+        else:
+            stats["kept"] += 1
+        snap.setdefault(r["code"], {})[r["calc_date"]] = float(val)
+    return snap, stats
+
+
 def fetch_latest_top_n(
     conn: sqlite3.Connection,
     spec: ScoreSpec,
