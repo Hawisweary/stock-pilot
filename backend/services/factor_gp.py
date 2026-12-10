@@ -188,7 +188,9 @@ def run_gp_search(
     if len(sel) < 20 or not test:
         return {"error": f"日期不够切段:挑选段 {len(sel)}、检验段 {len(test)}(共 {len(dates)} 个有前瞻收益的日子)"}
 
-    trials, sigs, sel_ic = [], {}, {}
+    # 不留每个候选的整块信号(750 天 × 5000 只 ≈ 30MB 一个,几十个就上 GB);只留挑选段 IC,前几名再算一次
+    trials, sel_ic = [], {}
+    sigs: Dict[str, pd.DataFrame] = {}
     for f in formulas:
         rec = {"formula": f}
         try:
@@ -200,7 +202,6 @@ def run_gp_search(
                 st = ic_stats(ic, forward_days)
                 rec.update({"sel_mean_ic": st["mean_ic"], "sel_nw_t": st["nw_t"], "sel_n_eff": st["n_eff"],
                             "direction": 1 if (st["mean_ic"] or 0) >= 0 else -1})
-                sigs[f] = sig
                 sel_ic[f] = ic
         except Exception as e:  # noqa: BLE001 —— 单个公式出错只记下,不影响其它
             rec["error"] = str(e)[:120]
@@ -222,6 +223,7 @@ def run_gp_search(
         picked.append(t)
     winners = []
     for rank, t in enumerate(picked, 1):
+        sigs[t["formula"]] = eval_panel(t["formula"], panel)
         sig = sigs[t["formula"]] * t["direction"]
         st = ic_stats(daily_rank_ic(sig.reindex(test), fwd.reindex(test)), forward_days)
         d = deflate(t["sel_nw_t"], sel_ts)

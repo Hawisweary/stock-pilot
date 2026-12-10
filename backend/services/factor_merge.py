@@ -58,7 +58,13 @@ def _write_merged(conn, factor_ids: List[str], weights: dict, name: str, formula
     """最新一天:每个因子截面 z-score 后按 Σ w·z / Σ|w|(只算有值的)合成,写 factor_values。"""
     from services.factor_oos import zscore_values
 
-    latest = conn.execute("SELECT MAX(date) FROM factor_values").fetchone()[0]
+    # 输入因子都有值的最新一天(以前取全表最大日期,别的因子多出一天就合成为空)
+    ph = ",".join("?" * len(factor_ids))
+    latest = conn.execute(
+        f"SELECT date FROM factor_values WHERE factor_id IN ({ph}) GROUP BY date "
+        "HAVING COUNT(DISTINCT factor_id)=? ORDER BY date DESC LIMIT 1", (*factor_ids, len(factor_ids)),
+    ).fetchone()
+    latest = latest[0] if latest else None
     if not latest:
         conn.close()
         return {"error": "无因子数据"}

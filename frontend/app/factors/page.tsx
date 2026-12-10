@@ -595,6 +595,7 @@ function FactorsLabInner() {
                   <th className="text-left p-1">因子</th><th className="text-left p-1">公式</th>
                   <th className="text-right p-1">挑选段 NW t</th><th className="text-right p-1">检验段 IC</th>
                   <th className="text-right p-1">检验段 NW t</th><th className="text-right p-1">有效样本</th><th className="text-left p-1">结论</th>
+                  <th className="text-left p-1">历史值(可回测)</th>
                 </tr></thead>
                 <tbody>
                   {gpWinners.map((w, i) => (
@@ -610,9 +611,17 @@ function FactorsLabInner() {
                           <td className="p-1">
                             {w.test_significant_bonferroni ? "检验段显著(过多重检验)" : w.test_significant ? "检验段显著(未过多重检验)" : "检验段不显著"}
                           </td>
+                          <td className="p-1 text-muted-foreground">
+                            {(() => {
+                              const h = w.history as { rows?: number; start?: string; end?: string; error?: string } | undefined;
+                              if (!h) return w.test_significant ? "未补" : "只有最新一天(检验段不显著不补)";
+                              if (h.error) return `补历史失败:${h.error}`;
+                              return `${h.rows} 行,${h.start}~${h.end}(检验段起,样本外)`;
+                            })()}
+                          </td>
                         </>
                       ) : (
-                        <td className="p-1 text-muted-foreground" colSpan={5}>旧记录(样本内 IC {String(w.mean_ic)},不可信)</td>
+                        <td className="p-1 text-muted-foreground" colSpan={6}>旧记录(样本内 IC {String(w.mean_ic)},不可信)</td>
                       )}
                     </tr>
                   ))}

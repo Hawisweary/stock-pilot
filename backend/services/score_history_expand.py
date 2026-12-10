@@ -10,11 +10,14 @@ from services.factor_factory import _backfill_score_factors, _upsert_factor
 
 
 def _forward_fill_score_factors(conn: sqlite3.Connection, trade_dates: list[str]) -> int:
-    """按交易日 forward-fill F001-F008（来自 factor_scores as-of）"""
+    """按交易日 forward-fill F002 / F008(来自 factor_scores as-of)。
+
+    以前还把 factor_scores.momentum_score(因子引擎的"基本面动量")写进 F003(技术面分)、
+    factor_scores.composite_score(基本面因子综合)写进 F001(综合分),概念不同;下面的回填又拿 F003
+    当技术分 —— 开发机 41.8 万行技术分里 11.2 万行其实是基本面动量,F001 有 12.6 万行是因子引擎综合
+    (12/9 查明,scripts/check_tech_fallback.py)。这两项去掉;已写进库的旧值另行处理。"""
     fid_map = [
-        ("composite_score", "F001"),
         ("profitability_score", "F002"),
-        ("momentum_score", "F003"),
         ("value_score", "F008"),
     ]
     col_names = [c for c, _ in fid_map]

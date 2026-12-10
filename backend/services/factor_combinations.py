@@ -126,7 +126,8 @@ def materialize_combination(
 
     FWD = 20
     try:
-        panels, fwd = factor_panels(factor_ids, FWD)
+        # 只取够用的历史:主机 factor_tech 从 2015 年起,不限的话每个因子上千万行在 Python 里循环
+        panels, fwd = factor_panels(factor_ids, FWD, max_dates=max(750, len(_all_dates) + 60))
     except Exception as e:  # noqa: BLE001 —— 固定权重时 IC 只是附带评估,读不到不影响回填
         if dynamic:
             if own:
@@ -169,7 +170,9 @@ def materialize_combination(
     skipped = 0
     first_weighted = None
     writes = 0
-    for dt in dates:
+    for di, dt in enumerate(dates):
+        if own and di and di % 20 == 0:
+            conn.commit()  # 分批提交:回填几百天 × 几千只时不长时间占着写锁(会挡住夜间任务)
         if dynamic:
             row = wf.loc[dt] if dt in wf.index else None
             if row is None or row.isna().any():

@@ -18,7 +18,8 @@ as-of 写进 F003;F003 又是 factor_factory 从 comprehensive_scores.technical_
 - 当天的技术分析缓存 as-of(created_at 早于评分日零点的最近一条),按来源 规则 / LLM 分
 - factor_scores.momentum_score as-of(calc_date ≤ 评分日)
 - 都不相等:应是当天正常算出的技术分(规则引擎 / 重算)
-另报:当天有没有 F003、补来的缓存比评分日早多少天。
+另报:当天有没有 F003、补来的缓存比评分日早多少天;F001(综合分)里有多少等于 factor_scores.composite_score
+(同一个前填把基本面因子综合写进了 F001)。12/9 起前填不再写 F001 / F003,已写进库的旧值看本脚本结果再定。
 据此再决定:去掉缓存补分、去掉 momentum → F003 的前填,还是保持现状。
 """
 from __future__ import annotations
@@ -111,6 +112,34 @@ def analyze(conn, since: str | None = None) -> dict:
     }
 
 
+def analyze_f001(conn, since: str | None = None) -> dict:
+    """F001(综合分)里有多少其实是 factor_scores.composite_score(基本面因子综合,前填写进来的)。"""
+    q = "SELECT stock_id, date AS calc_date, value FROM factor_values WHERE factor_id='F001' AND value IS NOT NULL"
+    f1 = pd.read_sql_query(q + (" AND date >= ?" if since else ""), conn, params=[since] if since else [])
+    if f1.empty:
+        return {"rows": 0}
+    cs = pd.read_sql_query("SELECT stock_id, calc_date, composite_score, composite_v5 FROM comprehensive_scores", conn)
+    fs = pd.read_sql_query("SELECT stock_id, calc_date AS fs_date, composite_score AS fs_comp FROM factor_scores "
+                           "WHERE composite_score IS NOT NULL", conn)
+    m = f1.merge(cs, on=["stock_id", "calc_date"], how="left")
+    m["ts"] = pd.to_datetime(m["calc_date"])
+    if not fs.empty:
+        fs["fts"] = pd.to_datetime(fs["fs_date"])
+        m = pd.merge_asof(m.sort_values("ts"), fs.sort_values("fts")[["stock_id", "fts", "fs_comp"]],
+                          left_on="ts", right_on="fts", by="stock_id", direction="backward")
+    else:
+        m["fs_comp"] = float("nan")
+
+    def eq(col):
+        return (m["value"] - m[col]).abs() < 0.01
+
+    fs_only = eq("fs_comp") & ~eq("composite_score") & ~eq("composite_v5")
+    return {"rows": int(len(m)), "eq_composite_score": int(eq("composite_score").sum()),
+            "eq_composite_v5": int(eq("composite_v5").sum()), "eq_factor_engine_only": int(fs_only.sum()),
+            "factor_engine_dates": f"{m.loc[fs_only, 'calc_date'].min()}~{m.loc[fs_only, 'calc_date'].max()}"
+            if fs_only.any() else None}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--since", help="只看这天及以后的评分(YYYY-MM-DD)")
@@ -134,6 +163,12 @@ def main() -> None:
     for k, d in sorted(r["match"].items(), key=lambda kv: -kv[1]["rows"]):
         print(f"    {k}:{d['rows']} 行,{d['dates']}(其中当天有 F003 {d['with_f003']})")
     print(f"  缓存表各来源行数:{r['cache_rows_by_engine']}")
+    conn = connect_db(ro=True)
+    try:
+        f = analyze_f001(conn, a.since)
+    finally:
+        conn.close()
+    print(f"F001(综合分)来源:{f}")
 
 
 if __name__ == "__main__":

@@ -302,6 +302,10 @@ def apply(db_path: str, p: dict, *, tag: str | None = None, lib=None, recompute:
             if not is_builtin_id(out):  # 内置段的输出编号不动它的值(那是内置因子的),重算时换新编号
                 conn.execute(f"INSERT INTO {bak_vals} SELECT * FROM factor_values WHERE factor_id=?", (out,))
                 touched[out] = {"mode": "all"}
+            elif out in BUILTIN:  # 撞号的组合输出:登记改回内置名字(重算后组合用新的 F900+ 编号)
+                name, cat, formula = BUILTIN[out]
+                conn.execute("UPDATE factor_registry SET name=?, category=?, formula=? WHERE factor_id=?",
+                             (name, cat, formula, out))
         res["backup_rows"] = conn.execute(f"SELECT COUNT(*) FROM {bak_vals}").fetchone()[0]
         conn.commit()
     except BaseException:
