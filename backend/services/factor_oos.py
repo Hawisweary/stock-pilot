@@ -116,24 +116,148 @@ def combine(panels: Dict[str, pd.DataFrame], weights: Dict[str, float]) -> pd.Da
     return num / den.replace(0, np.nan)
 
 
-def factor_panels(factor_ids: List[str], forward_days: int, max_dates: Optional[int] = None
-                  ) -> Tuple[Dict[str, pd.DataFrame], pd.DataFrame]:
-    """因子值面板 {fid: 日期 × 代码} + 前瞻收益面板,来自 ic_engine.build_factor_cross_sections(同 IC 分析口径)。"""
-    from services.ic_engine import build_factor_cross_sections
+RESEARCH_DATES = 750  # 研究用途(合成定权、因子组合逐日定权)默认取最近 750 个有标签的日期
 
+
+def _lifecycle_map(db_path: str) -> Dict[str, Tuple[str, str]]:
+    """代码 → (上市日, 退市日),空串表示没有;只读,规则同 stock_lifecycle.sync_lifecycle_from_stocks
+    (上市日取 stocks.list_date,停用股票的退市日取最后一个行情日,都没有时用 stock_lifecycle 表里已有的)。"""
+    from db_util import connect_db
+
+    conn = connect_db(ro=True, path=db_path)
+    try:
+        have_lc = conn.execute("SELECT 1 FROM sqlite_master WHERE name='stock_lifecycle'").fetchone()
+        old = {int(i): (a, b) for i, a, b in conn.execute(
+            "SELECT stock_id, list_date, delist_date FROM stock_lifecycle")} if have_lc else {}
+        rows = conn.execute(
+            """SELECT s.id, s.code, s.list_date, s.is_active,
+                      (SELECT MAX(trade_date) FROM stock_daily_quotes q WHERE q.stock_id = s.id)
+               FROM stocks s""").fetchall()
+    finally:
+        conn.close()
+    out: Dict[str, Tuple[str, str]] = {}
+    for sid, code, list_date, active, last_q in rows:
+        if not code:
+            continue
+        lo = (list_date or "").strip() or (old.get(sid, (None, None))[0] or "")
+        hi = (last_q if (not active and last_q) else None) or (old.get(sid, (None, None))[1] or "")
+        out[str(code)[:6]] = (lo, hi)
+    return out
+
+
+def _lifecycle_mask(dates: pd.Index, codes: pd.Index, lc: Dict[str, Tuple[str, str]]) -> pd.DataFrame:
+    """日期 × 代码:当天已上市且未退市(同 stock_lifecycle.is_alive;没有记录的算活着)。"""
+    lo = np.array([lc.get(c, ("", ""))[0] for c in codes], dtype=object)
+    hi = np.array([lc.get(c, ("", ""))[1] for c in codes], dtype=object)
+    d = np.asarray(dates, dtype=object)[:, None]
+    ok = ((lo == "") | (d >= lo)) & ((hi == "") | (d <= hi))
+    return pd.DataFrame(ok, index=dates, columns=codes)
+
+
+def _factor_frame(fid: str, span_days: Optional[int], db_path: str) -> pd.DataFrame:
+    """一个因子 → 日期('YYYY-MM-DD')× 代码(6 位),取该因子最后一天往前 span_days 个自然日(None = 全部);
+    技术因子开了 AFR_FACTOR_ENGINE=arctic 时读 ArcticDB factor_tech。"""
+    from db_util import connect_db
+    from services import factor_tech
+
+    conn = connect_db(ro=True, path=db_path)
+    try:
+        codes = {str(c)[:6] for (c,) in conn.execute("SELECT code FROM stocks") if c}
+        if factor_tech.use_factor_tech() and factor_tech.covers(fid):
+            from services import arctic_store as st
+
+            lib = st.get_library(st.LIB_CN, create=False)
+            last = st.last_date(factor_tech.FACTOR_TECH, lib)
+            if last is None:
+                return pd.DataFrame()
+            first = last - pd.Timedelta(days=span_days) if span_days else None
+            s = st.read_panel(factor_tech.FACTOR_TECH, first, last, columns=[fid], lib=lib)[fid].dropna()
+            df = s.reset_index()
+            df.columns = ["date", "code", "value"]
+            df["date"] = df["date"].dt.strftime("%Y-%m-%d")
+            df["code"] = df["code"].astype(str).str[:6]
+        else:
+            last = conn.execute("SELECT MAX(date) FROM factor_values WHERE factor_id = ?", (fid,)).fetchone()[0]
+            if last is None:
+                return pd.DataFrame()
+            start = (pd.Timestamp(last) - pd.Timedelta(days=span_days)).strftime("%Y-%m-%d") if span_days else ""
+            df = pd.read_sql_query(
+                """SELECT fv.date AS date, s.code AS code, fv.value AS value
+                   FROM factor_values fv JOIN stocks s ON fv.stock_id = s.id
+                   WHERE fv.factor_id = ? AND fv.value IS NOT NULL AND fv.date >= ?""",
+                conn, params=(fid, start))
+            df["code"] = df["code"].astype(str).str[:6]
+    finally:
+        conn.close()
+    df = df[df["code"].isin(codes)]
+    if df.empty:
+        return pd.DataFrame()
+    return df.groupby(["date", "code"])["value"].last().astype(float).unstack("code").sort_index()
+
+
+def _forward_frame(forward_days: int, lag: int, start: str, db_path: str) -> pd.DataFrame:
+    """日期 × 代码的未来收益(%):t+lag 收盘买、持有 forward_days 个交易日(同 ic_engine 前瞻收益口径)。"""
+    from db_util import connect_db
+    from services.research_quotes import use_arctic
+
+    if use_arctic():
+        from services.research_quotes import arctic_quotes, stock_codes
+
+        q = arctic_quotes(start=start, columns=("close",), codes=stock_codes(active_only=False, db_path=db_path))
+        q = q.rename(columns={"close": "px"})[["code", "trade_date", "px"]]
+    else:
+        conn = connect_db(ro=True, path=db_path)
+        try:
+            q = pd.read_sql_query(
+                """SELECT s.code AS code, q.trade_date AS trade_date, COALESCE(q.adj_close, q.close) AS px
+                   FROM stock_daily_quotes q JOIN stocks s ON q.stock_id = s.id
+                   WHERE COALESCE(q.adj_close, q.close) IS NOT NULL AND COALESCE(q.is_suspended, 0) = 0
+                     AND q.trade_date >= ?""",
+                conn, params=(start,))
+        finally:
+            conn.close()
+        q["code"] = q["code"].astype(str).str[:6]
+    q = q[q["px"].notna()].sort_values(["code", "trade_date"])
+    g = q.groupby("code", sort=False)["px"]
+    entry = g.shift(-lag) if lag else q["px"]
+    fwd = g.shift(-(lag + forward_days))
+    q = q.assign(r=((fwd / entry - 1) * 100).round(4))
+    q = q[q["r"].notna() & (entry > 0)]
+    return q.groupby(["trade_date", "code"])["r"].last().unstack("code").sort_index()
+
+
+def factor_panels(factor_ids: List[str], forward_days: int, max_dates: Optional[int] = RESEARCH_DATES,
+                  db_path: Optional[str] = None) -> Tuple[Dict[str, pd.DataFrame], pd.DataFrame]:
+    """因子值面板 {fid: 日期 × 代码} + 前瞻收益面板(同 IC 分析口径:当天活着、有未来收益、当天 ≥5 只)。
+
+    每个因子取最近 max_dates 个有标签的日期(None = 全部)。整块读成 DataFrame(以前逐行建字典,
+    主机 4 个因子 × 800 天要 5 GB);ArcticDB factor_tech 按需要的长度读,不受 AFR_FACTOR_HISTORY_DAYS(页面 IC 用)限制。"""
+    import config
+
+    db_path = db_path or config.DB_PATH
+    lag = entry_lag()
+    span = int((max_dates + forward_days + lag + 15) * 1.6) + 30 if max_dates else None
+    frames = {fid: _factor_frame(fid, span, db_path) for fid in factor_ids}
+    starts = [f.index[0] for f in frames.values() if not f.empty]
+    fwd_all = _forward_frame(forward_days, lag, min(starts), db_path) if starts else pd.DataFrame()
+    lc = _lifecycle_map(db_path) if starts else {}
     panels: Dict[str, pd.DataFrame] = {}
-    rets: Dict[str, Dict[str, float]] = {}
+    used: set = set()
     for fid in factor_ids:
-        sections, _ = build_factor_cross_sections(fid, forward_days=forward_days, max_dates=max_dates)
-        vals: Dict[str, Dict[str, float]] = {}
-        for sec in sections:
-            dv = vals.setdefault(sec["date"], {})
-            dr = rets.setdefault(sec["date"], {})
-            for p in sec["pairs"]:
-                dv[p["code"]] = p["factor"]
-                dr[p["code"]] = p["ret"]
-        panels[fid] = pd.DataFrame.from_dict(vals, orient="index").sort_index()
-    fwd = pd.DataFrame.from_dict(rets, orient="index").sort_index()
+        f = frames.pop(fid)
+        if f.empty or fwd_all.empty:
+            panels[fid] = pd.DataFrame()
+            continue
+        r = fwd_all.reindex(index=f.index, columns=f.columns)
+        alive = _lifecycle_mask(f.index, f.columns, lc)
+        f = f.where(r.notna() & alive)
+        f = f[f.notna().sum(axis=1) >= 5]
+        if max_dates and len(f) > max_dates:
+            f = f.iloc[-max_dates:]
+        f = f.dropna(axis=1, how="all")
+        panels[fid] = f
+        used |= set(f.index)
+    fwd = fwd_all.reindex(sorted(used))
     return panels, fwd
 
 

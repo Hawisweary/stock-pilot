@@ -115,7 +115,7 @@ def materialize_combination(
     dynamic = method in ("ic_ir", "rolling_optimal")
     wmap = {} if dynamic else _resolve_weights(factor_ids, method, weights)
 
-    # 先做只读的部分(读因子面板、算 IC、逐日权重):build_factor_cross_sections 自己开连接,要在本连接写之前
+    # 先做只读的部分(读因子面板、算 IC、逐日权重):factor_panels 自己开连接,要在本连接写之前
     ph = ",".join("?" * len(factor_ids))
     _all_dates = [r[0] for r in conn.execute(
         f"SELECT DISTINCT date FROM factor_values WHERE factor_id IN ({ph})", tuple(factor_ids))]
@@ -126,7 +126,7 @@ def materialize_combination(
 
     FWD = 20
     try:
-        # 只取够用的历史:主机 factor_tech 从 2015 年起,不限的话每个因子上千万行在 Python 里循环
+        # 定权重用的 IC 历史比要回填的日子长(主机 factor_tech 从 2015 年起;至少 750 个有标签的日期)
         panels, fwd = factor_panels(factor_ids, FWD, max_dates=max(750, len(_all_dates) + 60))
     except Exception as e:  # noqa: BLE001 —— 固定权重时 IC 只是附带评估,读不到不影响回填
         if dynamic:
