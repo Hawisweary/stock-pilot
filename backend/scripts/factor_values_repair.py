@@ -165,6 +165,49 @@ def parse_targets(spec: str, found: dict) -> list[tuple[str, str]]:
     return sorted(set(out))
 
 
+def guard(targets: list[tuple[str, str]], *, allow: Optional[set] = None, pin: Optional[dict] = None,
+          max_total: Optional[int] = None, max_per_factor: Optional[int] = None) -> list[str]:
+    """写库前的停止条件:任何一条不满足就返回原因(非空就不写)。pin = {因子: {只允许的日子}}。"""
+    why = []
+    per: dict[str, int] = {}
+    for f, d in targets:
+        per[f] = per.get(f, 0) + 1
+        if allow is not None and f not in allow:
+            why.append(f"{f} 不在允许替换的因子里")
+        if pin and f in pin and d not in pin[f]:
+            why.append(f"{f} 只允许换 {sorted(pin[f])},出现了 {d}")
+    if max_total is not None and len(targets) > max_total:
+        why.append(f"坏日子合计 {len(targets)} > {max_total}")
+    if max_per_factor is not None:
+        why += [f"{f} 有 {n} 天 > {max_per_factor}" for f, n in per.items() if n > max_per_factor]
+    return sorted(set(why))
+
+
+def merge_gate(conn, targets: list[tuple[str, str]], gates: list[tuple[str, str]]) -> tuple[list, list]:
+    """gates 里的 (因子, 日子) 只有确认是撞号合成写进去的(≥ MATCH_FRAC 股票吻合)才换,否则从 targets 去掉。"""
+    from scripts.factor_collision_cleanup import MATCH_FRAC
+
+    keep, notes = list(targets), []
+    for f, d in gates:
+        if (f, d) not in keep:
+            continue
+        r = merge_check(conn, f, d)
+        ok = (r.get("match_frac") or 0) >= MATCH_FRAC
+        notes.append({**r, "gate": "换" if ok else "不换(对不上合成值)"})
+        if not ok:
+            keep.remove((f, d))
+    return keep, notes
+
+
+def _pairs(spec: Optional[str]) -> list[tuple[str, str]]:
+    out = []
+    for part in (spec or "").split(","):
+        f, _, d = part.strip().partition(":")
+        if f and d:
+            out.append((f, d))
+    return out
+
+
 def apply(db_path: str, targets: list[tuple[str, str]], tech: dict, *, tag: Optional[str] = None) -> dict:
     tag = tag or datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
     bv, bw = BAK_VALUES.format(tag), BAK_WIDE.format(tag)
@@ -258,6 +301,11 @@ def main(argv=None, loader: Callable = arctic_loader) -> int:
     ap.add_argument("--merge-check", default=None, help="只读诊断,如 F016:2026-12-08")
     ap.add_argument("--apply", default=None, help="bad = 预览里的坏日子;或 F016:2026-12-08,…")
     ap.add_argument("--restore", default=None, help="备份表日期后缀,如 20261211")
+    ap.add_argument("--allow", default=None, help="只允许替换这些因子(逗号分隔),出现别的就不写")
+    ap.add_argument("--pin", default=None, help="F016:2026-12-08 = 这个因子只允许换这些日子,出现别的就不写")
+    ap.add_argument("--merge-gate", default=None, help="F016:2026-12-08 = 确认是撞号合成写进去的才换,否则跳过这一天")
+    ap.add_argument("--max-total", type=int, default=None)
+    ap.add_argument("--max-per-factor", type=int, default=None)
     a = ap.parse_args(argv)
 
     if a.restore:
@@ -293,6 +341,23 @@ def main(argv=None, loader: Callable = arctic_loader) -> int:
         print("预览:未写库(加 --apply bad 或 --apply F016:2026-12-08 才写)")
         return 0
     targets = parse_targets(a.apply, found)
+    if a.merge_gate:
+        conn = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True, timeout=30)
+        try:
+            targets, notes = merge_gate(conn, targets, _pairs(a.merge_gate))
+        finally:
+            conn.close()
+        for n in notes:
+            print(json.dumps(n, ensure_ascii=False))
+    pin: dict = {}
+    for f, d in _pairs(a.pin):
+        pin.setdefault(f, set()).add(d)
+    why = guard(targets, allow=set(a.allow.split(",")) if a.allow else None, pin=pin or None,
+                max_total=a.max_total, max_per_factor=a.max_per_factor)
+    if why:
+        print(json.dumps({"停止": why}, ensure_ascii=False))
+        print("停止条件不满足,未写库")
+        return 2
     if not targets:
         print("没有要替换的日子,未写库")
         return 0

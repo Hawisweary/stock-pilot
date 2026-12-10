@@ -108,3 +108,23 @@ def test_main_preview_writes_nothing(tmp_path, capsys):
     out = capsys.readouterr().out
     assert '"坏日子合计": 1' in out and "预览:未写库" in out
     assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%bak%'").fetchone()[0] == 0
+
+
+def test_guard_stop_conditions():
+    from scripts.factor_values_repair import guard
+    t = [("F024", "2026-10-13"), ("F024", "2026-10-15"), ("F016", "2026-12-08")]
+    assert guard(t, allow={"F024", "F016"}, pin={"F016": {"2026-12-08"}}, max_total=3, max_per_factor=2) == []
+    assert guard(t, allow={"F024"}) == ["F016 不在允许替换的因子里"]
+    assert guard(t + [("F016", "2026-12-07")], pin={"F016": {"2026-12-08"}})[0].startswith("F016 只允许换")
+    assert guard(t, max_total=2) == ["坏日子合计 3 > 2"]
+    assert guard(t, max_per_factor=1) == ["F024 有 2 天 > 1"]
+
+
+def test_merge_gate_drops_unconfirmed(monkeypatch):
+    import scripts.factor_values_repair as m
+    monkeypatch.setattr(m, "merge_check", lambda c, f, d: {"factor_id": f, "date": d, "match_frac": 0.5})
+    keep, notes = m.merge_gate(None, [("F016", "2026-12-08"), ("F024", "2026-10-13")], [("F016", "2026-12-08")])
+    assert keep == [("F024", "2026-10-13")] and notes[0]["gate"].startswith("不换")
+    monkeypatch.setattr(m, "merge_check", lambda c, f, d: {"match_frac": 0.97})
+    keep, _ = m.merge_gate(None, [("F016", "2026-12-08")], [("F016", "2026-12-08")])
+    assert keep == [("F016", "2026-12-08")]
