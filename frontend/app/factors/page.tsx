@@ -257,7 +257,15 @@ function FactorsLabInner() {
         materialize: true,
       });
       if (r.error) throw new Error(String(r.error));
-      toast.success(`方案 #${r.id} → ${r.output_factor_id || (r.materialize as Record<string, unknown>)?.output_factor_id}`);
+      const m = (r.materialize || {}) as { output_factor_id?: string; weights_mode?: string;
+        history_ic?: { mean_ic: number | null; nw_t: number | null; n_eff: number } | null;
+        walk_forward?: { first_weighted_date?: string } };
+      const hic = m.history_ic;
+      toast.success(
+        `方案 #${r.id} → ${r.output_factor_id || m.output_factor_id}`
+        + (m.weights_mode === "walk_forward" ? ` · 逐日滚动定权(${m.walk_forward?.first_weighted_date ?? "-"} 起有值)` : "")
+        + (hic ? ` · 历史 IC ${hic.mean_ic} / NW t ${hic.nw_t ?? "-"}(有效样本 ${hic.n_eff})` : ""),
+      );
       api.factorCombinationsList().then((d) => setCombinations(d.combinations || []));
       api.factorsList().then((d) => setFactors(d.factors || []));
     } catch (e) { toast.error(e instanceof Error ? e.message : "保存失败"); }

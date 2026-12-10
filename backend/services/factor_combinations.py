@@ -87,7 +87,12 @@ def materialize_combination(
     combination_id: int,
     conn: Optional[sqlite3.Connection] = None,
 ) -> dict:
-    """按方案权重回填 factor_values 历史 + 注册 output_factor_id。"""
+    """按方案权重回填 factor_values 历史 + 注册 output_factor_id。
+
+    equal / custom:固定权重(不从数据里估)。ic_ir / rolling_optimal:逐日滚动定权、无前视(12/9)——
+    每天的权重只用那天之前标签已实现的 IC(factor_oos.walk_forward_weights),历史不够的日子不写值。
+    以前用最近 60 / 30 期的 IC 定一套权重回填全部历史,回测这个组合等于提前知道了权重(前视)。
+    回填后在整段历史上算合成因子的 Rank IC / NW t —— 滚动定权时这就是样本外结果。"""
     own = conn is None
     if own:
         conn = sqlite3.connect(DB_PATH)
@@ -107,9 +112,31 @@ def materialize_combination(
     factor_ids: List[str] = json.loads(combo["factor_ids_json"])
     method = combo["weight_method"]
     weights = json.loads(combo["weights_json"]) if combo.get("weights_json") else None
-    info: dict = {}
-    wmap = _resolve_weights(factor_ids, method, weights, info)
+    dynamic = method in ("ic_ir", "rolling_optimal")
+    wmap = {} if dynamic else _resolve_weights(factor_ids, method, weights)
 
+    # 先做只读的部分(读因子面板、算 IC、逐日权重):build_factor_cross_sections 自己开连接,要在本连接写之前
+    ph = ",".join("?" * len(factor_ids))
+    _all_dates = [r[0] for r in conn.execute(
+        f"SELECT DISTINCT date FROM factor_values WHERE factor_id IN ({ph})", tuple(factor_ids))]
+    from services.factor_oos import (daily_rank_ic, entry_lag, factor_panels, ic_stats,
+                                     walk_forward_weights, zscore_values)
+
+    import pandas as pd
+
+    FWD = 20
+    try:
+        panels, fwd = factor_panels(factor_ids, FWD)
+    except Exception as e:  # noqa: BLE001 —— 固定权重时 IC 只是附带评估,读不到不影响回填
+        if dynamic:
+            if own:
+                conn.close()
+            return {"error": f"读因子 IC 失败,无法逐日定权:{str(e)[:120]}"}
+        panels, fwd = {}, pd.DataFrame()
+    wf = None
+    if dynamic:
+        ic_by = {f: daily_rank_ic(panels[f], fwd) for f in factor_ids}
+        wf = walk_forward_weights(ic_by, set(_all_dates) | set(fwd.index), method, FWD)
     out_id = combo.get("output_factor_id")
     if not out_id:
         out_id = _allocate_factor_id(conn)
@@ -132,11 +159,20 @@ def materialize_combination(
         ).fetchall()
     ]
 
-    from services.factor_oos import zscore_values
-
-    wsum = sum(abs(wmap[f]) for f in factor_ids) or 1.0
+    code_of = {sid: code for sid, code in conn.execute("SELECT id, code FROM stocks")}
+    comp: dict = {}
+    skipped = 0
+    first_weighted = None
     writes = 0
     for dt in dates:
+        if dynamic:
+            row = wf.loc[dt] if dt in wf.index else None
+            if row is None or row.isna().any():
+                skipped += 1
+                continue
+            wmap = {f: float(row[f]) for f in factor_ids}
+            first_weighted = first_weighted or dt
+        wsum = sum(abs(wmap[f]) for f in factor_ids) or 1.0
         # 每个因子当天截面 z-score 后再加权(以前直接加原始值,量纲大的因子主导)
         day: dict = {f: {} for f in factor_ids}
         for sid, fid, v in conn.execute(
@@ -150,20 +186,31 @@ def materialize_combination(
             merged = sum(z[f][sid] * wmap[f] for f in factor_ids) / wsum
             _upsert_factor(conn, sid, dt, out_id, merged)
             writes += 1
+            if sid in code_of:
+                comp.setdefault(dt, {})[code_of[sid]] = merged
+
+    oos = None
+    if comp and not fwd.empty:
+        oos = ic_stats(daily_rank_ic(pd.DataFrame.from_dict(comp, orient="index").sort_index(), fwd), FWD)
 
     formula = {
         "combination_id": combination_id,
         "method": method,
         "inputs": factor_ids,
         "weights": wmap,
-        "materialized_dates": len(dates),
+        "materialized_dates": len(dates) - skipped,
         "standardize": "cross_section_zscore",
+        "weights_mode": "walk_forward" if dynamic else "fixed",
+        # 回填历史上的合成因子 Rank IC(20 日);walk_forward 时是样本外,fixed 的 custom 权重若是看过数据定的则不算
+        "history_ic": oos,
     }
-    oos = info.get("oos") or {}
-    if oos.get("fit_end"):
-        # 权重用 fit_end 之前的数据定:回填到 fit_end 及以前的历史值是样本内的,回测这段要打折看
-        formula["weights_fit_end"] = oos["fit_end"]
-        formula["oos_test"] = oos.get("test")
+    if dynamic:
+        formula["walk_forward"] = {
+            "window": "expanding(min 20)" if method == "ic_ir" else "rolling 30",
+            "label_gap_days": FWD + entry_lag(),
+            "first_weighted_date": first_weighted,
+            "skipped_dates_no_history": skipped,
+        }
     conn.execute(
         "UPDATE factor_registry SET formula=? WHERE factor_id=?",
         (json.dumps(formula, ensure_ascii=False), out_id),
@@ -179,10 +226,11 @@ def materialize_combination(
         "combination_id": combination_id,
         "output_factor_id": out_id,
         "materialized_cells": writes,
-        "dates": len(dates),
+        "dates": len(dates) - skipped,
         "weights": wmap,
-        "weights_fit_end": formula.get("weights_fit_end"),
-        "oos_test": formula.get("oos_test"),
+        "weights_mode": formula["weights_mode"],
+        "walk_forward": formula.get("walk_forward"),
+        "history_ic": oos,
     }
 
 
@@ -202,7 +250,9 @@ def create_combination(
 
     ensure_tables()
     conn = sqlite3.connect(DB_PATH)
-    wmap = _resolve_weights(factor_ids, weight_method, weights)
+    # ic_ir / rolling_optimal 要回填时逐日定权(materialize 里算),这里不再先算一遍
+    dynamic = weight_method in ("ic_ir", "rolling_optimal")
+    wmap = {} if (dynamic and materialize) else _resolve_weights(factor_ids, weight_method, weights)
     conn.execute(
         """INSERT INTO factor_combinations
            (name, factor_ids_json, weight_method, weights_json, formula_json)

@@ -179,3 +179,25 @@ def ic_ir_weights_oos(factor_ids: List[str], forward_days: int = 20, test_frac: 
         out["test"] = None
         out["test_note"] = "日期不够切出检验段"
     return out
+
+
+def walk_forward_weights(ic_by_factor: Dict[str, pd.Series], calendar: Iterable, method: str,
+                         forward_days: int = 20, lag: Optional[int] = None,
+                         min_obs: int = 20, window: int = 30) -> pd.DataFrame:
+    """逐日滚动定权(日期 × 因子),无前视:d 日的权重只用信号日 t 的 IC,且 t 在交易日历上至少早 d
+    forward_days + lag 天(那时 t 的前瞻收益标签已经实现)。
+
+    method = ic_ir:扩展窗口(从头到 t)IR,至少 min_obs 个 IC;rolling_optimal:最近 window 期 IR(至少 5 个)。
+    权重 = IR(带符号)/ Σ|IR|;任一因子还没有足够历史的日子整行为 NaN(调用方不写值)。"""
+    gap = int(forward_days) + (entry_lag() if lag is None else int(lag))
+    cal = pd.Index(sorted(set(calendar)))
+    irs = {}
+    for f, ic in ic_by_factor.items():
+        s = pd.Series(ic, dtype=float).reindex(cal)
+        r = s.rolling(window, min_periods=min(5, window)) if method == "rolling_optimal" \
+            else s.expanding(min_periods=min_obs)
+        irs[f] = (r.mean() / r.std()).shift(gap)
+    df = pd.DataFrame(irs, index=cal)
+    tot = df.abs().sum(axis=1)
+    w = df.div(tot.replace(0, np.nan), axis=0)
+    return w.where(df.notna().all(axis=1))
