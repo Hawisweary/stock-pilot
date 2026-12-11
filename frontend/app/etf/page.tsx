@@ -1,4 +1,5 @@
 "use client";
+import { PageHeader } from "@/components/PageShell";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 
@@ -84,9 +85,10 @@ export default function EtfPage() {
 
   return (
     <div className="space-y-4">
+      <PageHeader />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold">ETF 列表</h1>
+          <h2 className="text-sm font-semibold">ETF 列表</h2>
           <p className="text-xs text-muted-foreground mt-1">
             场内 ETF · 数据 {asOf ?? "—"} · 共 {rows?.length ?? 0} 只
             {reprOnly ? "（去重代表）" : ""} · 分类+相关性聚类去重

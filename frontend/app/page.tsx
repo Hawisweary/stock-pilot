@@ -4,7 +4,6 @@ import { useEffect, useState, useCallback, useRef, type ReactNode } from "react"
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StockCard } from "@/components/StockCard";
 import { api, DashboardOverview, clearCache, pollFetchUntilDone, V5_RECALC_EVENT, getV5RecalcTimestamp, postSparkline, SparklineSeries, V5MarketScope, V5_MARKET_SCOPES } from "@/lib/api"
@@ -17,7 +16,8 @@ import { exportCsv } from "@/lib/csvExport";
 import { scoreTextClass } from "@/lib/scoreColors";
 import { useToast } from "@/lib/useToast";
 import { RefreshCw, Bot, FileText, Landmark, Rocket, Trophy, ChevronRight } from "lucide-react";
-import { Skeleton, ErrorState, StatTile } from "@/components/ui/data-ui";
+import { Skeleton, ErrorState } from "@/components/ui/data-ui";
+import { PageHeader, KpiStrip } from "@/components/PageShell";
 
 const V5_RANK_PREVIEW = 10;
 
@@ -90,6 +90,16 @@ export default function DashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState("");
   const pollAbortRef = useRef<AbortController | null>(null);
+  const [hs300, setHs300] = useState<{ close: number; change_pct_today: number | null } | null>(null);
+  const [marketEnv, setMarketEnv] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/market/indices").then((r) => r.json()).then((d) => {
+      const it = (d?.indices ?? []).find((x: { code: string }) => x.code === "sh000300");
+      if (it) setHs300(it);
+      if (d?.environment) setMarketEnv(d.environment);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -241,56 +251,49 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between border-b border-border pb-3">
-        <div className="flex items-baseline gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
-          {overview.stale_stocks > 0 ? (
-            <Link href="/data-quality">
-              <Badge variant="destructive" className="text-[11px] hover:opacity-90">
-                {overview.stale_stocks} 只数据逾期
-              </Badge>
-            </Link>
-          ) : (
-            <Badge variant="outline" className="text-[11px]">数据正常</Badge>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] text-muted-foreground font-mono">
-            更新 {overview.last_update || "—"}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleRefreshAll}
-            disabled={refreshing}
-            className="gap-1"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            {refreshing ? "刷新中..." : "一键刷新"}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        asof={overview.last_update || undefined}
+        actions={
+          <>
+            {overview.stale_stocks > 0 ? (
+              <Link href="/data-quality">
+                <Badge variant="destructive" className="text-[11px] hover:opacity-90">
+                  {overview.stale_stocks} 只数据逾期
+                </Badge>
+              </Link>
+            ) : (
+              <Badge variant="outline" className="text-[11px]">数据正常</Badge>
+            )}
+            <button
+              onClick={handleRefreshAll}
+              disabled={refreshing}
+              className="afr-glass inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              {refreshing ? "刷新中…" : "一键刷新"}
+            </button>
+          </>
+        }
+      />
 
-      <div className="grid grid-cols-3 divide-x divide-border rounded-md border border-border bg-card">
-        <StatTile
-          label="宏观环境"
-          value={macro ? macro.score : "—"}
-          sub={macro?.label ?? ""}
-          tone={macro?.score >= 60 ? "up" : macro?.score < 40 ? "down" : "neutral"}
-        />
-        <StatTile
-          label="V5 均分"
-          value={avgV5 != null ? avgV5.toFixed(1) : "—"}
-          sub={`${v5Rank.length} 只 · ${v5ScopeLabel}`}
-          tone="accent"
-        />
-        <StatTile
-          label="数据状态"
-          value={overview.stale_stocks > 0 ? `${overview.stale_stocks} 逾期` : "正常"}
-          sub={`${overview.active_stocks}/${overview.stock_count} 活跃`}
-          tone={overview.stale_stocks > 0 ? "up" : "neutral"}
-        />
-      </div>
+      <KpiStrip
+        items={[
+          {
+            label: "沪深 300 · 今天",
+            value: hs300?.change_pct_today != null
+              ? <span className={hs300.change_pct_today >= 0 ? "text-up" : "text-down"}>{hs300.change_pct_today >= 0 ? "+" : ""}{hs300.change_pct_today.toFixed(2)}%</span>
+              : "—",
+            sub: hs300 ? `${hs300.close.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} · 环境${marketEnv ?? "—"}` : "",
+          },
+          { label: "宏观环境", value: macro ? macro.score : "—", sub: macro?.label ?? "" },
+          { label: "V5 均分", value: avgV5 != null ? avgV5.toFixed(1) : "—", sub: `${v5Rank.length} 只 · ${v5ScopeLabel}` },
+          {
+            label: "数据状态",
+            value: overview.stale_stocks > 0 ? <span className="text-up">{overview.stale_stocks} 逾期</span> : "正常",
+            sub: `${overview.active_stocks}/${overview.stock_count} 活跃`,
+          },
+        ]}
+      />
 
       <DashboardSection
         title="今日决策"

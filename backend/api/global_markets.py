@@ -40,3 +40,32 @@ def overview(refresh: bool = Query(False, description="强制刷新")):
         return data
     finally:
         conn.close()
+
+
+_SERIES_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+@router.get("/series")
+def index_series(tickers: str = Query(..., description="逗号分隔,只接受总貌表里的标的和 ^NDX/^RUT/^VIX")):
+    """指数条:近 1 年日收盘(yfinance 批量)。内存缓存 2h,不写库;取数失败退回旧缓存。"""
+    import time
+
+    from services.global_markets import allowed_series_tickers, fetch_index_series
+
+    ok = allowed_series_tickers()
+    want = sorted({t.strip() for t in tickers.split(",") if t.strip() in ok})[:12]
+    if not want:
+        return {"as_of": None, "series": {}, "error": "没有可用的标的"}
+    key = ",".join(want)
+    hit = _SERIES_CACHE.get(key)
+    if hit and time.time() - hit[0] < 2 * 3600:
+        return hit[1]
+    try:
+        data = fetch_index_series(want)
+    except Exception as ex:  # noqa: BLE001
+        if hit:
+            return hit[1]
+        return {"as_of": None, "series": {}, "error": str(ex)[:100]}
+    if any(data["series"].values()):
+        _SERIES_CACHE[key] = (time.time(), data)
+    return data

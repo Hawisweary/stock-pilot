@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/PageShell";
 import { useEffect, useState, useCallback, useMemo, Suspense } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -106,12 +107,13 @@ function CalendarPage() {
 
   return (
     <div className="space-y-4">
+      <PageHeader />
       {/* 标题 */}
-      <div className="flex items-center justify-between border-b border-border pb-3">
+      <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight flex items-center gap-2">
-            <CalendarDays className="h-5 w-5 text-muted-foreground" /> 财报日历
-          </h1>
+          <h2 className="text-sm font-semibold flex items-center gap-1.5">
+            <CalendarDays className="h-4 w-4 text-muted-foreground" /> 财报日历
+          </h2>
           <p className="text-sm text-muted-foreground">
             {data ? `共 ${filtered.length} 条 / 总计 ${data.count} 条` : "加载中…"}
           </p>

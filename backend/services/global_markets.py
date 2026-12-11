@@ -92,3 +92,34 @@ def fetch_global_overview() -> dict:
             rows.append(row)
         out.append({"group": gname, "items": rows})
     return {"as_of": as_of, "groups": out, "updated_at": dt.datetime.now().isoformat()}
+
+
+# 指数条用的额外美股指数(不进总貌表)
+EXTRA_SERIES = {"^NDX": "纳斯达克100", "^RUT": "罗素2000", "^VIX": "VIX"}
+
+
+def allowed_series_tickers() -> set[str]:
+    return {t for _, items in GROUPS for t, _ in items} | set(EXTRA_SERIES)
+
+
+def fetch_index_series(tickers: list[str], days: int = 260) -> dict:
+    """一次批量拉近 1 年日收盘,给指数条画图。只读、不写库;调用方负责缓存。"""
+    warnings.filterwarnings("ignore")
+    import yfinance as yf
+
+    df = yf.download(tickers, period="1y", auto_adjust=False,
+                     group_by="ticker", threads=True, progress=False)
+    out: dict[str, list[dict]] = {}
+    as_of = None
+    for tk in tickers:
+        try:
+            ser = df[tk]["Close"].dropna()
+        except (KeyError, TypeError):
+            out[tk] = []
+            continue
+        ser = ser.iloc[-days:]
+        out[tk] = [{"date": str(i.date()), "close": round(float(v), 4)} for i, v in ser.items()]
+        if out[tk]:
+            d = out[tk][-1]["date"]
+            as_of = d if as_of is None or d > as_of else as_of
+    return {"as_of": as_of, "series": out}

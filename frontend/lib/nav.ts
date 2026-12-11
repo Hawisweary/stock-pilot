@@ -29,10 +29,8 @@ export const NAV: NavSection[] = [
   {
     id: "market", label: "市场", icon: Globe2, pages: [
       { href: "/market", label: "A 股", question: "A 股整体贵不贵、处在什么状态、钱去了哪里。", keywords: "大盘 指数 上证 深证 沪深300 估值 ERP 股债性价比 宽度 涨停 跌停 龙虎榜 北向 资金流 行业 概念 宏观" },
-      { href: "/us", label: "美股", question: "美股的位置、估值和个股评分。", keywords: "美股 标普 纳斯达克 道琼斯 SPY 美股ERP" },
-      { href: "/us-etf", label: "美股 ETF", question: "美股 ETF 的分类和走势。", keywords: "美股ETF QQQ 行业ETF" },
-      { href: "/global", label: "全球", question: "全球主要市场和宏观变量。", keywords: "全球 港股 日经 欧洲 汇率 利率" },
-      { href: "/xasset", label: "跨资产", question: "商品、航运、波动率怎么动,哪些对 A 股有验证过的影响。", keywords: "跨资产 原油 黄金 BDI VIX 铜 航运 加密 GPR 地缘" },
+      { href: "/us", label: "美股", match: ["/us-etf"], question: "美股几大指数走到哪、利率和美元怎么样;个股和 ETF 列表。", keywords: "美股 标普 纳斯达克 道琼斯 罗素 VIX SPY QQQ 美股ETF 美债 美元 美股ERP" },
+      { href: "/global", label: "全球与跨资产", match: ["/xasset"], question: "全球各地股市今天怎么样;商品、航运、波动率里哪些对 A 股有验证过的影响。", keywords: "全球 地球 港股 日经 韩国 印度 欧洲 汇率 利率 跨资产 原油 黄金 BDI VIX 铜 航运 加密 GPR 地缘" },
       { href: "/etf", label: "A 股 ETF", question: "A 股 ETF 池子里哪些分高、近期怎么走。", keywords: "ETF 场内基金 宽基 红利" },
     ],
   },
