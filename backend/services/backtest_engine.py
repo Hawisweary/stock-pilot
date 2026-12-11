@@ -724,6 +724,10 @@ def run_backtest(
     )
     if isinstance(result, dict) and "error" not in result:
         result["universe"] = universe
+        snap_start = _snap_first_date(score_snap if use_factor_scores else None) or _snap_first_date(dividend_snap)
+        if snap_start and dates and snap_start > dates[0]:
+            # 评分 / 快照历史晚于回测起点:之前的调仓日没有可用分数,空仓或少持仓(不再用之后的分数补)
+            result["score_history_start"] = snap_start
         if membership is not None:
             result["universe_periods"] = len([d for d in membership.periods if dates[0] <= d <= dates[-1]]) + 1
         if v5_switch:
@@ -733,7 +737,19 @@ def run_backtest(
             result["v5_switch"] = v5_switch
     from services.beta_health import attach_meta
 
-    return attach_meta(result)
+    result = attach_meta(result)
+    if isinstance(result, dict) and result.get("score_history_start") and isinstance(result.get("meta"), dict):
+        result["meta"].setdefault("warnings", []).append(
+            f"评分历史从 {result['score_history_start']} 开始,回测起点 {dates[0]} 到这天之前没有可用分数(空仓或少持仓)")
+    return result
+
+
+def _snap_first_date(snap) -> Optional[str]:
+    """code -> {date: value} 快照里最早的日期。"""
+    if not snap:
+        return None
+    firsts = [min(v) for v in snap.values() if v]
+    return min(firsts) if firsts else None
 
 
 def run_parameter_scan(

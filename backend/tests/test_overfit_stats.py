@@ -97,3 +97,14 @@ def test_parameter_scan_attaches_overfit(monkeypatch):
     assert of["trials"] == 12 and of["days"] == 259
     assert of["pbo"] is not None and of["dsr"] is not None and of["plateau"] is not None
     assert of["dsr"]["best_sharpe_annual"] is not None
+
+
+def test_nearest_score_snap_no_future_fallback():
+    """没有不晚于当天的分数时返回 None,不能拿之后的分数补(前视)。"""
+    from services.strategy_selector import nearest_dividend_yield, nearest_score_snap
+
+    snap = {"000001": {"2026-05-21": 70.0, "2026-06-01": 60.0}}
+    assert nearest_score_snap(snap, "000001", "2026-01-05") is None
+    assert nearest_score_snap(snap, "000001", "2026-05-25") == 70.0
+    assert nearest_score_snap(snap, "000001", "2026-06-02") == 60.0
+    assert nearest_dividend_yield({"000001": {"2026-05-21": 0.03}}, "000001", "2026-01-05") is None

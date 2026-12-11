@@ -603,15 +603,14 @@ DIVIDEND_DEFENSIVE_VOL_WINDOW = 60
 
 
 def nearest_score_snap(score_snap: dict, code: str, dt: str) -> Optional[float]:
-    """回测：取不晚于 dt 的最近因子/V5 分。"""
+    """回测：取不晚于 dt 的最近因子/V5 分;没有则 None。"""
     if code not in score_snap:
         return None
     best = None
     for sd in sorted(score_snap[code].keys()):
         if sd <= dt:
             best = sd
-    if best is None and score_snap[code]:
-        best = sorted(score_snap[code].keys())[0]
+    # 没有不晚于 dt 的分数 = 当时还没有评分,不能用之后的分数补(原先回退到最早一条,是前视)
     return score_snap[code].get(best) if best else None
 
 
@@ -623,8 +622,7 @@ def nearest_dividend_yield(dividend_snap: dict[str, dict[str, float]], code: str
     for sd in sorted(dividend_snap[code].keys()):
         if sd <= dt:
             best = sd
-    if best is None and dividend_snap[code]:
-        best = sorted(dividend_snap[code].keys())[0]
+    # 同上:当时还没有股息率快照就不算,不用之后的快照补
     dy = dividend_snap[code].get(best) if best else None
     return float(dy) if dy is not None and dy > 0 else None
 
