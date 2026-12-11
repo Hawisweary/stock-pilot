@@ -295,6 +295,11 @@ def run_backtest(
         if not dividend_snap:
             return {"error": "红利防御回测无股息率快照，请先同步 valuation_snapshots"}
     elif strategy == "dual_ma":
+        # 金叉股里按 V5 综合分排序(同模拟盘);综合分历史缺的日子按代码顺序
+        _cspec = resolve_score_spec("composite")
+        if _cspec:
+            score_snap = _memo(("score", "composite", start_str, end_str),
+                               lambda: load_score_snap_range(conn, _cspec, start_str, end_str))
         conn.close()
         strategy_label = "双均线"
     elif score_spec:
@@ -753,7 +758,8 @@ def run_backtest(
     )
     if isinstance(result, dict) and "error" not in result:
         result["universe"] = universe
-        snap_start = _snap_first_date(score_snap if use_factor_scores else None) or _snap_first_date(dividend_snap)
+        snap_start = (_snap_first_date(score_snap if (use_factor_scores or strategy == "dual_ma") else None)
+                      or _snap_first_date(dividend_snap))
         execd = ex.summary(daily_values, top_n, initial_cash, result.get("final_value") or initial_cash)
         result["execution"] = execd
         from services.mc_bootstrap import monte_carlo
@@ -774,8 +780,9 @@ def run_backtest(
 
     result = attach_meta(result)
     if isinstance(result, dict) and result.get("score_history_start") and isinstance(result.get("meta"), dict):
+        tail = ("金叉股按代码顺序选(没有综合分排序)" if strategy == "dual_ma" else "空仓或少持仓")
         result["meta"].setdefault("warnings", []).append(
-            f"评分历史从 {result['score_history_start']} 开始,回测起点 {dates[0]} 到这天之前没有可用分数(空仓或少持仓)")
+            f"评分历史从 {result['score_history_start']} 开始,回测起点 {dates[0]} 到这天之前没有可用分数({tail})")
     return result
 
 

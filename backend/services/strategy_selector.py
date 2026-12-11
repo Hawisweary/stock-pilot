@@ -836,11 +836,15 @@ def compute_backtest_day_scores(
         return out
 
     if key == "dual_ma":
+        # 和模拟盘 _select_dual_ma 一致:F031 是 [-1,1] 信号,不套 0–100 的 min_score(原先套了,回测恒空仓);
+        # 金叉股(≥ 0.5)里按当时已知的 V5 综合分排序(score_snap 由引擎传入),没有综合分的排在后面
         out = {}
         for code in available:
             sc = dual_ma_backtest_score(quotes.get(code, {}), dates, di)
-            if sc is not None and sc >= min_score:
-                out[code] = sc
+            if sc is None or sc < 0.5:
+                continue
+            comp = nearest_score_snap(score_snap, code, dt) if score_snap else None
+            out[code] = 1.0 + (float(comp) / 1000.0 if comp is not None else 0.0)
         return out
 
     if meta.kind == "turtle":

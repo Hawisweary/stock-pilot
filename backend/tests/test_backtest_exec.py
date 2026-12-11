@@ -66,3 +66,17 @@ def test_capacity_rule():
             {"capital": 1e7, "excess_return_pct": 7.0}]
     assert cs.capacity(rows, 0.2)["capacity"] == 1e7
     assert cs.capacity([{"capital": 1e5, "excess_return_pct": -1.0}], 0.2)["capacity"] is None
+
+
+def test_dual_ma_day_scores_ignore_min_score_and_rank_by_composite(monkeypatch):
+    """双均线:F031 是 [-1,1] 信号,不套 0–100 的 min_score;金叉股按当时综合分排序(同模拟盘)。"""
+    from services import strategy_selector as ss
+
+    sig = {"A": 1.0, "B": 1.0, "C": 0.0, "D": -1.0, "E": 1.0}
+    monkeypatch.setattr(ss, "dual_ma_backtest_score", lambda series, dates, di: sig[series["code"]])
+    quotes = {c: {"code": c} for c in sig}
+    snap = {"A": {"2024-01-01": 40.0}, "B": {"2024-01-01": 80.0}, "E": {"2024-02-01": 99.0}}  # E 的分数在之后
+    out = ss.compute_backtest_day_scores(strategy="dual_ma", quotes=quotes, dates=["2024-01-10"], di=0, dt="2024-01-10",
+                                         available={c: 1.0 for c in sig}, score_snap=snap, min_score=50)
+    assert set(out) == {"A", "B", "E"}
+    assert sorted(out, key=lambda c: -out[c]) == ["B", "A", "E"]
