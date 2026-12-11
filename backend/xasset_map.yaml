@@ -1,0 +1,124 @@
+# D30 跨资产:外部序列定义 + 外部序列 → A 股 / 美股股票组的对应关系(研究脚本 scripts/xasset_linkage_study.py 用)
+# 数据只能自用,不能再分发。
+#
+# series.kind:
+#   ret   价格类,信号 = log 收益(次日检验用当日变化,20 日检验用 20 日变化)
+#   gpr   指数类,冲击 = log(当日) − log(30 日均值);20 日 = 30 日均值的 20 日变化
+#   level 水平类(波动率、情绪),次日检验用当日变化,20 日检验用历史分位
+# series.source:
+#   akshare_freight:<列名>   akshare macro_china_freight_index 的某一列
+#   akshare_sina:<代码>      akshare futures_main_sina 主力连续收盘价
+#   akshare_wci              akshare drewry_wci_index
+#   yfinance:<代码>          yfinance 复权收盘价
+#   defillama_stablecoins    DefiLlama 稳定币总市值
+#   fng                      alternative.me 恐惧贪婪指数
+#   gpr:<列名>               GPR 日度文件(--gpr-file 指定本地文件;没给就跳过)
+# groups:
+#   A 股:sw2:<申万二级> / sw1:<申万一级> / concept:<概念板块>(概念只有当前成分) / all(全 A 等权)
+#   美股:us:<代码,代码,…>(等权),基准 SPY
+# pairs.sign:预期方向(+ 同向,− 反向,0 不预设);只用于报告里标"方向符合预期",检验本身是双侧的
+
+series:
+  bdi:        {name: BDI 干散货运价, kind: ret, source: "akshare_freight:波罗的海综合运价指数BDI"}
+  bdti:       {name: BDTI 原油油轮运价, kind: ret, source: "akshare_freight:油轮运价指数原油运价指数BDTI"}
+  bcti:       {name: BCTI 成品油轮运价, kind: ret, source: "akshare_freight:油轮运价指数成品油运价指数BCTI"}
+  wci:        {name: Drewry 集装箱运价 WCI, kind: ret, source: akshare_wci}
+  ec:         {name: 集运欧线期货, kind: ret, source: "akshare_sina:EC0"}
+  cu:         {name: 沪铜, kind: ret, source: "akshare_sina:CU0"}
+  al:         {name: 沪铝, kind: ret, source: "akshare_sina:AL0"}
+  au:         {name: 沪金, kind: ret, source: "akshare_sina:AU0"}
+  lc:         {name: 碳酸锂, kind: ret, source: "akshare_sina:LC0"}
+  si:         {name: 工业硅, kind: ret, source: "akshare_sina:SI0"}
+  rb:         {name: 螺纹钢, kind: ret, source: "akshare_sina:RB0"}
+  iore:       {name: 铁矿石, kind: ret, source: "akshare_sina:I0"}
+  jm:         {name: 焦煤, kind: ret, source: "akshare_sina:JM0"}
+  j:          {name: 焦炭, kind: ret, source: "akshare_sina:J0"}
+  sc:         {name: 原油 SC, kind: ret, source: "akshare_sina:SC0"}
+  lh:         {name: 生猪, kind: ret, source: "akshare_sina:LH0"}
+  m:          {name: 豆粕, kind: ret, source: "akshare_sina:M0"}
+  wti:        {name: WTI 原油, kind: ret, source: "yfinance:CL=F"}
+  hg:         {name: COMEX 铜, kind: ret, source: "yfinance:HG=F"}
+  gc:         {name: COMEX 黄金, kind: ret, source: "yfinance:GC=F"}
+  hrc:        {name: 美国热轧卷, kind: ret, source: "yfinance:HRC=F"}
+  xle:        {name: 美股能源 XLE, kind: ret, source: "yfinance:XLE"}
+  copx:       {name: 美股铜矿 COPX, kind: ret, source: "yfinance:COPX"}
+  gdx:        {name: 美股金矿 GDX, kind: ret, source: "yfinance:GDX"}
+  lit:        {name: 美股锂 LIT, kind: ret, source: "yfinance:LIT"}
+  soxx:       {name: 美股半导体 SOXX, kind: ret, source: "yfinance:SOXX"}
+  btc:        {name: 比特币, kind: ret, source: "yfinance:BTC-USD"}
+  eth:        {name: 以太坊, kind: ret, source: "yfinance:ETH-USD"}
+  doge:       {name: 狗狗币, kind: ret, source: "yfinance:DOGE-USD"}
+  sol:        {name: SOL, kind: ret, source: "yfinance:SOL-USD"}
+  stable:     {name: 稳定币总市值, kind: ret, source: defillama_stablecoins}
+  fng:        {name: 加密恐惧贪婪指数, kind: level, source: fng}
+  vix:        {name: VIX, kind: level, source: "yfinance:^VIX"}
+  gpr:        {name: GPR 地缘风险, kind: gpr, source: "gpr:GPRD"}
+  gpr_act:    {name: GPR 地缘行为, kind: gpr, source: "gpr:GPRD_ACT"}
+  gpr_threat: {name: GPR 地缘威胁, kind: gpr, source: "gpr:GPRD_THREAT"}
+
+pairs:
+  # 航运
+  - {x: bdi,  g: "sw2:航运港口", sign: "+"}
+  - {x: bdti, g: "sw2:航运港口", sign: "+"}
+  - {x: bcti, g: "sw2:航运港口", sign: "+"}
+  - {x: wci,  g: "sw2:航运港口", sign: "+"}
+  - {x: ec,   g: "sw2:航运港口", sign: "+"}
+  - {x: ec,   g: "concept:航运概念", sign: "+"}
+  - {x: bdi,  g: "us:SBLK,GNK", sign: "+"}
+  - {x: bdti, g: "us:FRO,DHT,STNG", sign: "+"}
+  - {x: bcti, g: "us:FRO,DHT,STNG", sign: "+"}
+  - {x: wci,  g: "us:ZIM,MATX", sign: "+"}
+  # 商品期货 → A 股行业
+  - {x: cu,   g: "sw2:工业金属", sign: "+"}
+  - {x: al,   g: "sw2:工业金属", sign: "+"}
+  - {x: au,   g: "sw2:贵金属", sign: "+"}
+  - {x: lc,   g: "sw2:能源金属", sign: "+"}
+  - {x: lc,   g: "sw2:电池", sign: "-"}
+  - {x: si,   g: "sw2:光伏设备", sign: "0"}
+  - {x: rb,   g: "sw2:普钢", sign: "+"}
+  - {x: iore, g: "sw2:普钢", sign: "-"}
+  - {x: jm,   g: "sw2:煤炭开采", sign: "+"}
+  - {x: j,    g: "sw2:焦炭Ⅱ", sign: "+"}
+  - {x: sc,   g: "sw2:炼化及贸易", sign: "0"}
+  - {x: sc,   g: "sw1:石油石化", sign: "+"}
+  - {x: lh,   g: "sw2:养殖业", sign: "+"}
+  - {x: m,    g: "sw2:饲料", sign: "+"}
+  # 美股 / 国际商品隔夜 → A 股
+  - {x: wti,  g: "sw1:石油石化", sign: "+"}
+  - {x: xle,  g: "sw1:石油石化", sign: "+"}
+  - {x: hg,   g: "sw2:工业金属", sign: "+"}
+  - {x: copx, g: "sw2:工业金属", sign: "+"}
+  - {x: gc,   g: "sw2:贵金属", sign: "+"}
+  - {x: gdx,  g: "sw2:贵金属", sign: "+"}
+  - {x: lit,  g: "sw2:能源金属", sign: "+"}
+  - {x: soxx, g: "sw2:半导体", sign: "+"}
+  # 商品 → 美股
+  - {x: wti,  g: "us:XLE", sign: "+"}
+  - {x: wti,  g: "us:XOP", sign: "+"}
+  - {x: hg,   g: "us:COPX", sign: "+"}
+  - {x: gc,   g: "us:GDX", sign: "+"}
+  - {x: hrc,  g: "us:SLX", sign: "+"}
+  - {x: lc,   g: "us:LIT", sign: "+"}
+  # 加密
+  - {x: btc,  g: "concept:数字货币", sign: "0"}
+  - {x: eth,  g: "concept:数字货币", sign: "0"}
+  - {x: doge, g: "concept:数字货币", sign: "0"}
+  - {x: sol,  g: "concept:数字货币", sign: "0"}
+  - {x: btc,  g: "concept:区块链", sign: "0"}
+  - {x: stable, g: "concept:数字货币", sign: "+"}
+  - {x: fng,  g: "concept:数字货币", sign: "0"}
+  - {x: btc,  g: "us:MSTR,MARA,RIOT", sign: "+"}
+  - {x: eth,  g: "us:MSTR,MARA,RIOT", sign: "+"}
+  - {x: btc,  g: "all", sign: "0"}
+  # 波动率 / 地缘
+  - {x: vix,  g: "us:SPY", sign: "+"}
+  - {x: gpr,  g: "sw1:国防军工", sign: "+"}
+  - {x: gpr,  g: "sw2:军工电子Ⅱ", sign: "+"}
+  - {x: gpr,  g: "sw2:贵金属", sign: "+"}
+  - {x: gpr,  g: "sw1:石油石化", sign: "+"}
+  - {x: gpr,  g: "all", sign: "-"}
+  - {x: gpr_act, g: "sw1:国防军工", sign: "+"}
+  - {x: gpr_threat, g: "sw1:国防军工", sign: "+"}
+  - {x: gpr,  g: "us:ITA", sign: "+"}
+  - {x: gpr,  g: "us:GDX", sign: "+"}
+  - {x: gpr,  g: "us:SPY", sign: "-"}
