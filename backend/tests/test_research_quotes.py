@@ -109,7 +109,7 @@ def test_backtest_quote_map(env, monkeypatch):
     q = _arctic_backtest_quotes(DAYS[0], DAYS[-1])
     e = q["600519"][DAYS[3]]
     assert e["close"] == pytest.approx(_px(2, 3)) and e["volume"] == 2000.0 and e["is_suspended"] == 0
-    assert set(e) == {"close", "volume", "open", "high", "low", "change_pct", "is_suspended"}
+    assert set(e) == {"close", "volume", "amount", "open", "high", "low", "change_pct", "is_suspended"}  # amount:P18 成交额(元)
 
 
 def test_split_gives_continuous_qfq(env, monkeypatch):

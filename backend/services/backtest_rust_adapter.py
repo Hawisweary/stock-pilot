@@ -65,6 +65,8 @@ def run_backtest_with_engine(params: dict, engine: str = "python") -> dict:
     }
     if params.get("combination_id") or params.get("strategy") in py_only or (params.get("universe") or "all") != "all":
         requested = "python"
+    if params.get("volume_cap_pct") or params.get("impact_k"):   # P18 两个成交选项只有 Python 引擎有
+        requested = "python"
     if requested == "rust" and RUST_BACKTEST_APPROVED:
         rust_result = run_rust_backtest(params)
         if rust_result and rust_result.get("status") == "done":
@@ -94,6 +96,8 @@ def run_backtest_with_engine(params: dict, engine: str = "python") -> dict:
         stamp_tax_override=params.get("stamp_tax_override"),
         risk_free_rate=params.get("risk_free_rate", 0.02),
         universe=params.get("universe") or "all",
+        volume_cap_pct=params.get("volume_cap_pct"),
+        impact_k=params.get("impact_k"),
     )
     if isinstance(result.get("params"), dict):
         result["params"]["engine"] = "python"

@@ -46,8 +46,39 @@ export type BacktestParams = {
   benchmark_mode?: "equal" | "csi300" | "index";
   universe?: "all" | "csi300" | "csi500" | "csi800" | "csi1000";
   sector_window?: number;
+  initial_cash?: number;
+  volume_cap_pct?: number;   // P18:单只一天最多买到当日成交额的比例,默认关
+  impact_k?: number;         // P18:平方根冲击系数,默认关
   save?: boolean;
   engine?: "python" | "rust";
+};
+
+export type ExecutionStats = {
+  costs: { commission_transfer: number; stamp_tax: number; slippage: number; impact: number };
+  costs_total: number;
+  costs_pct_of_start?: number | null;
+  costs_over_gross_pnl?: number | null;
+  turnover_value: number;
+  idle_cash_pct_avg?: number | null;
+  holdings_avg?: number | null;
+  top_n: number;
+  skipped: Record<string, { count: number; value: number }>;
+  participation_pct: { p50?: number | null; p95?: number | null; max?: number | null; n: number };
+  options: { volume_cap_pct?: number | null; impact_k?: number | null };
+  notes: string[];
+};
+
+export type MonteCarloStats = {
+  paths: number;
+  mean_block: number;
+  days: number;
+  final_return_pct: { p5: number; p50: number; p95: number };
+  max_drawdown_pct: { p50: number; p95: number };
+  ruin_prob: number;
+  ruin_level: number;
+  actual_return_pct: number;
+  actual_rank: number;
+  note: string;
 };
 
 export type BacktestResult = {
@@ -70,6 +101,9 @@ export type BacktestResult = {
   elapsed_ms?: number;
   engine?: string;
   rust_fallback?: boolean;
+  execution?: ExecutionStats | null;
+  monte_carlo?: MonteCarloStats | null;
+  score_history_start?: string;
   meta?: BetaMeta;
 };
 

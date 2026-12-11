@@ -32,13 +32,14 @@ def _arctic_backtest_quotes(start_str: str, end_str: str, extra_codes=()) -> Dic
     from services.research_quotes import arctic_quotes, stock_codes
 
     codes = list(stock_codes(True)) + [c for c in extra_codes]
-    df = arctic_quotes(start_str, end_str, columns=("close", "volume", "open", "high", "low", "change_pct"), codes=codes)
+    df = arctic_quotes(start_str, end_str, columns=("close", "volume", "amount", "open", "high", "low", "change_pct"), codes=codes)
     quotes: Dict[str, Dict[str, dict]] = {}
     for r in df.itertuples(index=False):
         c = float(r.close) if r.close == r.close else 0.0
         quotes.setdefault(r.code, {})[r.trade_date] = {
             "close": c,
             "volume": float(r.volume) if r.volume == r.volume else 0.0,
+            "amount": float(r.amount) if r.amount == r.amount else 0.0,   # 元(P18 成交量上限 / 冲击成本用)
             "open": float(r.open) if r.open == r.open and r.open else c,
             "high": float(r.high) if r.high == r.high and r.high else c,
             "low": float(r.low) if r.low == r.low and r.low else c,
@@ -86,6 +87,8 @@ def run_backtest(
     risk_free_rate: float = 0.02,               # 年化无风险利率，Sharpe 用
     universe: str = "all",                      # all | csi300 | csi500 | csi800 | csi1000(按当时成分,P10)
     end_date: Optional[str] = None,             # 回测截止日 YYYY-MM-DD(默认今天;walk-forward 训练窗用)
+    volume_cap_pct: Optional[float] = None,     # P18:单只一天最多买到当日成交额的比例(如 0.1);默认关
+    impact_k: Optional[float] = None,           # P18:平方根冲击系数(如 0.5);默认关
 ) -> dict:
     """主回测入口。strategy: composite|turtle|sector_rotation|momentum|..."""
     strategy = normalize_strategy_id(strategy)
@@ -152,6 +155,8 @@ def run_backtest(
                     qcols += ", q.change_pct"
                 if "is_suspended" in names:
                     qcols += ", q.is_suspended"
+                if "amount" in names:
+                    qcols += ", q.amount"
                 if "high" not in names:
                     qcols = "q.close, q.volume"
                 if "low" not in names and "q.low" in qcols:
@@ -180,6 +185,8 @@ def run_backtest(
                     entry["change_pct"] = float(r["change_pct"] or 0)
                 if "is_suspended" in r.keys():
                     entry["is_suspended"] = int(r["is_suspended"] or 0)
+                if "amount" in r.keys():
+                    entry["amount"] = float(r["amount"] or 0)
                 quotes.setdefault(r["code"], {})[r["trade_date"]] = entry
             if inactive:
                 # 和 ArcticDB 分支同口径:只补窗口里停止交易的(最后一个有行情的日子早于窗口最后一个交易日)
@@ -326,6 +333,10 @@ def run_backtest(
     )
     if not apply_costs:
         cm = cm.without_costs()
+    from services.backtest_exec import ExecTracker
+
+    ex = ExecTracker(quotes=quotes, dates=dates, cm=cm, slippage=_slippage, apply_slippage=apply_slippage_cost,
+                     volume_cap_pct=volume_cap_pct or None, impact_k=impact_k or None)
     rebalance_map = {"daily": 1, "weekly": 5, "monthly": 20}
     rebalance_every = rebalance_map.get(rebalance, 5)
 
@@ -433,6 +444,7 @@ def run_backtest(
             if apply_costs and proceeds > 0:
                 proceeds -= cm.sell_fees(proceeds)
             cash += proceeds
+            ex.on_trade("sell", code, dt, shares, px, px)
             trades.append({"date": dt, "code": code, "name": name_map.get(code, ""), "action": "SELL",
                            "shares": shares, "price": round(px, 2), "reason": "delisted"})
             del holdings[code]
@@ -457,12 +469,13 @@ def run_backtest(
                 price = exec_prices.get(code, available.get(code, 0))
                 if price <= 0:
                     continue
-                exec_price = price * (1 - _slippage) if apply_slippage_cost else price
                 shares = h["shares"]
+                exec_price = ex.sell_px(code, sig_di, price, shares * price)
                 proceeds = shares * exec_price
                 if apply_costs:
                     proceeds -= cm.sell_fees(proceeds)
                 cash += proceeds
+                ex.on_trade("sell", code, dt, shares, price, exec_price)
                 trades.append(
                     {
                         "date": dt,
@@ -514,8 +527,12 @@ def run_backtest(
                     price = exec_prices.get(code, available.get(code, 0))
                     if price <= 0:
                         continue
-                    exec_price = price * (1 + _slippage) if apply_slippage_cost else price
+                    exec_price = ex.buy_px(code, sig_di, price, slot_val)
                     diff = max(0, int(slot_val / exec_price / 100) * 100)
+                    if diff <= 0:
+                        ex.skip("unaffordable_lot", slot_val)
+                        continue
+                    diff = ex.cap_buy(code, dt, diff, exec_price)
                     if diff <= 0:
                         continue
                     cost = diff * exec_price
@@ -525,6 +542,7 @@ def run_backtest(
                         cost = diff * exec_price + cm.buy_fees(diff * exec_price)
                     if diff > 0 and cost <= cash:
                         cash -= cost
+                        ex.on_trade("buy", code, dt, diff, price, exec_price)
                         atr = turtle_atr(quotes.get(code, {}), dates, sig_di, period=lookback)
                         holdings[code] = {
                             "shares": diff,
@@ -585,12 +603,13 @@ def run_backtest(
                     price = exec_prices.get(code, available.get(code, 0))
                     if price <= 0:
                         continue
-                    exec_price = price * (1 - _slippage) if apply_slippage_cost else price
                     shares = holdings[code]["shares"]
+                    exec_price = ex.sell_px(code, sig_di, price, shares * price)
                     proceeds = shares * exec_price
                     if apply_costs:
                         proceeds -= cm.sell_fees(proceeds)
                     cash += proceeds
+                    ex.on_trade("sell", code, dt, shares, price, exec_price)
                     trades.append(
                         {
                             "date": dt,
@@ -617,24 +636,33 @@ def run_backtest(
 
                 for code in selected:
                     quote = quotes.get(code, {}).get(dt, {})
+                    target_val = total_investable * weights[code]
                     if apply_limit_rules and quote and not trade_allowed("buy", _limit_quote(quote, prev_closes.get(code)), prev_closes.get(code), code=code, trade_date=dt):
+                        if code not in holdings:
+                            ex.skip("limit", target_val)
                         continue
                     price = exec_prices.get(code, available.get(code, 0))
                     if price <= 0:
                         continue
-                    exec_price = price * (1 + _slippage) if apply_slippage_cost else price
-                    target_val = total_investable * weights[code]
-                    target_shares = max(0, int(target_val / exec_price / 100) * 100)
                     current = holdings.get(code, {}).get("shares", 0)
+                    exec_price = ex.buy_px(code, sig_di, price, max(0.0, target_val - current * price))
+                    target_shares = max(0, int(target_val / exec_price / 100) * 100)
+                    if target_shares == 0 and current == 0 and target_val > 0:
+                        ex.skip("unaffordable_lot", target_val)
                     diff = target_shares - current
+                    if diff > 0:
+                        diff = ex.cap_buy(code, dt, diff, exec_price)
                     if diff > 0:
                         cost = diff * exec_price
                         cost += cm.buy_fees(cost)
                         if cost > cash:
+                            short = diff
                             diff = cm.max_affordable_shares(cash, exec_price)
                             cost = diff * exec_price + cm.buy_fees(diff * exec_price)
+                            ex.skip("cash", (short - diff) * exec_price)
                         if diff > 0 and cost <= cash:
                             cash -= cost
+                            ex.on_trade("buy", code, dt, diff, price, exec_price)
                             if code in holdings:
                                 old = holdings[code]
                                 total_sh = old["shares"] + diff
@@ -674,11 +702,12 @@ def run_backtest(
                             continue
                         sell_sh = -diff
                         # 卖出用卖出方向的滑点(原先误用了买入价)
-                        sell_px = price * (1 - _slippage) if apply_slippage_cost else price
+                        sell_px = ex.sell_px(code, sig_di, price, sell_sh * price)
                         proceeds = sell_sh * sell_px
                         if apply_costs:
                             proceeds -= cm.sell_fees(proceeds)
                         cash += proceeds
+                        ex.on_trade("sell", code, dt, sell_sh, price, sell_px)
                         holdings[code]["shares"] -= sell_sh
                         if holdings[code]["shares"] <= 0:
                             del holdings[code]
@@ -725,6 +754,12 @@ def run_backtest(
     if isinstance(result, dict) and "error" not in result:
         result["universe"] = universe
         snap_start = _snap_first_date(score_snap if use_factor_scores else None) or _snap_first_date(dividend_snap)
+        execd = ex.summary(daily_values, top_n, initial_cash, result.get("final_value") or initial_cash)
+        result["execution"] = execd
+        from services.mc_bootstrap import monte_carlo
+        from services.overfit_stats import returns_from_values
+
+        result["monte_carlo"] = monte_carlo(returns_from_values([d["value"] for d in daily_values]))
         if snap_start and dates and snap_start > dates[0]:
             # 评分 / 快照历史晚于回测起点:之前的调仓日没有可用分数,空仓或少持仓(不再用之后的分数补)
             result["score_history_start"] = snap_start

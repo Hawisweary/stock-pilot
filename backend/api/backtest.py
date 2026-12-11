@@ -36,6 +36,8 @@ def run_backtest_api(
     stamp_tax: float | None = Query(None, description="覆盖印花税（如 0.0005）"),
     risk_free_rate: float = Query(0.02, description="年化无风险利率，Sharpe 用"),
     universe: str = Query("all", description="股票池:all|csi300|csi500|csi800|csi1000(按当时成分)"),
+    volume_cap_pct: float | None = Query(None, gt=0, le=1, description="成交量上限:单只一天最多买到当日成交额的比例(如 0.1),默认关"),
+    impact_k: float | None = Query(None, gt=0, le=5, description="冲击成本系数(平方根模型,如 0.5),默认关;未校准"),
 ):
     from services.backtest_rust_adapter import run_backtest_with_engine
 
@@ -60,6 +62,8 @@ def run_backtest_api(
         "stamp_tax_override": stamp_tax,
         "risk_free_rate": risk_free_rate,
         "universe": universe,
+        "volume_cap_pct": volume_cap_pct,
+        "impact_k": impact_k,
     }
     result = run_backtest_with_engine(params, engine=engine)
     if save and "error" not in result:

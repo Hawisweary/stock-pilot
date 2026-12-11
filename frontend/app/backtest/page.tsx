@@ -7,8 +7,9 @@ import { BetaShell, BetaTabs, BETA_TABS } from "@/components/BetaShell";
 import { BetaDualChart } from "@/components/BetaDualChart";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/useToast";
-import { BACKTEST_PRESETS, type BacktestParams, type BacktestResult, type OverfitStats } from "@/types/beta";
+import { BACKTEST_PRESETS, type BacktestParams, type BacktestResult, type ExecutionStats, type MonteCarloStats, type OverfitStats } from "@/types/beta";
 import { OverfitPanel } from "@/components/OverfitPanel";
+import { ExecutionPanel } from "@/components/ExecutionPanel";
 import { FALLBACK_STRATEGIES, LOOKBACK_STRATEGIES } from "@/lib/strategies";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, ReferenceLine, Cell,
@@ -282,6 +283,25 @@ function BacktestInner() {
                   onChange={(e) => setParams({ ...params, sector_window: +e.target.value })} />
               </label>
             )}
+            {tab === "single" && (
+              <>
+                <label className="text-xs" title="初始资金(元);小资金买不起高价股整手,大资金受成交量限制">初始资金
+                  <input type="number" className="block w-28 mt-1 border rounded px-2 py-1 text-sm"
+                    value={params.initial_cash ?? 100000}
+                    onChange={(e) => setParams({ ...params, initial_cash: +e.target.value || 100000 })} />
+                </label>
+                <label className="text-xs" title="单只股票一天最多买到当日成交额的百分之几;空 = 不限(默认)">成交量上限 %
+                  <input type="number" step="1" min="0" max="100" className="block w-20 mt-1 border rounded px-2 py-1 text-sm"
+                    value={params.volume_cap_pct != null ? params.volume_cap_pct * 100 : ""} placeholder="不限"
+                    onChange={(e) => setParams({ ...params, volume_cap_pct: e.target.value ? +e.target.value / 100 : undefined })} />
+                </label>
+                <label className="text-xs" title="平方根冲击:额外滑点 = k × 20 日波动率 × √(下单额 / 20 日均成交额);空 = 不计(默认)。k 未校准">冲击系数 k
+                  <input type="number" step="0.1" min="0" max="5" className="block w-20 mt-1 border rounded px-2 py-1 text-sm"
+                    value={params.impact_k ?? ""} placeholder="不计"
+                    onChange={(e) => setParams({ ...params, impact_k: e.target.value ? +e.target.value : undefined })} />
+                </label>
+              </>
+            )}
             <label className="text-xs">调仓
               <select className="block mt-1 border rounded px-2 py-1 text-sm" value={params.rebalance}
                 onChange={(e) => setParams({ ...params, rebalance: e.target.value })}>
@@ -318,6 +338,8 @@ function BacktestInner() {
           {result.meta?.warnings?.length ? (
             <div className="text-xs text-amber-700 dark:text-amber-500 bg-amber-500/10 rounded p-2">{result.meta.warnings.join(" · ")}</div>
           ) : null}
+          <ExecutionPanel exec={result.execution as ExecutionStats | null | undefined}
+            mc={result.monte_carlo as MonteCarloStats | null | undefined} />
           {(result.engine || result.rust_fallback) && (
             <p className="text-xs text-muted-foreground">
               引擎: {String(result.engine ?? (typeof result.params?.engine === "string" ? result.params.engine : "python"))}
