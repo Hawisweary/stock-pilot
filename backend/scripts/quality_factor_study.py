@@ -48,10 +48,11 @@ FINANCIAL_COMP = {"2", "3", "4"}
 STALE_DAYS = 400
 
 
-def load_versions(lib) -> pd.DataFrame:
-    """三张表全部版本,按 (ts_code, end_date, known_date) 合并成一张宽表;只留合并报表。"""
+def load_versions(lib, fields_by_stmt: dict | None = None) -> pd.DataFrame:
+    """几张表全部版本,按 (ts_code, end_date, known_date) 合并成一张宽表;只留合并报表。
+    fields_by_stmt 默认 FIELDS;利润表必须在里面(comp_type 从利润表取)。"""
     frames = []
-    for stmt, fields in FIELDS.items():
+    for stmt, fields in (fields_by_stmt or FIELDS).items():
         sym = cf.symbol_for(stmt)
         cols = ["end_date", "report_type", "comp_type", "update_flag", *fields]
         df = lib.read(sym, columns=cols).data.reset_index()
