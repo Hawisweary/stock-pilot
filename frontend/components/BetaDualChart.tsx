@@ -1,9 +1,19 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 type Pt = { date: string; value: number };
+export type McBand = { day_index: number[]; p5: number[]; p25: number[]; p50: number[]; p75: number[]; p95: number[] };
+
+/** 后端 daily_values / benchmark_curve 是金额(从初始资金起),这里统一按第一天折成净值(从 1 起)。
+ *  原先直接当净值画,百分比标签变成几百万 %。首值 ≤ 10 视为已经是净值,不动。 */
+function toNav(data?: Pt[]): Pt[] {
+  if (!data?.length) return [];
+  const base = data[0].value;
+  if (!(base > 10)) return data;   // 已经是净值(模拟盘页传的是 nav/100)就不动
+  return data.map((d) => ({ date: d.date, value: d.value / base }));
+}
 
 function fmtDate(d: string): string {
   // "2025-01-15" → "01/15"；跨年时显示 "25/01"
@@ -18,19 +28,24 @@ function fmtPct(nav: number): string {
 }
 
 export function BetaDualChart({
-  strategy,
-  benchmark,
-  compare,
+  strategy: strategyRaw,
+  benchmark: benchmarkRaw,
+  compare: compareRaw,
   compareLabel = "对比",
   title = "策略 vs 基准",
+  band,
 }: {
   strategy: Pt[];
   benchmark?: Pt[];
   compare?: Pt[];
   compareLabel?: string;
   title?: string;
+  band?: McBand | null;   // D29.2 蒙特卡洛净值分位带(下标是日收益序号,对应 strategy[i + 1])
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const strategy = useMemo(() => toNav(strategyRaw), [strategyRaw]);
+  const benchmark = useMemo(() => toNav(benchmarkRaw), [benchmarkRaw]);
+  const compare = useMemo(() => toNav(compareRaw), [compareRaw]);
 
   useEffect(() => {
     const cv = ref.current;
@@ -53,6 +68,7 @@ export function BetaDualChart({
       ...strategy.map((d) => d.value),
       ...(benchmark || []).map((d) => d.value),
       ...(compare || []).map((d) => d.value),
+      ...(band ? [...band.p5, ...band.p95] : []),
     ];
     const rawMin = Math.min(...all);
     const rawMax = Math.max(...all);
@@ -133,10 +149,24 @@ export function BetaDualChart({
       ctx.fillText(label, lx + 3, ly + 3.5);
     };
 
+    // 蒙特卡洛分位带:5–95% 浅色、25–75% 深一点
+    if (band && band.day_index.length > 1) {
+      const xs = band.day_index.map((i) => toX(Math.min(i + 1, strategy.length - 1), strategy.length));
+      const fill = (lo: number[], hi: number[], color: string) => {
+        ctx.beginPath();
+        xs.forEach((x, k) => (k === 0 ? ctx.moveTo(x, toY(hi[k])) : ctx.lineTo(x, toY(hi[k]))));
+        for (let k = xs.length - 1; k >= 0; k--) ctx.lineTo(xs[k], toY(lo[k]));
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+      };
+      fill(band.p5, band.p95, "rgba(59,130,246,0.08)");
+      fill(band.p25, band.p75, "rgba(59,130,246,0.16)");
+    }
     if (benchmark?.length) drawLine(benchmark, "#94a3b8", [], 1);
     if (compare?.length) drawLine(compare, "#f59e0b", [6, 3], 1.5);
     drawLine(strategy, "#3b82f6", [], 2);
-  }, [strategy, benchmark, compare]);
+  }, [strategy, benchmark, compare, band]);
 
   const lastNav = strategy[strategy.length - 1]?.value ?? 1;
   const totalPct = ((lastNav - 1) * 100).toFixed(2);
@@ -173,6 +203,11 @@ export function BetaDualChart({
           {benchmark?.length ? (
             <span className="flex items-center gap-1">
               <span className="w-3 h-0.5 bg-slate-400 inline-block" />基准
+            </span>
+          ) : null}
+          {band ? (
+            <span className="flex items-center gap-1" title="把这段历史日收益按块重排 1000 次得到的净值分位,只反映这段历史的波动和顺序风险">
+              <span className="w-3 h-2 inline-block rounded-sm" style={{ background: "rgba(59,130,246,0.2)" }} />蒙特卡洛 5–95%
             </span>
           ) : null}
         </div>

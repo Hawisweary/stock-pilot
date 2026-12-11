@@ -10,6 +10,7 @@ import { useToast } from "@/lib/useToast";
 import { BACKTEST_PRESETS, type BacktestParams, type BacktestResult, type ExecutionStats, type MonteCarloStats, type OverfitStats } from "@/types/beta";
 import { OverfitPanel } from "@/components/OverfitPanel";
 import { ExecutionPanel } from "@/components/ExecutionPanel";
+import type { McBand } from "@/components/BetaDualChart";
 import { FALLBACK_STRATEGIES, LOOKBACK_STRATEGIES } from "@/lib/strategies";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, ReferenceLine, Cell,
@@ -380,6 +381,7 @@ function BacktestInner() {
               benchmark={result.benchmark_curve}
               compare={compareResult?.daily_values}
               compareLabel={`B: ${compareResult?.total_return_pct ?? ""}%`}
+              band={(result.monte_carlo as (MonteCarloStats & { band?: McBand }) | null | undefined)?.band ?? null}
             />
           )}
           {result.current_holdings && result.current_holdings.length > 0 && (
