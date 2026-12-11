@@ -7,6 +7,16 @@
 
 ---
 
+## 0. 界面 v3(2026-12 起):玻璃 + 按问题分类
+
+- **导航**:`lib/nav.ts` 一份配置,6 类(今日 / 市场 / 选股 / 研究 / 组合 / 系统)。侧栏、⌘K、页头面包屑都读它;加新页先在这里登记(标签、一句话问题、搜索关键词)。
+- **外观**:固定流动壁纸(`.afr-wall`)+ 玻璃面板(`.afr-glass` / `.afr-glass-strong`);shadcn `Card` 自动变薄玻璃。token 在 `globals.css` 末尾:`--glass*`、`--hair`、`--wall-*`。
+- **页面骨架**(`components/PageShell.tsx`):`PageHeader`(问题一句话)→ `KpiStrip`(最多 4 格)→ 主图放 `Panel` → 细节用 `SegTabs` 分页。小组件拼贴只用在「今日 · 概览」。
+- **口径标签**:示意 / 快照数据用 `SourceTag` 标出来。
+- 下面第 1–N 节的颜色、数字、涨跌规则仍然有效。
+
+---
+
 ## 1. 颜色:全部走 token,不写死
 
 颜色定义在 [`app/globals.css`](app/globals.css) 的 `:root` / `.dark`,经 `@theme inline` 暴露为 Tailwind 工具类。

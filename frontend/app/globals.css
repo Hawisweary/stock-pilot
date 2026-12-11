@@ -79,7 +79,7 @@
   --chart-3: oklch(0.68 0.12 145);
   --chart-4: oklch(0.72 0.13 70);
   --chart-5: oklch(0.6 0.02 256);
-  --radius: 0.375rem;
+  --radius: 0.75rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -158,4 +158,91 @@
   .text-down {
     color: var(--down);
   }
+}
+/* ---------- 界面 v3:玻璃 + 流动壁纸(见 DESIGN.md 第 0 节) ---------- */
+:root {
+  --wall-1: #c9dcff; --wall-2: #f6d7ef; --wall-3: #d6f2ea; --wall-4: #fde7cf; --wall-base: #eef1f8;
+  --glass: rgba(255, 255, 255, 0.55);
+  --glass-strong: rgba(255, 255, 255, 0.78);
+  --glass-sel: rgba(255, 255, 255, 0.6);
+  --glass-edge: rgba(255, 255, 255, 0.75);
+  --glass-edge-dim: rgba(255, 255, 255, 0.35);
+  --glass-shadow: 0 20px 60px rgba(40, 50, 90, 0.16), 0 6px 18px rgba(40, 50, 90, 0.08);
+  --hair: rgba(20, 30, 60, 0.09);
+  /* 直接写 bg-card 的地方(表头、弹层等)接近不透明,玻璃卡片走 Card 组件 */
+  --card: rgba(255, 255, 255, 0.86);
+  --popover: rgba(255, 255, 255, 0.92);
+}
+.dark {
+  --wall-1: #1d2b6b; --wall-2: #4a1f5c; --wall-3: #0f4a4a; --wall-4: #5a3418; --wall-base: #0b0d14;
+  --glass: rgba(30, 33, 44, 0.55);
+  --glass-strong: rgba(44, 47, 60, 0.85);
+  --glass-sel: rgba(255, 255, 255, 0.10);
+  --glass-edge: rgba(255, 255, 255, 0.14);
+  --glass-edge-dim: rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 20px 60px rgba(0, 0, 0, 0.5), 0 6px 18px rgba(0, 0, 0, 0.3);
+  --hair: rgba(255, 255, 255, 0.10);
+  --card: rgba(32, 35, 47, 0.88);
+  --popover: rgba(36, 39, 52, 0.95);
+}
+
+@layer base {
+  body {
+    background: var(--wall-base);
+  }
+}
+
+@layer components {
+  .afr-wall {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    background: var(--wall-base);
+    pointer-events: none;
+  }
+  .afr-wall i {
+    position: absolute;
+    width: 62vmax;
+    height: 62vmax;
+    border-radius: 50%;
+    filter: blur(70px);
+    opacity: 0.9;
+    animation: afr-drift 32s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+  }
+  .afr-wall i:nth-child(1) { background: var(--wall-1); left: -14vmax; top: -18vmax; }
+  .afr-wall i:nth-child(2) { background: var(--wall-2); right: -18vmax; top: -10vmax; animation-delay: -8s; }
+  .afr-wall i:nth-child(3) { background: var(--wall-3); left: 6vmax; bottom: -26vmax; animation-delay: -14s; }
+  .afr-wall i:nth-child(4) { background: var(--wall-4); right: -6vmax; bottom: -30vmax; animation-delay: -4s; }
+
+  /* 玻璃面板:侧栏、卡片、搜索框 */
+  .afr-glass {
+    background: var(--glass);
+    backdrop-filter: blur(28px) saturate(1.8);
+    -webkit-backdrop-filter: blur(28px) saturate(1.8);
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-edge-dim), var(--glass-shadow);
+  }
+  .afr-glass-strong {
+    background: var(--glass-strong);
+    backdrop-filter: blur(36px) saturate(1.8);
+    -webkit-backdrop-filter: blur(36px) saturate(1.8);
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-edge-dim), var(--glass-shadow);
+  }
+  /* shadcn Card 统一成薄玻璃(不加大阴影,页里卡片多) */
+  [data-slot="card"] {
+    background: var(--glass);
+    backdrop-filter: blur(24px) saturate(1.8);
+    -webkit-backdrop-filter: blur(24px) saturate(1.8);
+    border-color: transparent;
+    border-radius: 18px;
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-edge-dim), 0 8px 24px rgba(40, 50, 90, 0.06);
+  }
+}
+
+@keyframes afr-drift {
+  50% { transform: translate(6vmax, 4vmax) scale(1.08); }
+  100% { transform: translate(-4vmax, 7vmax) scale(0.96); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .afr-wall i { animation: none; }
 }

@@ -2,63 +2,14 @@
 
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import { LayoutDashboard, BarChart3, Database, TrendingUp, Moon, Sun, Activity, Grid3X3, FlaskConical, Briefcase, Menu, X, Filter, CalendarDays, ShieldCheck, Coins, DollarSign, BookOpen, Layers } from "lucide-react";
+import { BarChart3, ChevronRight, Menu, Moon, Search, Sun, X } from "lucide-react";
 import { useTheme } from "@/components/ThemeProvider";
-import { GlobalSearch } from "@/components/GlobalSearch";
+import { GlobalSearch, openGlobalSearch } from "@/components/GlobalSearch";
 import { AssistantWidget } from "@/components/AssistantWidget";
 import { useEffect, useState } from "react";
+import { NAV, findNav, type FeatureFlag } from "@/lib/nav";
 
-type NavItem = {
-  href: string;
-  label: string;
-  icon: typeof LayoutDashboard;
-  beta?: boolean;
-  flag?: keyof FeatureFlags;
-  /** 额外的激活路径前缀(用于把多个路由归到一个侧栏入口) */
-  match?: string[];
-};
-
-type FeatureFlags = {
-  backtest: boolean;
-  portfolio: boolean;
-  factor_lab: boolean;
-  factor_ic: boolean;
-};
-
-// 分组导航:研究主线 / 实验(3个Beta收成1个入口,进去用顶部tab切) / 系统(数据管理+质量看板合一)
-const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
-  {
-    items: [
-      { href: "/", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/learn", label: "新手教程", icon: BookOpen },
-      { href: "/market", label: "市场行情", icon: Activity },
-      { href: "/stocks", label: "股票列表", icon: TrendingUp },
-      { href: "/etf", label: "ETF 列表", icon: Coins },
-      { href: "/us", label: "美股", icon: DollarSign },
-      { href: "/us-etf", label: "美股 ETF", icon: Coins },
-      { href: "/global", label: "全球市场", icon: Activity },
-      { href: "/xasset", label: "跨资产", icon: Layers },
-      { href: "/screener", label: "选股筛选", icon: Filter },
-      { href: "/calendar", label: "财报日历", icon: CalendarDays },
-      { href: "/heatmap", label: "V5 热力图", icon: Grid3X3 },
-    ],
-  },
-  {
-    title: "实验",
-    items: [
-      // 回测/模拟交易/因子实验室 → 一个入口,页面内 BetaTabs 互切
-      { href: "/backtest", label: "实验模块", icon: FlaskConical, beta: true, flag: "backtest",
-        match: ["/portfolio", "/factors", "/ic", "/qlib"] },
-    ],
-  },
-  {
-    title: "系统",
-    items: [
-      // 数据管理 + 质量看板 → 一个入口,页面内 DataTabs 互切
-      { href: "/data", label: "数据中心", icon: Database, match: ["/data-quality"] },
-    ],
-  },
-];
+type FeatureFlags = Record<FeatureFlag, boolean>;
 
 const DEFAULT_FLAGS: FeatureFlags = {
   backtest: process.env.NEXT_PUBLIC_AFR_ENABLE_BACKTEST !== "false",
@@ -67,11 +18,23 @@ const DEFAULT_FLAGS: FeatureFlags = {
   factor_ic: process.env.NEXT_PUBLIC_AFR_ENABLE_FACTOR_LAB !== "false",
 };
 
+/** 流动壁纸:四团模糊色块,玻璃面板透出它(界面 v3) */
+function Wallpaper() {
+  return (
+    <div className="afr-wall" aria-hidden="true">
+      <i /><i /><i /><i />
+    </div>
+  );
+}
+
 export function Layout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { theme, toggle } = useTheme();
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FLAGS);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const current = findNav(pathname);
+  // 当前分类常开;其他分类点标题展开 / 收起
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     fetch("/api/system/features")
@@ -81,27 +44,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
       })
       .then((d) => {
         if (d && typeof d.backtest === "boolean") {
-          setFlags({
-            backtest: d.backtest,
-            portfolio: d.portfolio,
-            factor_lab: d.factor_lab,
-            factor_ic: d.factor_ic,
-          });
+          setFlags({ backtest: d.backtest, portfolio: d.portfolio, factor_lab: d.factor_lab, factor_ic: d.factor_ic });
         }
       })
       .catch(() => {
-        /* 后端未就绪时保留 DEFAULT_FLAGS，避免控制台报错 */
+        /* 后端未就绪时保留 DEFAULT_FLAGS,避免控制台报错 */
       });
   }, []);
-
-  const navGroups = NAV_GROUPS
-    .map((g) => ({ ...g, items: g.items.filter((item) => !item.flag || flags[item.flag]) }))
-    .filter((g) => g.items.length > 0);
-
-  const hit = (base: string) => pathname === base || pathname.startsWith(base + "/");
-  const isActiveItem = (item: NavItem) =>
-    (item.href === "/" ? pathname === "/" : hit(item.href)) ||
-    (item.match ?? []).some((m) => hit(m));
 
   useEffect(() => { setDrawerOpen(false); }, [pathname]);
 
@@ -114,106 +63,129 @@ export function Layout({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [toggle]);
 
+  const sections = NAV
+    .map((s) => ({ ...s, pages: s.pages.filter((p) => !p.flag || flags[p.flag]) }))
+    .filter((s) => s.pages.length > 0);
+
   const sidebarContent = (
-    <>
-      <div className="flex h-14 items-center border-b px-6 justify-between">
-        <div className="flex items-center">
-          <BarChart3 className="h-6 w-6 text-primary mr-2" />
-          <span className="font-bold text-lg">Stock Pilot</span>
-        </div>
-        <button
-          onClick={() => setDrawerOpen(false)}
-          className="md:hidden p-1 rounded hover:bg-accent"
-        >
+    <div className="flex h-full flex-col">
+      <div className="flex h-12 items-center justify-between px-3">
+        <Link href="/" className="flex items-center gap-2">
+          <BarChart3 className="h-5 w-5 text-primary" />
+          <span className="font-semibold tracking-tight">Stock Pilot</span>
+        </Link>
+        <button onClick={() => setDrawerOpen(false)} className="md:hidden rounded-lg p-1.5 hover:bg-[var(--glass-sel)]" aria-label="关闭菜单">
           <X className="h-4 w-4" />
         </button>
       </div>
-      <nav className="p-4 space-y-4">
-        {navGroups.map((group, gi) => (
-          <div key={gi} className="space-y-1">
-            {group.title && (
-              <div className="px-3 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/50">
-                {group.title}
+
+      <button
+        onClick={openGlobalSearch}
+        className="mx-2 mb-2 flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-[var(--glass-sel)]"
+      >
+        <Search className="h-3.5 w-3.5" />
+        <span className="flex-1 text-left">搜股票、页面、概念</span>
+        <kbd className="text-[11px]">⌘K</kbd>
+      </button>
+
+      <nav className="flex-1 overflow-y-auto px-2 pb-2" aria-label="主导航">
+        {sections.map((s) => {
+          const Icon = s.icon;
+          const isCur = current?.section.id === s.id;
+          const open = isCur || !!expanded[s.id];
+          return (
+            <div key={s.id} className="mb-0.5">
+              <button
+                onClick={() => setExpanded((e) => ({ ...e, [s.id]: !open }))}
+                aria-expanded={open}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors hover:bg-[var(--glass-sel)] ${isCur ? "text-foreground" : "text-muted-foreground"}`}
+              >
+                <Icon className="h-4 w-4 text-primary" />
+                <span className="flex-1 text-left">{s.label}</span>
+                <ChevronRight className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-300 ${open ? "rotate-90" : ""}`} />
+              </button>
+              <div className={`grid transition-[grid-template-rows] duration-300 ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+                <div className="overflow-hidden">
+                  {s.pages.map((p) => {
+                    const active = current?.page.href === p.href;
+                    return (
+                      <Link
+                        key={p.href}
+                        href={p.href}
+                        tabIndex={open ? 0 : -1}
+                        aria-current={active ? "page" : undefined}
+                        className={`my-0.5 flex items-center rounded-xl py-1.5 pl-[38px] pr-3 text-[13px] transition-colors ${
+                          active
+                            ? "bg-[var(--glass-strong)] font-medium text-foreground shadow-[0_1px_4px_rgba(40,50,90,.10)]"
+                            : "text-muted-foreground hover:bg-[var(--glass-sel)] hover:text-foreground"
+                        }`}
+                      >
+                        {p.label}
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
-            )}
-            {group.items.map((item) => {
-              const Icon = item.icon;
-              const isActive = isActiveItem(item);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
-                    isActive
-                      ? "bg-primary/10 text-primary font-medium"
-                      : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span className="flex-1">{item.label}</span>
-                  {item.beta && (
-                    <span className="text-[9px] uppercase tracking-wide text-amber-600/90 font-semibold">
-                      Beta
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </nav>
-      <div className="absolute bottom-4 left-4 right-4">
+
+      <div className="border-t border-[var(--hair)] px-2 py-2">
         <button
           onClick={toggle}
-          className="flex items-center gap-2 w-full rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-accent transition-colors"
+          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-[var(--glass-sel)]"
         >
           {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          {theme === "dark" ? "浅色模式" : "深色模式"}
+          <span className="flex-1 text-left">{theme === "dark" ? "浅色模式" : "深色模式"}</span>
+          <kbd className="text-[11px]">⌘D</kbd>
         </button>
       </div>
-      <div className="absolute bottom-14 left-4 right-4 text-[9px] text-muted-foreground">
-        ⌘K 搜索 · ⌘D 深色
-      </div>
-    </>
+    </div>
   );
 
-  const isLanding = pathname === "/landing";
+  if (pathname === "/landing") {
+    return (
+      <div className="min-h-screen bg-background">
+        <GlobalSearch />
+        {children}
+      </div>
+    );
+  }
 
-  return isLanding ? (
-    <div className="min-h-screen bg-background">
-      <GlobalSearch />
-      {children}
-    </div>
-  ) : (
-    <div className="min-h-screen bg-background">
-      {/* 桌面侧栏 */}
-      <aside className="hidden md:block fixed left-0 top-0 z-40 h-screen w-56 border-r bg-card">
+  return (
+    <div className="min-h-screen">
+      <Wallpaper />
+
+      {/* 桌面:浮在壁纸上的玻璃侧栏 */}
+      <aside className="afr-glass fixed bottom-3 left-3 top-3 z-40 hidden w-56 rounded-[20px] md:block">
         {sidebarContent}
       </aside>
 
-      {/* 移动端 header + drawer */}
-      <header className="md:hidden fixed top-0 left-0 right-0 z-40 h-14 border-b bg-card flex items-center px-4 gap-3">
-        <button onClick={() => setDrawerOpen(true)} className="p-1 rounded hover:bg-accent">
+      {/* 手机:顶栏 + 抽屉 */}
+      <header className="afr-glass fixed left-2 right-2 top-2 z-40 flex h-12 items-center gap-3 rounded-2xl px-3 md:hidden">
+        <button onClick={() => setDrawerOpen(true)} className="rounded-lg p-1.5 hover:bg-[var(--glass-sel)]" aria-label="打开菜单">
           <Menu className="h-5 w-5" />
         </button>
-        <BarChart3 className="h-5 w-5 text-primary" />
-        <span className="font-bold text-base flex-1">Stock Pilot</span>
+        <span className="flex-1 truncate text-sm font-semibold">
+          {current ? `${current.section.label} · ${current.page.label}` : "Stock Pilot"}
+        </span>
+        <button onClick={openGlobalSearch} className="rounded-lg p-1.5 hover:bg-[var(--glass-sel)]" aria-label="搜索">
+          <Search className="h-4 w-4" />
+        </button>
       </header>
 
       {drawerOpen && (
         <>
-          <div
-            className="md:hidden fixed inset-0 z-40 bg-black/40"
-            onClick={() => setDrawerOpen(false)}
-          />
-          <aside className="md:hidden fixed left-0 top-0 z-50 h-screen w-56 border-r bg-card">
+          <div className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px] md:hidden" onClick={() => setDrawerOpen(false)} />
+          <aside className="afr-glass-strong fixed bottom-2 left-2 top-2 z-50 w-64 rounded-[20px] md:hidden">
             {sidebarContent}
           </aside>
         </>
       )}
 
-      <GlobalSearch />
-      <main className="md:ml-56 pt-14 md:pt-0 p-4 md:p-8">{children}</main>
+      <GlobalSearch flags={flags} />
+      <main className="p-4 pt-[72px] md:ml-[248px] md:p-8 md:pl-6">{children}</main>
       <AssistantWidget />
     </div>
   );
