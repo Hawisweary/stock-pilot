@@ -226,6 +226,18 @@ async def portfolio_attribution(portfolio_id: int):
     return _raise_if_error(compute_attribution(portfolio_id))
 
 
+@router.get("/portfolios/{portfolio_id}/risk")
+async def portfolio_risk(portfolio_id: int, stress: bool = True):
+    """D29.5 事前风险(只读):VaR / ES 五种算法、成分 VaR(按持仓 / 行业)、历史情景压力测试、相对沪深 300 主动风险。"""
+    from fastapi.concurrency import run_in_threadpool
+    from services.portfolio_risk import compute_portfolio_risk
+
+    r = await run_in_threadpool(compute_portfolio_risk, portfolio_id, with_stress=stress)
+    if r.get("error") and "portfolio" not in r:
+        raise HTTPException(404, r["error"])
+    return r
+
+
 @router.get("/portfolios/{portfolio_id}/position-perf")
 async def portfolio_position_perf(portfolio_id: int, code: str):
     """单只现持仓的持有期分析:归一曲线 + 沪深300 同期 + 关键点 + vs 300/等权池 超额。"""

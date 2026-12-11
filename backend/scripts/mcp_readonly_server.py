@@ -122,6 +122,13 @@ def portfolio(portfolio_id: int | None = None) -> object:
     return detail
 
 
+def portfolio_risk(portfolio_id: int, stress: bool = True) -> object:
+    r = _get(f"/api/portfolio/portfolios/{int(portfolio_id)}/risk", {"stress": "true" if stress else "false"}, timeout=300)
+    if isinstance(r, dict) and isinstance(r.get("component_var"), dict):  # 只留风险贡献前 10,控制回复长度
+        r["component_var"]["positions"] = r["component_var"]["positions"][:10]
+    return r
+
+
 def data_freshness() -> object:
     h = _get("/api/system/beta-health")
     keep = ("latest_quote_date", "latest_score_date", "score_history_days", "factor_history_days", "universe_size",
@@ -154,6 +161,9 @@ TOOLS = {
                                            "default": "all"}})),
     "portfolio": (portfolio, "模拟盘组合:不给 id 列出全部;给 id 返回持仓、现金、盈亏和指标", _schema(
         {"portfolio_id": {"type": "integer"}})),
+    "portfolio_risk": (portfolio_risk, "模拟盘组合事前风险:VaR / ES(五种算法)、各持仓和行业的风险贡献、历史情景压力测试、"
+                       "相对沪深 300 跟踪误差", _schema({"portfolio_id": {"type": "integer"},
+                                                    "stress": {"type": "boolean", "default": True}}, ["portfolio_id"])),
     "data_freshness": (data_freshness, "行情 / 评分最新日期、历史长度、数据质量概况", _schema({})),
 }
 

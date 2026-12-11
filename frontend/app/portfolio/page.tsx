@@ -9,6 +9,7 @@ import { BetaDualChart } from "@/components/BetaDualChart";
 import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ReferenceLine, ResponsiveContainer } from "recharts";
 import { Skeleton, EmptyState, StatTile } from "@/components/ui/data-ui";
 import { api } from "@/lib/api";
+import { PortfolioRiskPanel } from "@/components/PortfolioRiskPanel";
 import { useToast } from "@/lib/useToast";
 import type {
   PortfolioDetail, PortfolioSummary, PortfolioPosition, PositionPerf, PerfRow,
@@ -1212,6 +1213,7 @@ function PerformanceTab({ pid }: { pid: number }) {
   const maxAbs = Math.max(...attr.rows.map((r) => Math.abs(r.contribution_pp)), 0.01);
   return (
     <div className="space-y-3">
+      <PortfolioRiskPanel pid={pid} />
       <div className="grid grid-cols-3 divide-x divide-border rounded-md border border-border bg-card">
         <StatTile label="总贡献" value={`${attr.total_contribution_pp >= 0 ? "+" : ""}${attr.total_contribution_pp}pp`}
           tone={attr.total_contribution_pp >= 0 ? "up" : "down"} sub={`总盈亏 ¥${attr.total_pnl.toLocaleString()}`} />
