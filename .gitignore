@@ -66,3 +66,7 @@ third_party/
 .envrc
 .env.local
 snapshot/
+
+# .env 的备份(主机流程写库前 cp backend/.env backend/.env.bak_<日期>),里面有密钥
+.env.bak*
+*.env.bak*

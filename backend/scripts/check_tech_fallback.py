@@ -73,8 +73,11 @@ def analyze(conn, since: str | None = None) -> dict:
         m["momentum_score"] = float("nan")
     eq_c = (m["technical_score"] - m["cache_score"]).abs() < 0.01
     eq_m = (m["technical_score"] - m["momentum_score"]).abs() < 0.01
+    # 动量分(基本面动量)大多是默认值 50.0;技术分恰好也是 50 时相等是巧合,单独列出,不算"动量分冒充技术分"
+    tie50 = eq_m & ((m["momentum_score"] - 50).abs() < 0.01)
     m["match"] = "都不相等(当天算出)"
-    m.loc[eq_m & ~eq_c, "match"] = "= 动量分(factor_scores)"
+    m.loc[eq_m & ~eq_c & ~tie50, "match"] = "= 动量分(factor_scores)"
+    m.loc[eq_m & ~eq_c & tie50, "match"] = "= 动量分但两边都是 50(默认值巧合,不算)"
     m.loc[eq_c & ~eq_m, "match"] = "= 缓存分:" + m["engine"].astype(str)
     m.loc[eq_c & eq_m, "match"] = "= 缓存分且 = 动量分"
     match = {}
@@ -106,6 +109,7 @@ def analyze(conn, since: str | None = None) -> dict:
         "no_f003_no_cache": int(len(no_f3) - len(filled)),
         "fill_by_engine": by_engine,
         "match": match,
+        "momentum_is_50": int(((m["momentum_score"] - 50).abs() < 0.01).sum()),
         "f003_tech_score_mean": round(float(m.loc[m["has_f003"], "technical_score"].mean()), 2)
         if m["has_f003"].any() else None,
         "cache_rows_by_engine": cache.groupby("engine").size().astype(int).to_dict(),
@@ -162,6 +166,7 @@ def main() -> None:
     print("  和候选来源逐一比:")
     for k, d in sorted(r["match"].items(), key=lambda kv: -kv[1]["rows"]):
         print(f"    {k}:{d['rows']} 行,{d['dates']}(其中当天有 F003 {d['with_f003']})")
+    print(f"  动量分(as-of)正好是 50 的行:{r.get('momentum_is_50', 0)} / {r.get('rows_with_tech', 0)}")
     print(f"  缓存表各来源行数:{r['cache_rows_by_engine']}")
     conn = connect_db(ro=True)
     try:
