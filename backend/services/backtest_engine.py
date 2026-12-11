@@ -780,7 +780,7 @@ def run_backtest(
 
     result = attach_meta(result)
     if isinstance(result, dict) and result.get("score_history_start") and isinstance(result.get("meta"), dict):
-        tail = ("金叉股按代码顺序选(没有综合分排序)" if strategy == "dual_ma" else "空仓或少持仓")
+        tail = ("金叉股按代码顺序选,没有综合分排序" if strategy == "dual_ma" else "空仓或少持仓")
         result["meta"].setdefault("warnings", []).append(
             f"评分历史从 {result['score_history_start']} 开始,回测起点 {dates[0]} 到这天之前没有可用分数({tail})")
     return result
