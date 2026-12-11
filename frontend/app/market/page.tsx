@@ -23,6 +23,7 @@ import { RegimeValidationCard } from "@/components/RegimeValidationCard";
 import { StrategyRegimeMatrixCard } from "@/components/StrategyRegimeMatrixCard";
 import { MarketBreadthCard } from "@/components/MarketBreadthCard";
 import { VolTemperatureCard } from "@/components/VolTemperatureCard";
+import { ErpCard } from "@/components/ErpCard";
 
 export default function MarketPage() {
   const toast = useToast();
@@ -98,6 +99,7 @@ export default function MarketPage() {
             </p>
           </div>
           <VolTemperatureCard />
+          <ErpCard />
           <MarketRegimeTimelineCard />
           <MarketRegimeCard />
           <RegimeLayersCompareCard />

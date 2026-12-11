@@ -32,6 +32,8 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from services.erp_service import load_shiller  # noqa: E402,F401  展示服务和研究脚本共用
+
 HORIZONS = (20, 60, 120, 250)
 PCT_WINDOW = 750  # 滚动分位窗口(约 3 年交易日)
 
@@ -116,21 +118,6 @@ def study_one(close: pd.Series, erp: pd.Series, split: str, horizons=HORIZONS, p
             "tier_mean_return_pct": {str(int(k)): round(float(np.expm1(v)) * 100, 2) for k, v in g.items()},
             "oos": oos_r2(fwd, d["erp"], h, min_train, min_fit),
         }
-    return out
-
-
-def load_shiller(path: str, earnings_lag: int = 3) -> pd.DataFrame:
-    """Shiller ie_data.xls(Data 页)→ 月度 P、D、E、GS10 和全收益指数 tr、ERP。
-    时点:E 是截至当月的 12 个月盈利,公布有滞后,往后挪 earnings_lag 个月才算已知;P 是当月日收盘均值。"""
-    d = pd.read_excel(path, sheet_name="Data", header=7)
-    d = d[pd.to_numeric(d["Date"], errors="coerce").notna()].copy()
-    ym = d["Date"].astype(float).map(lambda x: f"{int(x)}-{int(round((x - int(x)) * 100)):02d}")
-    d.index = pd.to_datetime(ym) + pd.offsets.MonthEnd(0)
-    out = pd.DataFrame({k: pd.to_numeric(d[c], errors="coerce") for k, c in
-                        (("P", "P"), ("D", "D"), ("E", "E"), ("gs10", "Rate GS10"))}).dropna(subset=["P"])
-    div = out["D"].ffill() / 12
-    out["tr"] = (out["P"] + div).div(out["P"].shift(1)).fillna(1).cumprod()
-    out["erp"] = out["E"].shift(earnings_lag) / out["P"] - out["gs10"] / 100
     return out
 
 

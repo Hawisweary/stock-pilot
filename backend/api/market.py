@@ -298,6 +298,17 @@ async def market_breadth(days: int = Query(30, ge=1, le=250, description="创新
     }
 
 
+@router.get("/erp")
+def equity_risk_premium(force: bool = Query(False, description="忽略当天缓存重算")):
+    """股权风险溢价(D29.9):沪深 300 日度、标普 500 月度的最新值、10 年分位、估值提示和近 10 年月末序列。
+
+    只做展示,不是择时信号。不写库,按天文件缓存。
+    """
+    from services.erp_service import get_erp
+
+    return get_erp(force=force)
+
+
 @router.get("/vol-temperature")
 async def vol_temperature(days: int = Query(260, ge=20, le=1500, description="历史序列天数")):
     """波动率温度:ETF 期权 30 天平值隐含波动率、一年分位、20 日已实现波动、VRP、期限斜率(D28 第 4 条)。
