@@ -298,6 +298,29 @@ async def market_breadth(days: int = Query(30, ge=1, le=250, description="创新
     }
 
 
+@router.get("/xasset")
+async def xasset_overview(force: bool = False):
+    """D30 跨资产总览(只读版):按类别的外部序列最新值 / 涨跌 / 1 年分位 / 迷你走势 + 样本外通过的信号。
+    北京时间每天第一次请求时并发拉取(十几秒),之后读 data/cache/xasset.json。"""
+    from fastapi.concurrency import run_in_threadpool
+    from services.xasset_service import get_xasset, summary
+
+    return summary(await run_in_threadpool(get_xasset, force))
+
+
+@router.get("/xasset/{sid}")
+async def xasset_series(sid: str):
+    """单个序列近 3 年日线(读同一份缓存)。"""
+    from fastapi import HTTPException
+    from fastapi.concurrency import run_in_threadpool
+    from services.xasset_service import get_xasset, history
+
+    s = history(await run_in_threadpool(get_xasset, False), sid)
+    if s is None:
+        raise HTTPException(404, f"没有序列 {sid}")
+    return s
+
+
 @router.get("/erp")
 def equity_risk_premium(force: bool = Query(False, description="忽略当天缓存重算")):
     """股权风险溢价(D29.9):沪深 300 日度、标普 500 月度的最新值、10 年分位、估值提示和近 10 年月末序列。

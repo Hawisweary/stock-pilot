@@ -7,7 +7,7 @@ type Msg = { role: "user" | "bot"; text: string };
 const SUGGESTIONS = ["什么是市盈率?", "K线怎么看?", "什么是复权?", "选股筛选怎么用?", "定投适合新手吗?"];
 
 const PAGE_NAMES: Record<string, string> = {
-  global: "全球市场", learn: "新手教程", market: "市场行情", screener: "选股筛选",
+  global: "全球市场", xasset: "跨资产", learn: "新手教程", market: "市场行情", screener: "选股筛选",
   heatmap: "V5热力图", etf: "ETF列表", stocks: "股票列表", calendar: "财报日历", data: "数据中心",
 };
 function pageContext(pathname: string): string {

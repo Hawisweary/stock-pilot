@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import { LayoutDashboard, BarChart3, Database, TrendingUp, Moon, Sun, Activity, Grid3X3, FlaskConical, Briefcase, Menu, X, Filter, CalendarDays, ShieldCheck, Coins, DollarSign, BookOpen } from "lucide-react";
+import { LayoutDashboard, BarChart3, Database, TrendingUp, Moon, Sun, Activity, Grid3X3, FlaskConical, Briefcase, Menu, X, Filter, CalendarDays, ShieldCheck, Coins, DollarSign, BookOpen, Layers } from "lucide-react";
 import { useTheme } from "@/components/ThemeProvider";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { AssistantWidget } from "@/components/AssistantWidget";
@@ -37,6 +37,7 @@ const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
       { href: "/us", label: "美股", icon: DollarSign },
       { href: "/us-etf", label: "美股 ETF", icon: Coins },
       { href: "/global", label: "全球市场", icon: Activity },
+      { href: "/xasset", label: "跨资产", icon: Layers },
       { href: "/screener", label: "选股筛选", icon: Filter },
       { href: "/calendar", label: "财报日历", icon: CalendarDays },
       { href: "/heatmap", label: "V5 热力图", icon: Grid3X3 },
