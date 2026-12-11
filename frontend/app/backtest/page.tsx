@@ -3,7 +3,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { BetaShell, BetaTabs, BETA_TABS } from "@/components/BetaShell";
+import { BetaShell } from "@/components/BetaShell";
 import { BetaDualChart } from "@/components/BetaDualChart";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/useToast";
@@ -177,7 +177,6 @@ function BacktestInner() {
 
   return (
     <BetaShell title="回测系统" subtitle="默认综合分 Top N · 含成本与 T+1">
-      <BetaTabs active="backtest" tabs={BETA_TABS} />
 
       <div className="flex gap-2 flex-wrap">
         {(["single", "rolling", "scan", "walkforward", "history"] as Tab[]).map((t) => (

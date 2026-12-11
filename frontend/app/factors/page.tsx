@@ -4,7 +4,7 @@ import { useState, useEffect, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { BetaShell, BetaTabs, BETA_TABS } from "@/components/BetaShell";
+import { BetaShell } from "@/components/BetaShell";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/useToast";
 import type { FactorIcRow, IcHeatmap } from "@/types/beta";
@@ -278,7 +278,6 @@ function FactorsLabInner() {
 
   return (
     <BetaShell title="因子实验室" subtitle="因子库 · IC 分析 · 自定义因子 · 相关矩阵">
-      <BetaTabs active="factors" tabs={BETA_TABS} />
 
       <div className="flex gap-2 flex-wrap">
         {[

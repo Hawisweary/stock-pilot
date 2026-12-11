@@ -2,6 +2,8 @@
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
+import { PageHeader, KpiStrip, Panel, SourceTag } from "@/components/PageShell";
+import { Histogram, HBars } from "@/components/MiniCharts";
 
 function heatColor(score: number) {
   if (score >= 80) return "#16a34a";
@@ -28,6 +30,7 @@ export default function HeatmapPage() {
   // 后端返回中文维度 key(基本面/…/V5综合)+ industry 字段;默认选综合分
   const [activeDim, setActiveDim] = useState("V5综合");
   const [selected, setSelected] = useState<HeatRow | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const router = useRouter();
 
   useEffect(() => {
@@ -67,122 +70,119 @@ export default function HeatmapPage() {
     });
   }, [data, activeDim]);
 
+  const indAvg = grouped.map(({ industry, rows }) => ({
+    key: industry,
+    label: industry,
+    value: rows.reduce((s, r) => s + Number(r[activeDim] ?? 0), 0) / rows.length,
+    sub: `${rows.length} 只`,
+  }));
+  const curInd = picked && grouped.some((g) => g.industry === picked) ? picked : grouped[0]?.industry ?? null;
+  const curRows = grouped.find((g) => g.industry === curInd)?.rows ?? [];
+
   if (!data) return <div className="animate-pulse h-96 bg-muted rounded" />;
 
   const dims = data.dims.length ? data.dims : ["V5综合"];
+  const vals = data.matrix.map((r) => Number(r[activeDim])).filter((v) => Number.isFinite(v));
+  const sorted = [...vals].sort((a, b) => a - b);
+  const med = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+  const hi = vals.filter((v) => v >= 70).length;
+  const dimName = DIM_CN[activeDim] ?? activeDim;
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-bold">V5 评分热力图</h1>
-          <p className="text-xs text-muted-foreground mt-1">按行业分组 · 色块颜色 = 选中维度得分</p>
-        </div>
-        {/* 维度切换 */}
-        <div className="flex flex-wrap gap-1 max-w-sm justify-end">
-          {dims.map((d) => (
-            <button
-              key={d}
-              onClick={() => setActiveDim(d)}
-              className={`text-[10px] px-2 py-0.5 rounded border transition-colors ${
-                activeDim === d
-                  ? "bg-primary text-primary-foreground border-primary"
-                  : "hover:bg-accent border-border"
-              }`}
-            >
-              {DIM_CN[d] ?? d}
-            </button>
-          ))}
-        </div>
+    <div>
+      <PageHeader />
+
+      <div className="afr-glass mb-4 flex flex-wrap items-center gap-1 rounded-2xl p-1.5" role="tablist" aria-label="评分维度">
+        {dims.map((d) => (
+          <button
+            key={d}
+            role="tab"
+            aria-selected={activeDim === d}
+            onClick={() => setActiveDim(d)}
+            className={`rounded-full px-3 py-1 text-xs transition-colors ${
+              activeDim === d ? "bg-[var(--glass-strong)] font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {DIM_CN[d] ?? d}
+          </button>
+        ))}
       </div>
+
+      <KpiStrip
+        items={[
+          { label: "覆盖股票", value: vals.length.toLocaleString("zh-CN"), sub: `${grouped.length} 个行业` },
+          { label: `${dimName} · 中位数`, value: med != null ? med.toFixed(1) : "—", sub: "满分 100" },
+          { label: "70 分以上", value: hi.toLocaleString("zh-CN"), sub: vals.length ? `占 ${((hi / vals.length) * 100).toFixed(1)}%` : "" },
+          { label: "平均分最高的行业", value: indAvg[0]?.label ?? "—", sub: indAvg[0] ? `平均 ${indAvg[0].value.toFixed(1)} · ${indAvg[0].sub}` : "" },
+        ]}
+      />
 
       {data.matrix.length === 0 ? (
         <p className="text-sm text-muted-foreground">暂无 V5 数据，请先在数据页同步 V5 或重算评分。</p>
       ) : (
-        <div className="flex gap-4">
-          {/* Treemap-style grid */}
-          <div className="flex-1 space-y-4">
-            {grouped.map(({ industry, rows }) => {
-              const avg = rows.reduce((s, r) => s + Number(r[activeDim] ?? 0), 0) / rows.length;
-              return (
-                <div key={industry}>
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <span className="text-xs font-semibold text-muted-foreground">{industry}</span>
-                    <span
-                      className="text-[10px] font-bold px-1.5 py-0.5 rounded text-white"
-                      style={{ backgroundColor: heatColor(avg) }}
-                    >
-                      均 {avg.toFixed(0)}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {rows.map((row) => {
-                      const v = row[activeDim];
-                      const num = v == null ? null : Number(v);
-                      const bg = num == null ? "#e5e7eb" : heatColor(num);
-                      return (
-                        <button
-                          key={row.code}
-                          onClick={() => setSelected(row)}
-                          className="rounded p-1.5 text-left transition-all hover:scale-105 hover:shadow-md"
-                          style={{
-                            backgroundColor: bg,
-                            color: num != null && num >= 50 ? "#fff" : "#1a1a1a",
-                            minWidth: "62px",
-                          }}
-                        >
-                          <div className="text-[9px] font-mono opacity-80">{row.code}</div>
-                          <div className="text-[10px] font-semibold truncate max-w-[56px]">
-                            {String(row.name).slice(0, 4)}
-                          </div>
-                          <div className="text-xs font-bold">{num != null ? num.toFixed(0) : "—"}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
+        <>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Panel title={`${dimName} · 分数分布`} source={<SourceTag>{vals.length} 只</SourceTag>} className="!mb-0">
+              <Histogram values={vals} markers={[{ at: 70, label: "70 分" }]} height={220} />
+            </Panel>
+            <Panel title="各行业平均分" source="点一个行业,看下面每只股票" className="!mb-0">
+              <div className="max-h-[252px] overflow-y-auto pr-1">
+                <HBars rows={indAvg} max={100} onPick={setPicked} picked={curInd}
+                  tone={(v) => heatColor(v)} />
+              </div>
+            </Panel>
           </div>
 
-          {/* Detail drawer */}
-          {selected && (
-            <div className="w-56 shrink-0 rounded-xl border bg-card p-4 space-y-3 h-fit sticky top-4">
-              <div className="flex items-start justify-between">
-                <div>
-                  <div className="font-bold text-sm">{selected.name}</div>
-                  <div className="text-xs font-mono text-muted-foreground">{selected.code}</div>
-                </div>
-                <button onClick={() => setSelected(null)} className="text-muted-foreground hover:text-foreground">
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {dims.map((d) => {
-                  const num = selected[d] == null ? null : Number(selected[d]);
+          <Panel title={`${curInd ?? ""} · 每只股票的${dimName}`} source={<SourceTag>{curRows.length} 只 · 色块越绿分越高</SourceTag>} className="mt-4">
+            <div className="flex gap-4">
+              <div className="flex flex-1 flex-wrap content-start gap-1.5">
+                {curRows.map((row) => {
+                  const v = row[activeDim];
+                  const num = v == null ? null : Number(v);
                   const bg = num == null ? "#e5e7eb" : heatColor(num);
                   return (
-                    <div key={d} className="flex items-center justify-between text-xs">
-                      <span className="text-muted-foreground">{DIM_CN[d] ?? d}</span>
-                      <span
-                        className="font-bold px-1.5 py-0.5 rounded text-[10px] text-white"
-                        style={{ backgroundColor: num != null ? bg : "#9ca3af" }}
-                      >
-                        {num != null ? num.toFixed(0) : "—"}
-                      </span>
-                    </div>
+                    <button
+                      key={row.code}
+                      onClick={() => setSelected(row)}
+                      className={`rounded-lg p-1.5 text-left transition-transform hover:scale-105 ${selected?.code === row.code ? "ring-2 ring-primary" : ""}`}
+                      style={{ backgroundColor: bg, color: num != null && num >= 50 ? "#fff" : "#1a1a1a", minWidth: "62px" }}
+                    >
+                      <div className="font-mono text-[9px] opacity-80">{row.code}</div>
+                      <div className="max-w-[56px] truncate text-[10px] font-semibold">{String(row.name).slice(0, 4)}</div>
+                      <div className="text-xs font-bold">{num != null ? num.toFixed(0) : "—"}</div>
+                    </button>
                   );
                 })}
               </div>
-              <button
-                onClick={() => router.push(`/stocks/${selected.stock_id}`)}
-                className="w-full text-xs bg-primary text-primary-foreground rounded px-3 py-1.5 hover:opacity-90"
-              >
-                查看详情 →
-              </button>
+
+              {selected && (
+                <div className="afr-glass-strong sticky top-4 h-fit w-56 shrink-0 space-y-3 rounded-2xl p-4">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <div className="text-sm font-bold">{selected.name}</div>
+                      <div className="font-mono text-xs text-muted-foreground">{selected.code}</div>
+                    </div>
+                    <button onClick={() => setSelected(null)} className="text-muted-foreground hover:text-foreground" aria-label="关闭">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <HBars
+                    rows={dims.map((d) => ({ key: d, label: DIM_CN[d] ?? d, value: selected[d] == null ? 0 : Number(selected[d]) }))}
+                    max={100}
+                    fmt={(v) => v.toFixed(0)}
+                    tone={(v) => heatColor(v)}
+                  />
+                  <button
+                    onClick={() => router.push(`/stocks/${selected.stock_id}`)}
+                    className="w-full rounded-full bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:opacity-90"
+                  >
+                    查看详情 →
+                  </button>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </Panel>
+        </>
       )}
     </div>
   );

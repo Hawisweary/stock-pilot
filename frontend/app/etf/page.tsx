@@ -1,5 +1,6 @@
 "use client";
-import { PageHeader } from "@/components/PageShell";
+import { PageHeader, KpiStrip, Panel, SourceTag } from "@/components/PageShell";
+import { HBars } from "@/components/MiniCharts";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 
@@ -50,6 +51,12 @@ export default function EtfPage() {
   const [cats, setCats] = useState<{ category: string; n: number; reps: number }[]>([]);
   const [page, setPage] = useState(0);
   const PAGE = 100;
+  const [all, setAll] = useState<EtfRow[]>([]);
+
+  // 摘要和类别图用全量(不受搜索 / 类别筛选影响)
+  useEffect(() => {
+    fetch("/api/etf/list?sort=amount&limit=2000").then((r) => r.json()).then((d) => setAll(d.etfs ?? [])).catch(() => {});
+  }, []);
 
   const load = useCallback(() => {
     const params = new URLSearchParams({ sort, limit: "2000" });
@@ -85,7 +92,50 @@ export default function EtfPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader />
+      <PageHeader asof={asOf ?? undefined} />
+      {all.length > 0 && (() => {
+        const withChg = all.filter((r) => r.pct_chg != null);
+        const ups = withChg.filter((r) => (r.pct_chg ?? 0) > 0).length;
+        const amt = all.reduce((t, r) => t + (r.amount ?? 0), 0);
+        const by = new Map<string, EtfRow[]>();
+        all.forEach((r) => { const c = r.category || "其他"; by.set(c, [...(by.get(c) ?? []), r]); });
+        const catRows = [...by.entries()].map(([c, rs]) => {
+          const cs = rs.filter((r) => r.pct_chg != null);
+          return { c, n: rs.length, chg: cs.length ? cs.reduce((t, r) => t + (r.pct_chg ?? 0), 0) / cs.length : 0, amt: rs.reduce((t, r) => t + (r.amount ?? 0), 0) };
+        });
+        const pick = (k: string) => { setCategory(k === category ? "" : k); setPage(0); };
+        return (
+          <>
+            <KpiStrip
+              items={[
+                { label: "ETF 总数", value: all.length.toLocaleString("zh-CN"), sub: `${by.size} 个类别` },
+                { label: "去重后代表", value: all.filter((r) => r.is_repr).length.toLocaleString("zh-CN"), sub: "同类高度相关的只留一只" },
+                { label: "当天上涨", value: withChg.length ? `${((ups / withChg.length) * 100).toFixed(0)}%` : "—", sub: `${ups} / ${withChg.length} 只` },
+                { label: "成交额合计", value: fmtAmount(amt), sub: asOf ?? "" },
+              ]}
+            />
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <Panel title="各类别 · 当天平均涨跌" source="点类别筛选下面的表" className="!mb-0">
+                <HBars
+                  rows={[...catRows].sort((a, b) => b.chg - a.chg).map((r) => ({ key: r.c, label: r.c, value: r.chg, sub: `${r.n} 只` }))}
+                  fmt={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`}
+                  tone={(v) => (v >= 0 ? "var(--up)" : "var(--down)")}
+                  onPick={pick}
+                  picked={category || null}
+                />
+              </Panel>
+              <Panel title="各类别 · 成交额" source={<SourceTag>钱主要在哪类 ETF 上</SourceTag>} className="!mb-0">
+                <HBars
+                  rows={[...catRows].sort((a, b) => b.amt - a.amt).map((r) => ({ key: r.c, label: r.c, value: r.amt }))}
+                  fmt={(v) => fmtAmount(v)}
+                  onPick={pick}
+                  picked={category || null}
+                />
+              </Panel>
+            </div>
+          </>
+        );
+      })()}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold">ETF 列表</h2>

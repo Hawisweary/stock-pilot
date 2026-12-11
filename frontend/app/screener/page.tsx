@@ -1,11 +1,12 @@
 "use client";
 
+import { PageHeader } from "@/components/PageShell";
 import { useEffect, useState, useCallback, Suspense } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { scoreTextClass, scoreBgClass } from "@/lib/scoreColors";
 import { exportCsv } from "@/lib/csvExport";
-import { Filter, RotateCcw, Download, ChevronUp, ChevronDown, PlayCircle } from "lucide-react";
+import { RotateCcw, Download, ChevronUp, ChevronDown, PlayCircle } from "lucide-react";
 
 // ── 类型 ────────────────────────────────────────────────
 interface RangeFilter { min?: number; max?: number }
@@ -210,13 +211,8 @@ function ScreenerPage() {
   return (
     <div className="space-y-3">
       {/* 标题行 */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight flex items-center gap-2">
-            <Filter className="h-5 w-5 text-muted-foreground" /> 选股筛选
-          </h1>
-          <p className="text-sm text-muted-foreground">基于 V5 十维评分的多条件筛选</p>
-        </div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <PageHeader className="!mb-0 min-w-0 flex-1" />
         <div className="flex gap-2">
           <button
             onClick={() => {

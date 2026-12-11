@@ -4,7 +4,9 @@ import { useState, useEffect, useRef, Suspense, Fragment } from "react";
 import { useSearchParams } from "next/navigation";
 import { Bell, AlertTriangle, Lock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { BetaShell, BetaTabs, BETA_TABS } from "@/components/BetaShell";
+import { BetaShell } from "@/components/BetaShell";
+import { KpiStrip, SegTabs } from "@/components/PageShell";
+import { useHashTab } from "@/lib/useHashTab";
 import { BetaDualChart } from "@/components/BetaDualChart";
 import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ReferenceLine, ResponsiveContainer } from "recharts";
 import { Skeleton, EmptyState, StatTile } from "@/components/ui/data-ui";
@@ -27,7 +29,14 @@ import {
   type StrategyOption,
 } from "@/lib/strategies";
 
-type Tab = "holdings" | "perf" | "compare" | "settings";
+type Tab = "holdings" | "risk" | "perf" | "compare" | "settings";
+const PF_TABS: { id: Tab; label: string }[] = [
+  { id: "holdings", label: "持仓交易" },
+  { id: "risk", label: "风险" },
+  { id: "perf", label: "收益归因" },
+  { id: "compare", label: "vs 回测" },
+  { id: "settings", label: "设置" },
+];
 
 export default function PortfolioPage() {
   return (
@@ -43,7 +52,7 @@ function PortfolioInner() {
   const [pfs, setPfs] = useState<PortfolioSummary[]>([]);
   const [selected, setSelected] = useState<PortfolioDetail | null>(null);
   const [metrics, setMetrics] = useState<PortfolioMetrics | null>(null);
-  const [tab, setTab] = useState<Tab>("holdings");
+  const [tab, setTab] = useHashTab<Tab>(PF_TABS.map((t) => t.id), "holdings");
   const [expHold, setExpHold] = useState<string | null>(null);
   const [holdPerf, setHoldPerf] = useState<Record<string, PositionPerf>>({});
   const toggleHold = async (code: string, pid: number) => {
@@ -117,11 +126,11 @@ function PortfolioInner() {
   useEffect(() => {
     if (urlPortfolioHandled.current || pfs.length === 0) return;
     const idParam = sp.get("id");
-    if (!idParam) return;
     const pid = Number(idParam);
-    if (!Number.isFinite(pid) || !pfs.some((p) => p.id === pid)) return;
     urlPortfolioHandled.current = true;
-    select(pid);
+    // 网址带 id 就开那个;没带就默认开第一个,页面一进来就有数字可看
+    if (idParam && Number.isFinite(pid) && pfs.some((p) => p.id === pid)) select(pid);
+    else if (!selected) select(pfs[0].id);
   }, [sp, pfs]);
   useEffect(() => {
     api.strategyList(true).then((r) => {
@@ -408,7 +417,6 @@ function PortfolioInner() {
 
   return (
     <BetaShell title="模拟交易" subtitle="实时/EOD 定价 · 滑点 · 涨跌停 · T+1">
-      <BetaTabs active="portfolio" tabs={BETA_TABS} />
 
       {pricingCtx && (
         <PricingBanner ctx={pricingCtx} />
@@ -422,12 +430,17 @@ function PortfolioInner() {
         </div>
       </div>
 
-      <div className="grid md:grid-cols-3 gap-2">
-        {pfs.map((p) => (
-          <div key={p.id} className={`p-3 rounded-lg border ${selected?.id === p.id ? "border-primary ring-1" : ""}`}>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-5">
+        {pfs.map((p) => {
+          const ret = p.initial_cash ? (p.total_value / p.initial_cash - 1) * 100 : null;
+          return (
+          <div key={p.id} className={`afr-glass rounded-2xl px-3 py-2 ${selected?.id === p.id ? "!bg-[var(--glass-strong)] ring-[1.5px] ring-primary" : ""}`}>
             <button onClick={() => select(p.id)} className="w-full text-left">
-              <div className="font-bold text-sm">{p.name}</div>
-              <div className="text-lg">¥{Number(p.total_value).toLocaleString()}</div>
+              <div className="truncate text-sm font-semibold">{p.name}</div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-mono text-sm tabular-nums">¥{Number(p.total_value).toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</span>
+                {ret != null && <span className={`font-mono text-xs tabular-nums ${ret >= 0 ? "text-up" : "text-down"}`}>{ret >= 0 ? "+" : ""}{ret.toFixed(1)}%</span>}
+              </div>
             </button>
             <div className="flex gap-3 mt-1">
               <button
@@ -437,29 +450,26 @@ function PortfolioInner() {
               <button onClick={() => removePf(p.id)} className="text-[10px] text-muted-foreground hover:text-destructive">删除</button>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {selected && (
         <>
           {metrics && (
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-center text-xs">
-              <Stat label="累计收益" value={`${metrics.total_return_pct}%`} positive={metrics.total_return_pct >= 0} />
-              <Stat label="最大回撤" value={`${metrics.max_drawdown_pct}%`} />
-              <Stat label="胜率" value={`${metrics.win_rate_pct}%`} />
-              <Stat label="运行天数" value={String(metrics.days_running)} />
-              <Stat label="已实现盈亏" value={`¥${metrics.realized_pnl}`} positive={metrics.realized_pnl >= 0} />
-            </div>
+            <KpiStrip
+              items={[
+                { label: `${selected.name} · 累计收益`, value: <span className={metrics.total_return_pct >= 0 ? "text-up" : "text-down"}>{metrics.total_return_pct}%</span>, sub: `运行 ${metrics.days_running} 天` },
+                { label: "最大回撤", value: `${metrics.max_drawdown_pct}%`, sub: "从最高点往下" },
+                { label: "胜率", value: `${metrics.win_rate_pct}%`, sub: "已平仓交易" },
+                { label: "已实现盈亏", value: <span className={metrics.realized_pnl >= 0 ? "text-up" : "text-down"}>¥{Number(metrics.realized_pnl).toLocaleString()}</span>, sub: "不含持仓浮盈" },
+              ]}
+            />
           )}
 
-          <div className="flex gap-2 border-b pb-1">
-            {(["holdings", "perf", "compare", "settings"] as Tab[]).map((t) => (
-              <button key={t} onClick={() => setTab(t)}
-                className={`px-3 py-1 text-xs rounded-t ${tab === t ? "bg-muted font-medium" : "text-muted-foreground"}`}>
-                {t === "holdings" ? "持仓交易" : t === "perf" ? "表现分析" : t === "compare" ? "vs 回测" : "设置"}
-              </button>
-            ))}
-            <a href={api.portfolioExportUrl(selected.id)} className="ml-auto text-xs text-primary underline self-center">导出 CSV</a>
+          <div className="flex flex-wrap items-center gap-2">
+            <SegTabs tabs={PF_TABS} value={tab} onChange={setTab} className="!mb-0" />
+            <a href={api.portfolioExportUrl(selected.id)} className="ml-auto text-xs text-primary hover:underline">导出 CSV</a>
           </div>
 
           {tab === "holdings" && (
@@ -834,6 +844,7 @@ function PortfolioInner() {
             </div>
           )}
 
+          {tab === "risk" && selected && <PortfolioRiskPanel pid={selected.id} />}
           {tab === "perf" && selected && <PerformanceTab pid={selected.id} />}
 
           {tab === "compare" && (
@@ -990,14 +1001,6 @@ function positionPnlColor(p: PortfolioPosition) {
   return positionMainPct(p) >= 0 ? "text-up" : "text-down";
 }
 
-function Stat({ label, value, positive }: { label: string; value: string; positive?: boolean }) {
-  return (
-    <div className="bg-muted rounded p-2">
-      <div className={`font-bold font-mono tabular-nums ${positive === true ? "text-up" : positive === false ? "text-down" : ""}`}>{value}</div>
-      <div className="text-muted-foreground">{label}</div>
-    </div>
-  );
-}
 
 function BuildControls(props: {
   buildN: number; setBuildN: (n: number) => void;
@@ -1213,7 +1216,6 @@ function PerformanceTab({ pid }: { pid: number }) {
   const maxAbs = Math.max(...attr.rows.map((r) => Math.abs(r.contribution_pp)), 0.01);
   return (
     <div className="space-y-3">
-      <PortfolioRiskPanel pid={pid} />
       <div className="grid grid-cols-3 divide-x divide-border rounded-md border border-border bg-card">
         <StatTile label="总贡献" value={`${attr.total_contribution_pp >= 0 ? "+" : ""}${attr.total_contribution_pp}pp`}
           tone={attr.total_contribution_pp >= 0 ? "up" : "down"} sub={`总盈亏 ¥${attr.total_pnl.toLocaleString()}`} />

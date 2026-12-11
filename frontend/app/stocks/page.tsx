@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/PageShell";
 import { useEffect, useState, useRef, useCallback, Suspense } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { StockTable } from "@/components/StockTable";
@@ -491,15 +492,8 @@ function StocksPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between border-b border-border pb-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">股票列表</h1>
-          {v5CalcDate && (
-            <p className="text-xs text-muted-foreground mt-0.5">
-              V5 评分日 <span className="font-mono">{v5CalcDate}</span> · 与 Dashboard 排名同源
-            </p>
-          )}
-        </div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <PageHeader className="!mb-0 min-w-0 flex-1" asof={v5CalcDate ?? undefined} asofLabel="V5 评分日" />
         <div className="flex items-center gap-2">
           <button
             type="button"

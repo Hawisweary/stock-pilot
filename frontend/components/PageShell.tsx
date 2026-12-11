@@ -6,19 +6,22 @@ import { usePathname } from "next/navigation";
 import { findNav } from "@/lib/nav";
 
 /** 页头:分类 › 页面、标题、这页回答什么、数据日期。标题和问题默认取导航配置。 */
-export function PageHeader({ title, question, asof, actions }: {
+export function PageHeader({ title, question, asof, asofLabel = "数据截至", actions, className = "" }: {
   title?: string;
   question?: string;
   asof?: string;
+  /** 日期前面的说法,默认“数据截至” */
+  asofLabel?: string;
   actions?: React.ReactNode;
+  className?: string;
 }) {
   const nav = findNav(usePathname());
   return (
-    <header className="mb-5 flex flex-wrap items-end gap-x-6 gap-y-2">
+    <header className={`mb-5 flex flex-wrap items-end gap-x-6 gap-y-2 ${className}`}>
       <div className="min-w-0 flex-1">
         <div className="text-xs text-muted-foreground">
           {nav ? `${nav.section.label} › ${nav.page.label}` : ""}
-          {asof ? ` · 数据截至 ${asof}` : ""}
+          {asof ? ` · ${asofLabel} ${asof}` : ""}
         </div>
         <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-tight text-balance">{title ?? nav?.page.label}</h1>
         {(question ?? nav?.page.question) && (

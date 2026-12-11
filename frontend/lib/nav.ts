@@ -36,8 +36,8 @@ export const NAV: NavSection[] = [
   },
   {
     id: "pick", label: "选股", icon: ListFilter, pages: [
-      { href: "/stocks", label: "股票", question: "一只股票的走势、评分、财务和资金。", keywords: "个股 股票列表 K线 财务 资金 评分", match: ["/stocks"] },
-      { href: "/screener", label: "筛选器", question: "按条件筛出一批股票。", keywords: "筛选 条件选股 选股器" },
+      { href: "/stocks", label: "股票", question: "自选股池:每只的评分和走势;点进去看 K 线、财务和资金。", keywords: "个股 股票列表 K线 财务 资金 评分", match: ["/stocks"] },
+      { href: "/screener", label: "筛选器", question: "按 V5 十维评分设条件,筛出一批股票,可以直接拿去回测。", keywords: "筛选 条件选股 选股器" },
       { href: "/heatmap", label: "V5 评分", question: "全市场 V5 评分怎么分布、哪些行业分高。", keywords: "V5 评分 热力图 维度 分布 行业" },
     ],
   },
@@ -50,7 +50,7 @@ export const NAV: NavSection[] = [
   },
   {
     id: "portfolio", label: "组合", icon: Briefcase, pages: [
-      { href: "/portfolio", label: "模拟组合", question: "模拟组合的净值、持仓、交易和风险。", keywords: "模拟盘 组合 持仓 交易 调仓 净值 VaR ES 压力测试 跟踪误差 风险", flag: "portfolio" },
+      { href: "/portfolio", label: "模拟组合", question: "每个模拟组合赚了多少、拿着什么、风险多大、钱是哪几只赚的。", keywords: "模拟盘 组合 持仓 交易 调仓 净值 VaR ES 压力测试 跟踪误差 风险 归因 贡献", flag: "portfolio" },
     ],
   },
   {

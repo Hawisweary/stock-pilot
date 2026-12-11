@@ -5,14 +5,16 @@ import Link from "next/link";
 import { AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
 import { api } from "@/lib/api";
 import type { BetaHealth } from "@/types/beta";
+import { PageHeader, SourceTag } from "@/components/PageShell";
 
 type Props = {
-  title: string;
+  /** 标题和说明现在取导航配置(lib/nav.ts);这两个参数留着兼容,不再显示 */
+  title?: string;
   subtitle?: string;
   children: React.ReactNode;
 };
 
-export function BetaShell({ title, subtitle, children }: Props) {
+export function BetaShell({ children }: Props) {
   const [health, setHealth] = useState<BetaHealth | null>(null);
 
   useEffect(() => {
@@ -21,19 +23,17 @@ export function BetaShell({ title, subtitle, children }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-4 py-2 text-xs text-amber-800 dark:text-amber-200">
-        实验模块 · 基于自选股池 · 结果仅供参考，非投资建议
-      </div>
-
-      <div className="flex items-start justify-between gap-4 flex-wrap border-b border-border pb-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-          {subtitle && <p className="text-sm text-muted-foreground mt-1">{subtitle}</p>}
-        </div>
-        <Link href="/data" className="text-xs text-primary flex items-center gap-1 hover:underline">
-          数据管理 <ExternalLink className="h-3 w-3" />
-        </Link>
-      </div>
+      <PageHeader
+        className="!mb-1"
+        actions={
+          <>
+            <SourceTag>实验模块 · 基于自选股池 · 仅供参考</SourceTag>
+            <Link href="/data" className="flex items-center gap-1 text-xs text-primary hover:underline">
+              数据管理 <ExternalLink className="h-3 w-3" />
+            </Link>
+          </>
+        }
+      />
 
       {health && <BetaHealthPanel health={health} />}
 
@@ -56,9 +56,9 @@ function BetaHealthPanel({ health }: { health: BetaHealth }) {
   ];
 
   return (
-    <div className="rounded-md border border-border bg-card p-3 space-y-2">
-      <div className="text-xs font-medium text-muted-foreground">数据前置检查</div>
-      <div className="flex flex-wrap gap-2">
+    <div className="afr-glass space-y-1.5 rounded-2xl px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-muted-foreground">数据前置检查</span>
         {items.map((it) => (
           <span
             key={it.label}
@@ -77,35 +77,16 @@ function BetaHealthPanel({ health }: { health: BetaHealth }) {
       {rust && !rust.available && (
         <p className="text-[10px] text-muted-foreground">{rust.message}</p>
       )}
-      {health.issues.length > 0 && (
-        <ul className="text-[10px] text-amber-700 dark:text-amber-300 space-y-0.5">
-          {health.issues.filter((i) => i.level !== "info").slice(0, 4).map((i, idx) => (
-            <li key={idx}>· [{i.module}] {i.msg}</li>
-          ))}
-        </ul>
+      {health.issues.filter((i) => i.level !== "info").length > 0 && (
+        <details className="text-[10px] text-amber-700 dark:text-amber-300">
+          <summary className="cursor-pointer select-none">{health.issues.filter((i) => i.level !== "info").length} 条提示</summary>
+          <ul className="mt-1 space-y-0.5">
+            {health.issues.filter((i) => i.level !== "info").slice(0, 6).map((i, idx) => (
+              <li key={idx}>· [{i.module}] {i.msg}</li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );
 }
-
-export function BetaTabs({ active, tabs }: { active: string; tabs: { id: string; label: string; href: string }[] }) {
-  return (
-    <div className="flex gap-1 border-b pb-2 flex-wrap">
-      {tabs.map((t) => (
-        <Link
-          key={t.id}
-          href={t.href}
-          className={`px-3 py-1.5 text-sm rounded-t ${active === t.id ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-muted"}`}
-        >
-          {t.label}
-        </Link>
-      ))}
-    </div>
-  );
-}
-
-export const BETA_TABS = [
-  { id: "backtest", label: "回测", href: "/backtest" },
-  { id: "portfolio", label: "模拟交易", href: "/portfolio" },
-  { id: "factors", label: "因子实验室", href: "/factors" },
-];
