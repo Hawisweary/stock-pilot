@@ -1,12 +1,7 @@
 "use client";
+// 研究 › 模型与策略:和因子页共用一个组件,只显示 ML / Qlib 内容
+import { FactorsLab } from "@/components/FactorsLab";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
-
-export default function QlibRedirectPage() {
-  const router = useRouter();
-  useEffect(() => {
-    router.replace("/factors?tab=ml");
-  }, [router]);
-  return <p className="p-4 text-sm text-muted-foreground">跳转到因子实验室 ML 标签…</p>;
+export default function ModelsPage() {
+  return <FactorsLab mode="ml" />;
 }

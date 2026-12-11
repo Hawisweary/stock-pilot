@@ -6,7 +6,8 @@ export function useHashTab<T extends string>(ids: readonly T[], fallback: T): [T
   const [tab, setTabState] = useState<T>(fallback);
   useEffect(() => {
     const read = () => {
-      const h = window.location.hash.slice(1) as T;
+      let h = window.location.hash.slice(1) as T;
+      try { h = decodeURIComponent(h) as T; } catch { /* 坏的编码就当没有 */ }
       if (ids.includes(h)) setTabState(h);
     };
     read();

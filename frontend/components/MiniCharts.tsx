@@ -53,7 +53,7 @@ export function Histogram({ values, min = 0, max = 100, bins = 20, height = 160,
 
 /** 横条:标签 + 条 + 数值;条长按最大值;可点 */
 export function HBars({ rows, max, fmt = (v) => v.toFixed(1), tone, onPick, picked }: {
-  rows: { key: string; label: string; value: number; sub?: string }[];
+  rows: { key: string; label: string; value: number; sub?: string; color?: string }[];
   max?: number;
   fmt?: (v: number) => string;
   /** 每行颜色,默认主色 */
@@ -71,12 +71,56 @@ export function HBars({ rows, max, fmt = (v) => v.toFixed(1), tone, onPick, pick
             className={`grid w-full grid-cols-[minmax(0,7.5em)_1fr_auto] items-center gap-2 rounded-lg px-1.5 py-0.5 text-left text-xs ${onPick ? "hover:bg-[var(--glass-strong)]" : ""} ${picked === r.key ? "bg-[var(--glass-strong)] font-medium" : ""}`}>
             <span className="truncate" title={r.label}>{r.label}</span>
             <span className="h-2.5 rounded-full bg-[var(--hair)]">
-              <span className="block h-full rounded-full" style={{ width: `${Math.min(100, (Math.abs(r.value) / top) * 100)}%`, background: tone?.(r.value) ?? "var(--primary)" }} />
+              <span className="block h-full rounded-full" style={{ width: `${Math.min(100, (Math.abs(r.value) / top) * 100)}%`, background: r.color ?? tone?.(r.value) ?? "var(--primary)" }} />
             </span>
             <span className="font-mono tabular-nums">{fmt(r.value)}{r.sub ? <span className="ml-1 text-muted-foreground">{r.sub}</span> : null}</span>
           </Tag>
         );
       })}
+    </div>
+  );
+}
+
+export type ForestPoint = { kind: "disc" | "val" | "full"; v: number };
+
+/** 森林图:每行一条结论,空心 = 发现段 t,实心 = 验证段 t,方块 = 全样本 t;虚线 = ±门槛 */
+export function ForestPlot({ rows, limit = 5, threshold = 1.645 }: {
+  rows: { key: string; label: string; points: ForestPoint[]; tone: string; onClick?: () => void }[];
+  limit?: number;
+  threshold?: number;
+}) {
+  const X = (v: number) => ((Math.max(-limit, Math.min(limit, v)) + limit) / (2 * limit)) * 100;
+  const ticks = [-limit, -threshold, 0, threshold, limit];
+  return (
+    <div className="text-xs">
+      {rows.map((r) => (
+        <div key={r.key} className="grid grid-cols-[minmax(0,15em)_1fr] items-center gap-3">
+          <button type="button" onClick={r.onClick} className="truncate py-1 text-left hover:text-primary" title={r.label}>{r.label}</button>
+          <div className="relative h-7">
+            <i className="absolute inset-y-0 border-l border-foreground/15" style={{ left: `${X(0)}%` }} />
+            <i className="absolute inset-y-0 border-l border-dashed border-foreground/35" style={{ left: `${X(-threshold)}%` }} />
+            <i className="absolute inset-y-0 border-l border-dashed border-foreground/35" style={{ left: `${X(threshold)}%` }} />
+            {r.points.length === 0 && <span className="absolute left-1 top-1.5 text-[10px] text-muted-foreground">没有 t 值(见说明)</span>}
+            {r.points.length > 1 && (
+              <i className="absolute top-1/2 h-px -translate-y-1/2 bg-foreground/25"
+                style={{ left: `${Math.min(...r.points.map((p) => X(p.v)))}%`, width: `${Math.max(...r.points.map((p) => X(p.v))) - Math.min(...r.points.map((p) => X(p.v)))}%` }} />
+            )}
+            {r.points.map((p, i) => (
+              <span key={i} title={`${p.kind === "disc" ? "发现段" : p.kind === "val" ? "验证段" : "全样本"} t ${p.v}`}
+                className={`absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 border-2 ${p.kind === "full" ? "rounded-[2px]" : "rounded-full"}`}
+                style={{ left: `${X(p.v)}%`, borderColor: r.tone, background: p.kind === "disc" ? "var(--card)" : r.tone }} />
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="grid grid-cols-[minmax(0,15em)_1fr] gap-3">
+        <span />
+        <div className="relative mt-1 h-4 font-mono text-[10px] text-muted-foreground">
+          {ticks.map((t) => (
+            <span key={t} className="absolute -translate-x-1/2" style={{ left: `${X(t)}%` }}>{t === 0 || Math.abs(t) === limit ? String(t) : t.toFixed(3)}</span>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

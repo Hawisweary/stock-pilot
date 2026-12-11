@@ -101,3 +101,5 @@ def register_blueprints(app: FastAPI):
     app.include_router(realtime_router)
     from api.market import router as market_router
     app.include_router(market_router)
+    from api.research_findings import router as research_findings_router
+    app.include_router(research_findings_router)
