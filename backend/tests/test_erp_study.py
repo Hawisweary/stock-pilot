@@ -32,3 +32,15 @@ def test_nw_and_oos_detect_planted_signal():
     assert e.oos_r2(y, x, h)["oos_r2"] > 0.3
     noise = pd.Series(rng.standard_normal(n))
     assert e.oos_r2(noise, x, h)["oos_r2"] < 0.02
+
+
+def test_load_shiller_lags_earnings(monkeypatch):
+    raw = pd.DataFrame({"Date": ["x", 2000.01, 2000.02, 2000.03, 2000.04, 2000.1],
+                        "P": [None, 100.0, 100.0, 100.0, 200.0, 200.0], "D": [None, 12.0, 12.0, 12.0, 12.0, 12.0],
+                        "E": [None, 5.0, 6.0, 7.0, 8.0, 9.0], "Rate GS10": [None, 4.0, 4.0, 4.0, 4.0, 4.0]})
+    monkeypatch.setattr(pd, "read_excel", lambda *a, **k: raw)
+    u = e.load_shiller("x.xls", earnings_lag=3)
+    assert list(u.index.strftime("%Y-%m")) == ["2000-01", "2000-02", "2000-03", "2000-04", "2000-10"]  # 2000.1 = 10 月
+    assert u["erp"].iloc[:3].isna().all()
+    assert np.isclose(u["erp"].iloc[3], 5.0 / 200 - 0.04)      # 4 月用 1 月的盈利
+    assert np.isclose(u["tr"].iloc[1], (100 + 1) / 100)        # 月股息 = D / 12
