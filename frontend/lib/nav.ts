@@ -56,8 +56,9 @@ export const NAV: NavSection[] = [
   },
   {
     id: "system", label: "系统", icon: Database, pages: [
-      { href: "/data", label: "数据健康", question: "每张数据表是不是最新、质量怎样。", keywords: "数据 更新 同步 质量 停更 缺失", match: ["/data-quality"] },
-      { href: "/learn", label: "学习", question: "按主题学量化研究里的基本概念。", keywords: "学习 教程 新手 概念" },
+      { href: "/data", label: "数据健康", question: "数据是不是最新、哪些股票没抓到、质量有没有问题;手动更新也在这里。", keywords: "数据 更新 同步 抓取 增量 全量 重算 质量 看板 停更 缺失 逾期", match: ["/data-quality"] },
+      { href: "/learn", label: "学习", question: "从零学:概念、怎么看数据、策略、怎么用本软件、风控(仅供学习,不构成投资建议)。", keywords: "学习 教程 新手 概念" },
+      { href: "/map", label: "功能地图", question: "每一类、每一页回答什么问题;想查一个东西不知道在哪,从这里找。", keywords: "地图 导航 目录 在哪 找 帮助 功能" },
     ],
   },
 ];

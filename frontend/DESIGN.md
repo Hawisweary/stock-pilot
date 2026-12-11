@@ -13,6 +13,11 @@
 - **外观**:固定流动壁纸(`.afr-wall`)+ 玻璃面板(`.afr-glass` / `.afr-glass-strong`);shadcn `Card` 自动变薄玻璃。token 在 `globals.css` 末尾:`--glass*`、`--hair`、`--wall-*`。
 - **页面骨架**(`components/PageShell.tsx`):`PageHeader`(问题一句话)→ `KpiStrip`(最多 4 格)→ 主图放 `Panel` → 细节用 `SegTabs` 分页。小组件拼贴只用在「今日 · 概览」。
 - **口径标签**:示意 / 快照数据用 `SourceTag` 标出来。
+- **分页记在网址 #**:`lib/useHashTab.ts`,链接可以直达某个分页(如 `/data#quality`、`/global#xasset`)。并页时旧网址留一个跳转页。
+- **小图**(`components/MiniCharts.tsx`):`Histogram`(分布)、`HBars`(横条排名,可点选、可每行定色)、`ForestPlot`(t 值森林图,研究结论用)。长清单(上百项)不铺卡片:先给图,清单按类折叠。
+- **研究结论**:做完一项研究,在 `backend/services/research_registry.py` 加一条(数字照抄 `docs/重构清单.md` 并写出处),页面和测试自动跟上。
+- **功能地图**(`/map`)由 `lib/nav.ts` 生成,不用单独维护。
+- **手机**:每页在 375 宽下不能整体横向溢出;宽表格放进 `overflow-x-auto`。状态类页面(如数据健康)关键数字放在操作按钮之前。
 - 下面第 1–N 节的颜色、数字、涨跌规则仍然有效。
 
 ---

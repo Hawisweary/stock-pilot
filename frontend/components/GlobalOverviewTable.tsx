@@ -59,7 +59,7 @@ export function GlobalOverviewTable() {
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           {groups.map((g) => (
-            <div key={g.group} className="rounded-xl border bg-card overflow-hidden">
+            <div key={g.group} className="rounded-xl border bg-card overflow-x-auto">
               <div className="px-3 py-2 text-sm font-semibold border-b bg-muted/30">{g.group}</div>
               <table className="w-full text-sm">
                 <thead className="text-[11px] text-muted-foreground">

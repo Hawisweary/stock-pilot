@@ -207,7 +207,7 @@ export function DataQualityDashboard() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">数据质量看板</h1>
+          <h2 className="text-sm font-semibold">数据质量看板</h2>
           <p className="text-sm text-muted-foreground">
             {summary?.trade_date || regime?.trade_date || "—"}
           </p>

@@ -256,7 +256,7 @@ export default function DashboardPage() {
         actions={
           <>
             {overview.stale_stocks > 0 ? (
-              <Link href="/data-quality">
+              <Link href="/data#quality">
                 <Badge variant="destructive" className="text-[11px] hover:opacity-90">
                   {overview.stale_stocks} 只数据逾期
                 </Badge>

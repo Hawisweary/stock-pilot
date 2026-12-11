@@ -1,4 +1,5 @@
 "use client";
+import { PageHeader } from "@/components/PageShell";
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { LEARN, type Block } from "@/lib/learnContent";
@@ -116,10 +117,7 @@ export default function LearnPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold">新手教程</h1>
-        <p className="text-xs text-muted-foreground mt-1">从零学交易:概念 · 看懂数据 · 策略 · 怎么用本软件 · 风控。内容仅供学习,不构成投资建议。</p>
-      </div>
+      <PageHeader />
 
       <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-5">
         {/* 目录 */}
