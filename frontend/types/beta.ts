@@ -330,3 +330,15 @@ export type CompareParams = {
 };
 
 export { V5_STRATEGIES as PORTFOLIO_STRATEGIES } from "@/lib/v5Strategies";
+
+/** D29.1 参数扫描过拟合统计(后端 services/overfit_stats.scan_overfit) */
+export type OverfitStats = {
+  days: number;
+  trials: number;
+  distinct?: number;
+  dsr: { dsr: number | null; sr0_annual: number; best_sharpe_annual: number; n_trials: number; n_eff: number } | null;
+  pbo: { pbo: number; oos_rank_median: number; best_is_oos_loss_rate: number; blocks: number; combos: number } | null;
+  plateau: { score: number | null; neighbors: number; neighbor_sharpe_mean: number; best_sharpe: number } | null;
+  notes: string[];
+  warn?: boolean;
+};

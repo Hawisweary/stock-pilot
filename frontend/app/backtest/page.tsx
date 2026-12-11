@@ -7,7 +7,8 @@ import { BetaShell, BetaTabs, BETA_TABS } from "@/components/BetaShell";
 import { BetaDualChart } from "@/components/BetaDualChart";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/useToast";
-import { BACKTEST_PRESETS, type BacktestParams, type BacktestResult } from "@/types/beta";
+import { BACKTEST_PRESETS, type BacktestParams, type BacktestResult, type OverfitStats } from "@/types/beta";
+import { OverfitPanel } from "@/components/OverfitPanel";
 import { FALLBACK_STRATEGIES, LOOKBACK_STRATEGIES } from "@/lib/strategies";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, ReferenceLine, Cell,
@@ -42,6 +43,7 @@ function BacktestInner() {
   const [rolling, setRolling] = useState<Record<string, unknown> | null>(null);
   const [scan, setScan] = useState<Record<string, unknown> | null>(null);
   const [walk, setWalk] = useState<Record<string, unknown> | null>(null);
+  const [scanGrid, setScanGrid] = useState({ top_n: "3,5,8,10,15", min_score: "40,50,60" });
   const [compareResult, setCompareResult] = useState<BacktestResult | null>(null);
   const [comparing, setComparing] = useState(false);
   const [history, setHistory] = useState<{ runs: Record<string, unknown>[] } | null>(null);
@@ -142,7 +144,7 @@ function BacktestInner() {
   const runScan = async () => {
     setLoading(true);
     try {
-      setScan(await api.backtestScan(params.days, params.strategy));
+      setScan(await api.backtestScan(params.days, params.strategy, scanGrid.top_n, scanGrid.min_score));
     } catch (e) { toast.error(e instanceof Error ? e.message : "失败"); }
     setLoading(false);
   };
@@ -233,6 +235,18 @@ function BacktestInner() {
                   onChange={(e) => setParams({ ...params, [k]: +e.target.value })} />
               </label>
             ))}
+            {tab === "scan" && (
+              <>
+                <label className="text-xs" title="逗号分隔;不同取值越多,过拟合检验越可靠(PBO 要至少 10 组结果不同)">Top N 列表
+                  <input className="block w-32 mt-1 border rounded px-2 py-1 text-sm font-mono" value={scanGrid.top_n}
+                    onChange={(e) => setScanGrid({ ...scanGrid, top_n: e.target.value })} />
+                </label>
+                <label className="text-xs" title="逗号分隔;只对用综合分的策略有效">最低分列表
+                  <input className="block w-32 mt-1 border rounded px-2 py-1 text-sm font-mono" value={scanGrid.min_score}
+                    onChange={(e) => setScanGrid({ ...scanGrid, min_score: e.target.value })} />
+                </label>
+              </>
+            )}
             <label className="text-xs" title="按每个调仓日当时的指数成分选股(避免用现在的成分回测过去)">股票池
               <select className="block mt-1 border rounded px-2 py-1 text-sm" value={params.universe || "all"}
                 onChange={(e) => {
@@ -377,6 +391,12 @@ function BacktestInner() {
       {tab === "rolling" && rolling && !rolling.error && (
         <Card><CardContent className="p-4 text-sm space-y-2">
           <p>窗口 {String(rolling.windows)} · 胜率 {String(rolling.win_rate)}% · 均收益 {String(rolling.avg_return)}%</p>
+          {rolling.psr != null && (
+            <p className="text-xs text-muted-foreground" title="概率夏普 PSR:按整条连续净值的日收益,考虑偏度、峰度和长度,真实夏普大于 0 的概率;≥ 0.95 才算显著">
+              整段夏普 &gt; 0 的概率(PSR){" "}
+              <span className={`font-mono ${Number(rolling.psr) >= 0.95 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>{Number(rolling.psr).toFixed(3)}</span>
+            </p>
+          )}
           <table className="w-full text-xs"><tbody>
             {(rolling.window_results as Record<string, unknown>[] || []).map((w, i) => (
               <tr key={i} className="border-b border-border"><td className="py-1">{String(w.period)}</td><td className="font-mono tabular-nums">{String(w.return_pct)}%</td></tr>
@@ -386,7 +406,8 @@ function BacktestInner() {
       )}
 
       {tab === "scan" && scan && (
-        <Card><CardContent className="p-4 text-xs">
+        <Card><CardContent className="p-4 text-xs space-y-3">
+          <OverfitPanel data={scan.overfit as OverfitStats | null | undefined} />
           <table className="w-full"><thead><tr><th>TopN</th><th>最低分</th><th>收益</th><th>Sharpe</th></tr></thead>
             <tbody>{(scan.results as Record<string, unknown>[] || []).map((r, i) => (
               <tr key={i} className="border-b border-border font-mono tabular-nums"><td>{String(r.top_n)}</td><td>{String(r.min_score)}</td><td>{String(r.total_return_pct)}%</td><td>{String(r.sharpe)}</td></tr>
@@ -399,6 +420,7 @@ function BacktestInner() {
           <p>样本外收益: {String(walk.test_return_pct)}% · Sharpe {String(walk.test_sharpe)}</p>
           {walk.train_end ? <p className="text-xs text-muted-foreground">训练截至 {String(walk.train_end)} · 测试 {String(walk.test_period)}(训练、测试不重叠)</p> : null}
           <p className="text-xs text-muted-foreground">最优参数 Top{String((walk.best_params as Record<string, unknown>)?.top_n)} / 最低分 {(walk.best_params as Record<string, unknown>)?.min_score as number}</p>
+          <OverfitPanel data={walk.in_sample_overfit as OverfitStats | null | undefined} title="训练窗挑参数的过拟合检验" />
         </CardContent></Card>
       )}
 

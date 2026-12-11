@@ -753,9 +753,8 @@ def run_parameter_scan(
                 for tn in top_n_list for ms in min_score_list]
     finally:
         _SCAN_MEMO.reset(token)
-    for tn, ms, r in runs:
-        if "error" in r:
-            continue
+    ok = [(tn, ms, r) for tn, ms, r in runs if "error" not in r]
+    for tn, ms, r in ok:
         results.append({
             "top_n": tn,
             "min_score": ms,
@@ -766,7 +765,30 @@ def run_parameter_scan(
     results.sort(key=lambda x: -x["sharpe"])
     from services.beta_health import attach_meta
 
-    return attach_meta({"strategy": strategy, "days": days, "results": results[:20], "best": results[0] if results else None})
+    return attach_meta({"strategy": strategy, "days": days, "results": results[:20], "best": results[0] if results else None,
+                        "overfit": _scan_overfit(ok, results[0] if results else None, top_n_list, min_score_list)})
+
+
+def _scan_overfit(ok: list, best: Optional[dict], top_n_list: list, min_score_list: list) -> Optional[dict]:
+    """D29.1:各组日收益 → DSR / PBO / 有效试验数 / 参数平台得分。最优组与结果表一致(按引擎夏普排序的第一名)。"""
+    if not ok or not best:
+        return None
+    from services import overfit_stats as ofs
+
+    R, _ = ofs.returns_matrix([r.get("daily_values") or [] for _, _, r in ok])
+    if R.shape[0] < 2:
+        return None
+    keys = [(tn, ms) for tn, ms, _ in ok]
+    b = keys.index((best["top_n"], best["min_score"]))
+    grid = {k: float(r["sharpe"] or 0) for k, (_, _, r) in zip(keys, ok)}
+    return ofs.scan_overfit(R, b, grid, [list(top_n_list), list(min_score_list)])
+
+
+def _psr_of(daily_values: list[dict]) -> Optional[float]:
+    from services import overfit_stats as ofs
+
+    p = ofs.psr(ofs.returns_from_values([d["value"] for d in daily_values]))
+    return None if p is None else round(p, 3)
 
 
 def rolling_segments(daily_values: list[dict], window: int, step: int, max_windows: int = 8) -> list[dict]:
@@ -835,6 +857,7 @@ def run_rolling_backtest(
             "sharpe": round(avg_ret / std_ret * math.sqrt(252 / max(step, 1)), 2) if std_ret else 0,
             "max_drawdown": round(max_dd, 2),
             "window_results": window_results,
+            "psr": _psr_of(r.get("daily_values") or []),  # D29.1:整条连续净值夏普 > 0 的概率
             "duration_ms": round((time.time() - t0) * 1000),
         }
     )
@@ -914,6 +937,7 @@ def run_walk_forward(
             "test_sharpe": test.get("sharpe"),
             "test_max_drawdown_pct": test.get("max_drawdown_pct"),
             "in_sample_scan": scans.get("results", [])[:5],
+            "in_sample_overfit": scans.get("overfit"),  # D29.1:训练窗里挑参数的过拟合统计
         }
     )
 

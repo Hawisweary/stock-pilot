@@ -872,10 +872,15 @@ export const api = {
     return request<import("@/types/beta").BacktestResult>(`/backtest/run?${q}`);
   },
 
-  backtestScan: (days = 90, strategy = "composite") =>
-    request<{ results: Record<string, unknown>[]; best?: Record<string, unknown> }>(
-      `/backtest/scan?days=${days}&strategy=${strategy}`,
-    ),
+  backtestScan: (days = 90, strategy = "composite", topNList?: string, minScoreList?: string) => {
+    const q = new URLSearchParams({ days: String(days), strategy });
+    if (topNList) q.set("top_n_list", topNList);
+    if (minScoreList) q.set("min_score_list", minScoreList);
+    return request<{ results: Record<string, unknown>[]; best?: Record<string, unknown>; overfit?: import("@/types/beta").OverfitStats | null }>(
+      `/backtest/scan?${q}`,
+      { timeoutMs: 600_000 },  // 每组约 3 秒,最多 48 组
+    );
+  },
 
   backtestRolling: (params: { window?: number; step?: number; top_n?: number; min_score?: number; strategy?: string }) => {
     const q = new URLSearchParams();
@@ -886,6 +891,7 @@ export const api = {
   backtestWalkForward: (trainDays = 60, testDays = 20, strategy = "composite") =>
     request<Record<string, unknown>>(
       `/backtest/walk-forward?train_days=${trainDays}&test_days=${testDays}&strategy=${strategy}`,
+      { timeoutMs: 300_000 },  // 训练窗里要先跑一次参数扫描
     ),
 
   backtestHistory: (limit = 10) =>

@@ -1,7 +1,7 @@
 """回测系统 API — 统一引擎 + 参数扫描 + 历史"""
 import json
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/backtest", tags=["backtest"])
@@ -84,13 +84,29 @@ def _save(params: dict, result: dict, run_type: str, engine: str | None = None) 
 def parameter_scan(
     days: int = Query(90),
     strategy: str = Query("composite"),
+    top_n_list: str | None = Query(None, description="逗号分隔,如 3,5,8,10,15,20;默认 3,5,8"),
+    min_score_list: str | None = Query(None, description="逗号分隔,默认 45,50,55,60"),
     save: bool = Query(True),
 ):
     from services.backtest_engine import run_parameter_scan
 
-    r = run_parameter_scan(days=days, strategy=strategy)
+    def _parse(v, cast):
+        if not v:
+            return None
+        try:
+            out = [cast(x) for x in v.split(",") if x.strip()]
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"参数列表格式不对:{v}")
+        if not out or len(out) > 12:
+            raise HTTPException(status_code=400, detail="每个参数列表 1–12 个值")
+        return out
+
+    tl, ml = _parse(top_n_list, int), _parse(min_score_list, float)
+    if len(tl or [3, 5, 8]) * len(ml or [45, 50, 55, 60]) > 48:  # 每组约 3 秒,限制总组数
+        raise HTTPException(status_code=400, detail="参数组合最多 48 组")
+    r = run_parameter_scan(days=days, strategy=strategy, top_n_list=tl, min_score_list=ml)
     if save:
-        _save({"days": days, "strategy": strategy}, r, "scan")
+        _save({"days": days, "strategy": strategy, "top_n_list": tl, "min_score_list": ml}, r, "scan")
     return r
 
 

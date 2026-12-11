@@ -5,6 +5,8 @@ import type { NextConfig } from "next";
 const apiBackend = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8800";
 
 const nextConfig: NextConfig = {
+  // /api 代理的超时(默认 30 秒):参数扫描、Walk-forward 一次要 40 秒到几分钟
+  experimental: { proxyTimeout: 600_000 },
   typescript: {
     // 部分页面使用宽松 API 类型，先保证生产构建可启动
     ignoreBuildErrors: true,
