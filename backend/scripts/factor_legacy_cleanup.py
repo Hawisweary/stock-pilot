@@ -22,7 +22,7 @@
 写库:先建备份表 factor_values_legacy_bak_<北京日期>(删掉的值),整表备份
 factor_registry / factor_expressions / factor_combinations 到 *_legacy_bak_<日期>(已存在就拒绝);
 删改在一个短事务里;之后的重算(3、5)在事务外逐个做。动了哪些编号记到
-data/backups/factor_legacy_cleanup_<日期>.json,--restore 按它恢复。
+backend/data/backups/factor_legacy_cleanup_<日期>.json,--restore 按它恢复。
 
     cd backend && python scripts/factor_legacy_cleanup.py                  # 只预览
     cd backend && python scripts/factor_legacy_cleanup.py --apply          # 备份后写库 + 重算
@@ -386,7 +386,7 @@ def main(argv=None) -> int:
     ap.add_argument("--db", default=config.DB_PATH)
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--apply", action="store_true", help="备份后写库并重算(不加只预览)")
-    g.add_argument("--restore", metavar="TAG", help="按 data/backups/factor_legacy_cleanup_<TAG>.json 恢复")
+    g.add_argument("--restore", metavar="TAG", help="按 backend/data/backups/factor_legacy_cleanup_<TAG>.json 恢复")
     args = ap.parse_args(argv)
     if args.restore:
         print(json.dumps(restore(args.db, args.restore), ensure_ascii=False))
