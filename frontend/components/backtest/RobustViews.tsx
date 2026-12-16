@@ -46,6 +46,8 @@ export function RollingView({ data }: { data: Any }) {
 
 /** 参数扫描:持股数 × 最低分,每格颜色 = 收益;一片同色比一个孤零零的深格可信 */
 export function ScanView({ data }: { data: Any }) {
+  const rev = data.strategy === "reversal";   // 反转的最低分是"至少跌百分之几"
+  const lvl = (v: unknown) => (rev ? `至少跌 ${String(v)}%` : `最低 ${String(v)} 分`);
   const rows = ((data.results as Any[]) || []).map((r) => ({ n: Number(r.top_n), s: Number(r.min_score), ret: num(r.total_return_pct), sh: num(r.sharpe) }));
   const ns = [...new Set(rows.map((r) => r.n))].sort((a, b) => a - b);
   const ss = [...new Set(rows.map((r) => r.s))].sort((a, b) => a - b);
@@ -56,16 +58,16 @@ export function ScanView({ data }: { data: Any }) {
     <>
       <p className="mb-3 max-w-[96ch] text-sm leading-relaxed">
         {rows.length} 组参数里 <b>{pos}</b> 组赚钱。
-        {best && <> 按夏普排第一的是持 {String(best.top_n)} 只、最低 {String(best.min_score)} 分,收益 <b className={tone(num(best.total_return_pct))}>{signed(num(best.total_return_pct))}</b>{pos ? ";能不能信看最下面那张表。" : "。没有一组赚钱,不用再挑参数。"}</>}
+        {best && <> 按夏普排第一的是持 {String(best.top_n)} 只、{lvl(best.min_score)},收益 <b className={tone(num(best.total_return_pct))}>{signed(num(best.total_return_pct))}</b>{pos ? ";能不能信看最下面那张表。" : "。没有一组赚钱,不用再挑参数。"}</>}
       </p>
-      <Panel title="每组参数的收益" source="格子里:收益 / 夏普 · 行 = 最低分,列 = 持股数">
+      <Panel title="每组参数的收益" source="格子里:收益 / 夏普 · 行 = 选股门槛,列 = 持股数">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[300px] border-separate border-spacing-1 text-xs sm:text-sm">
             <thead><tr className="text-xs text-muted-foreground"><th className="w-12" />{ns.map((n) => <th key={n} className="font-normal">{n} 只</th>)}</tr></thead>
             <tbody>
               {ss.map((s) => (
                 <tr key={s}>
-                  <td className="whitespace-nowrap text-xs text-muted-foreground">{s} 分</td>
+                  <td className="whitespace-nowrap text-xs text-muted-foreground">{rev ? `跌 ${s}%` : `${s} 分`}</td>
                   {ns.map((n) => {
                     const c = rows.find((r) => r.n === n && r.s === s);
                     const v = c?.ret ?? null;

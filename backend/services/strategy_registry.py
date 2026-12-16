@@ -100,6 +100,7 @@ STRATEGIES: dict[str, StrategyMeta] = {
         default_rebalance="weekly",
         default_min_score=0.0,
         factor_id="F020",
+        description="近 20 个交易日跌得最多的优先,只在质量分 ≥ 40、没被一票否决的股票里选;最低分填的是至少跌了百分之几",
     ),
     "dividend_defensive": StrategyMeta(
         id="dividend_defensive",

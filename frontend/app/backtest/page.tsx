@@ -34,8 +34,9 @@ const HINT: Record<Tab, string> = {
   single: "全市场 250 天大约 20 秒", rolling: "大约 20 秒", scan: "每组参数约 1–3 秒", walkforward: "要先在训练段扫一遍参数,大约 20 秒", history: "",
 };
 type Any = Record<string, unknown>;
-/** 选股能用、但回测引擎还没实现的策略(services/backtest_engine.py 会报"未知策略"),不放进下拉 */
-const NO_ENGINE = new Set(["reversal"]);
+type Strat = { v: string; l: string; d?: string; topN?: number; minScore?: number; rebalance?: string };
+/** 反转策略的最低分是"近 20 日至少跌了百分之几",不是 0–100 分 */
+const REVERSAL = "reversal";
 
 export default function BacktestPage() {
   return (
@@ -75,8 +76,8 @@ function BacktestInner() {
   const [grid, setGrid] = useState({ top_n: "3,5,8,10,15", min_score: "40,50,60" });
   const [combos, setCombos] = useState<Any[]>([]);
   const [health, setHealth] = useState<BetaHealth | null>(null);
-  const [strategies, setStrategies] = useState<{ v: string; l: string; d?: string }[]>([
-    ...FALLBACK_STRATEGIES.filter((s) => !NO_ENGINE.has(s.id)).map((s) => ({ v: s.id, l: s.label, d: s.description })),
+  const [strategies, setStrategies] = useState<Strat[]>([
+    ...FALLBACK_STRATEGIES.map((s) => ({ v: s.id, l: s.label, d: s.description, topN: s.default_top_n, minScore: s.default_min_score, rebalance: s.default_rebalance })),
     { v: "ml_pred", l: "ML 预测(实验)" },
   ]);
   const [params, setParams] = useState<BacktestParams>({
@@ -97,12 +98,20 @@ function BacktestInner() {
     api.getBetaHealth().then(setHealth).catch(() => {});
     api.factorCombinationsList().then((d) => setCombos(d.combinations || [])).catch(() => {});
     api.strategyList(false).then((r) => {
-      if (r.strategies?.length) setStrategies([...r.strategies.filter((s) => !NO_ENGINE.has(s.id)).map((s) => ({ v: s.id, l: s.label, d: s.description })), { v: "ml_pred", l: "ML 预测(实验)" }]);
+      if (r.strategies?.length) setStrategies([...r.strategies.map((s) => ({ v: s.id, l: s.label, d: s.description, topN: s.default_top_n, minScore: s.default_min_score, rebalance: s.default_rebalance })), { v: "ml_pred", l: "ML 预测(实验)" }]);
     }).catch(() => {});
   }, []);
 
   const labelOf = (id: string) => strategies.find((s) => s.v === id)?.l ?? (id || "—");
   const strat = strategies.find((s) => s.v === params.strategy);
+  /** 换策略时带出它自己的默认值:各策略的最低分含义不同,沿用上一个的 50 分会一只都选不出来 */
+  const pickStrategy = (id: string) => {
+    const s = strategies.find((x) => x.v === id);
+    set({ strategy: id, min_score: s?.minScore ?? 50, ...(s?.topN ? { top_n: s.topN } : {}), ...(s?.rebalance ? { rebalance: s.rebalance } : {}) });
+    setGrid((g) => ({ ...g, min_score: id === REVERSAL ? "0,10,20,30" : "40,50,60" }));
+  };
+  const scoreLabel = params.strategy === REVERSAL ? "至少跌 %" : "最低分";
+  const scoreHint = params.strategy === REVERSAL ? "近 20 个交易日至少跌了百分之几才选" : "只对按分数选股的策略有效";
   const pool = params.universe && params.universe !== "all";
 
   const guard = async (t: Tab, fn: () => Promise<void>) => {
@@ -152,7 +161,7 @@ function BacktestInner() {
           )}
           <div className="flex flex-wrap items-end gap-x-3 gap-y-3">
             <Field label="策略">
-              <select className={`${CTRL} max-w-[14em] text-foreground`} value={params.strategy} onChange={(e) => set({ strategy: e.target.value })}>
+              <select className={`${CTRL} max-w-[14em] text-foreground`} value={params.strategy} onChange={(e) => pickStrategy(e.target.value)}>
                 {!strat && params.strategy && <option value={params.strategy}>{params.strategy}</option>}
                 {strategies.map((s) => <option key={s.v} value={s.v}>{s.l}</option>)}
               </select>
@@ -169,7 +178,7 @@ function BacktestInner() {
               <NumField label={tab === "rolling" ? "每段天数" : "天数"} hint="交易日,250 约一年" value={params.days ?? ""} onChange={(v) => set({ days: v })} min="20" />
             )}
             {(tab === "single" || tab === "rolling") && <NumField label="持股数" value={params.top_n ?? ""} onChange={(v) => set({ top_n: v })} min="1" />}
-            {tab === "rolling" && <NumField label="最低分" hint="只对按分数选股的策略有效" value={params.min_score ?? ""} onChange={(v) => set({ min_score: v })} />}
+            {tab === "rolling" && <NumField label={scoreLabel} hint={scoreHint} value={params.min_score ?? ""} onChange={(v) => set({ min_score: v })} />}
             {tab === "single" && (
               <>
                 <Field label="调仓">
@@ -193,7 +202,7 @@ function BacktestInner() {
                 <Field label="持股数(逗号分隔)" hint="取值越多,过拟合检验越可靠,至少要 10 组结果不同">
                   <input className={`${CTRL} w-36 font-mono text-foreground`} value={grid.top_n} onChange={(e) => setGrid({ ...grid, top_n: e.target.value })} />
                 </Field>
-                <Field label="最低分(逗号分隔)" hint="只对按分数选股的策略有效">
+                <Field label={`${scoreLabel}(逗号分隔)`} hint={scoreHint}>
                   <input className={`${CTRL} w-36 font-mono text-foreground`} value={grid.min_score} onChange={(e) => setGrid({ ...grid, min_score: e.target.value })} />
                 </Field>
               </>
@@ -218,10 +227,10 @@ function BacktestInner() {
                 <Field label="套用方案">
                   <select className={`${CTRL} text-foreground`} value="" onChange={(e) => { const p = BACKTEST_PRESETS.find((x) => x.id === e.target.value); if (p) set(p.params); }}>
                     <option value="">选一个常用方案</option>
-                    {BACKTEST_PRESETS.filter((p) => !NO_ENGINE.has(p.params.strategy ?? "")).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                    {BACKTEST_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
                   </select>
                 </Field>
-                <NumField label="最低分" hint="只对按分数选股的策略有效" value={params.min_score ?? ""} onChange={(v) => set({ min_score: v })} />
+                <NumField label={scoreLabel} hint={scoreHint} value={params.min_score ?? ""} onChange={(v) => set({ min_score: v })} />
                 <Field label="基准">
                   <select className={`${CTRL} text-foreground`} value={params.benchmark_mode || "equal"} onChange={(e) => set({ benchmark_mode: e.target.value as NonNullable<BacktestParams["benchmark_mode"]> })}>
                     <option value="equal">{pool ? "成分等权" : "全市场等权"}</option><option value="csi300">沪深300</option>{pool && <option value="index">该指数</option>}

@@ -21,7 +21,7 @@ from services.trading_rules import (
 )
 from services.strategies.turtle import turtle_atr, turtle_should_exit
 from services.strategy_registry import effective_v5_strategy, normalize_strategy_id
-from services.strategy_selector import backtest_excluded_codes, compute_backtest_day_scores, load_dividend_yield_snap, v5_exclude_kinds
+from services.strategy_selector import backtest_excluded_codes, compute_backtest_day_scores, load_dividend_yield_snap, load_reversal_eligible_snap, v5_exclude_kinds
 from services.v5_score_query import load_composite_snap_mode, load_score_snap_range, resolve_score_spec
 from services.v5_scorer import v5_tech_mode
 
@@ -212,6 +212,7 @@ def run_backtest(
 
     score_snap: Dict[str, Dict[str, float]] = {}
     dividend_snap: Dict[str, Dict[str, float]] = {}
+    eligible_snap: Dict[str, Dict[str, float]] = {}  # 反转策略:当时能不能选(质量分 / 一票否决)
     factor_factor_id: Optional[str] = None
     strategy_label = strategy
     score_spec = resolve_score_spec(score_strategy)
@@ -294,6 +295,13 @@ def run_backtest(
         strategy_label = "红利防御"
         if not dividend_snap:
             return {"error": "红利防御回测无股息率快照，请先同步 valuation_snapshots"}
+    elif strategy == "reversal":
+        eligible_snap = _memo(("reversal_ok", start_str, end_str),
+                              lambda: load_reversal_eligible_snap(conn, start_str, end_str))
+        conn.close()
+        strategy_label = "反转策略"
+        if not eligible_snap:
+            return {"error": "反转策略要看质量分,这段时间没有质量分历史"}
     elif strategy == "dual_ma":
         # 金叉股里按 V5 综合分排序(同模拟盘);综合分历史缺的日子按代码顺序
         _cspec = resolve_score_spec("composite")
@@ -497,7 +505,7 @@ def run_backtest(
         min_di = lookback if strategy in ("momentum", "volume_stability", "low_volatility", "turtle") else 1
         if strategy == "dividend_defensive":
             min_di = 60
-        elif strategy == "dual_ma":
+        elif strategy in ("dual_ma", "reversal"):
             min_di = 20
 
         if strategy == "turtle" and sig_di >= min_di:
@@ -516,6 +524,7 @@ def run_backtest(
                 use_factor_scores=use_factor_scores,
                 dividend_snap=dividend_snap or None,
                 top_n=top_n,
+                eligible_snap=eligible_snap or None,
             )
             ranked = sorted(day_scores.items(), key=lambda x: -x[1])
             slots = max(0, top_n - len(holdings))
@@ -583,6 +592,7 @@ def run_backtest(
                 use_factor_scores=use_factor_scores,
                 dividend_snap=dividend_snap or None,
                 top_n=top_n,
+                eligible_snap=eligible_snap or None,
             )
 
             if exclude_kinds:
@@ -759,7 +769,7 @@ def run_backtest(
     if isinstance(result, dict) and "error" not in result:
         result["universe"] = universe
         snap_start = (_snap_first_date(score_snap if (use_factor_scores or strategy == "dual_ma") else None)
-                      or _snap_first_date(dividend_snap))
+                      or _snap_first_date(dividend_snap) or _snap_first_date(eligible_snap))
         execd = ex.summary(daily_values, top_n, initial_cash, result.get("final_value") or initial_cash)
         result["execution"] = execd
         from services.mc_bootstrap import monte_carlo
@@ -803,7 +813,8 @@ def run_parameter_scan(
 ) -> dict:
     """简单参数网格搜索(end_date 给了就只用那天及以前的数据)。"""
     top_n_list = top_n_list or [3, 5, 8]
-    min_score_list = min_score_list or [45, 50, 55, 60]
+    # 反转策略的最低分是"至少跌了百分之几",不是 0–100 分
+    min_score_list = min_score_list or ([0, 10, 20, 30] if strategy == "reversal" else [45, 50, 55, 60])
     results = []
     token = _SCAN_MEMO.set({})  # 各组共用一份数据(以前每组重读行情和评分)
     try:
@@ -943,11 +954,11 @@ def _recent_trade_dates(n: int) -> list[str]:
 
 
 def warmup_days(strategy: str, lookback: int = 20) -> int:
-    """回测开头几天不交易(和 run_backtest 里 min_di 一致):动量 / 量能 / 低波 / 海龟要先攒 lookback 天,红利 60,双均线 20。"""
+    """回测开头几天不交易(和 run_backtest 里 min_di 一致):动量 / 量能 / 低波 / 海龟要先攒 lookback 天,红利 60,双均线 / 反转 20。"""
     key = normalize_strategy_id(strategy)
     if key == "dividend_defensive":
         return 60
-    if key == "dual_ma":
+    if key in ("dual_ma", "reversal"):
         return 20
     if key in ("momentum", "volume_stability", "low_volatility", "turtle"):
         return lookback

@@ -758,6 +758,45 @@ def low_volatility_backtest_score(
     return low_volatility_score_from_closes([float(b["close"]) for b in bars])
 
 
+REVERSAL_LAG = 20          # F020:近 20 日跌幅
+REVERSAL_MIN_QUALITY = 40  # 和 _select_reversal 的 SQL 一致
+
+
+def reversal_backtest_score(series: dict, dates: list[str], idx: int) -> Optional[float]:
+    """回测 20 日反转分 = F020(近 20 根 K 线跌了百分之几,涨了为负)。
+    因子表只有最近 250 天,这里用回测行情算。按交易所涨跌幅连乘,不用收盘价直接相除:
+    SQLite 的收盘价混着原始价和复权价,除权股会被当成大跌选进来。没有涨跌幅的那天才用收盘价算。
+    停牌日没有 K 线,往前多取几天补足根数。"""
+    bars: list[dict] = []
+    for d in reversed(dates[max(0, idx - REVERSAL_LAG * 2): idx + 1]):
+        bar = series.get(d)
+        if bar and float(bar.get("close") or 0) > 0:
+            bars.append(bar)
+            if len(bars) > REVERSAL_LAG:
+                break
+    if len(bars) <= REVERSAL_LAG:
+        return None
+    nav = 1.0
+    for cur, prev in zip(bars, bars[1:]):
+        chg = float(cur.get("change_pct") or 0)
+        nav *= 1 + chg / 100 if chg else float(cur["close"]) / float(prev["close"])
+    return round((1 - nav) * 100, 4)
+
+
+def load_reversal_eligible_snap(conn: sqlite3.Connection, start: str, end: str) -> dict[str, dict[str, float]]:
+    """code -> {评分日: 1 可选 / 0 不可选}:质量分 ≥ 40 且没被一票否决。只取质量分非空的行(有的日子只写了半行)。"""
+    snap: dict[str, dict[str, float]] = {}
+    for code, d, ok in conn.execute(
+        """SELECT s.code, cs.calc_date,
+                  CASE WHEN cs.quality_score >= ? AND COALESCE(cs.veto_status, '') != 'exclude' THEN 1 ELSE 0 END
+           FROM comprehensive_scores cs JOIN stocks s ON cs.stock_id = s.id
+           WHERE cs.quality_score IS NOT NULL AND cs.calc_date BETWEEN ? AND ?""",
+        (REVERSAL_MIN_QUALITY, start, end),
+    ):
+        snap.setdefault(code, {})[d] = float(ok)
+    return snap
+
+
 def dual_ma_backtest_score(
     series: dict,
     dates: list[str],
@@ -806,6 +845,7 @@ def compute_backtest_day_scores(
     use_factor_scores: bool = False,
     dividend_snap: dict | None = None,
     top_n: int = 5,
+    eligible_snap: dict | None = None,
 ) -> dict[str, float]:
     """回测单日选股得分 — 与 select_top_n 逻辑对齐。"""
     key = normalize_strategy_id(strategy)
@@ -846,6 +886,15 @@ def compute_backtest_day_scores(
                 continue
             comp = nearest_score_snap(score_snap, code, dt) if score_snap else None
             out[code] = 1.0 + (float(comp) / 1000.0 if comp is not None else 0.0)
+        return out
+
+    if key == "reversal":
+        # 和模拟盘 _select_reversal 一致:min_score 是"至少跌了百分之几";当时还没有质量分的不选
+        out = {}
+        for code in available:
+            sc = reversal_backtest_score(quotes.get(code, {}), dates, di)
+            if sc is not None and sc >= min_score and nearest_score_snap(eligible_snap or {}, code, dt):
+                out[code] = sc
         return out
 
     if meta.kind == "turtle":
