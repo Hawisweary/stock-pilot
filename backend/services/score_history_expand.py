@@ -10,15 +10,17 @@ from services.factor_factory import _backfill_score_factors, _upsert_factor
 
 
 def _forward_fill_score_factors(conn: sqlite3.Connection, trade_dates: list[str]) -> int:
-    """按交易日 forward-fill F002 / F008(来自 factor_scores as-of)。
+    """按交易日 forward-fill F002(来自 factor_scores as-of)。
 
     以前还把 factor_scores.momentum_score(因子引擎的"基本面动量")写进 F003(技术面分)、
     factor_scores.composite_score(基本面因子综合)写进 F001(综合分),概念不同;下面的回填又拿 F003
     当技术分 —— 开发机 41.8 万行技术分里 11.2 万行其实是基本面动量,F001 有 12.6 万行是因子引擎综合
-    (12/9 查明,scripts/check_tech_fallback.py)。这两项去掉;已写进库的旧值另行处理。"""
+    (12/9 查明,scripts/check_tech_fallback.py)。这两项去掉;已写进库的旧值另行处理。
+    F008(估值分)同理:以前用 factor_scores.value_score(基本面评分里的估值单项,多数是默认 50)前填,
+    当天 F008 还没写时就顶替了估值引擎的分,再被下面写进 val_score(7 月以来开发机 18 天);
+    现在 val_score 直接取 valuation_scores,F008 由末尾的回填带出。旧值用 scripts/f008_repair.py 修。"""
     fid_map = [
         ("composite_score", "F002"),  # 基本面分 = 五项综合分;以前误用盈利单项 profitability_score
-        ("value_score", "F008"),
     ]
     col_names = [c for c, _ in fid_map]
     stocks = conn.execute("SELECT id FROM stocks WHERE is_active=1").fetchall()
@@ -146,7 +148,7 @@ def expand_score_history(days: int = 90, db_path: str = None) -> dict:
                 "capital_score": fv.get("capital_score") or _dim(conn, "capital_scores", "composite_score", sid, dt),
                 "policy_score": fv.get("policy_score") or _dim(conn, "policy_scores", "composite_score", sid, dt),
                 "mood_score": fv.get("mood_score") or _dim(conn, "sentiment_scores", "composite_score", sid, dt),
-                "val_score": fv.get("val_score") or _dim(conn, "valuation_scores", "composite_score", sid, dt),
+                "val_score": _dim(conn, "valuation_scores", "composite_score", sid, dt) or fv.get("val_score"),
             }
 
             if all(v is None for v in dims.values()) and not (fs and fs["composite_score"] is not None) and not fv.get("composite_score"):

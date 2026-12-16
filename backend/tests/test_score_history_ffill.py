@@ -18,4 +18,4 @@ def test_forward_fill_skips_f001_f003(tmp_path, monkeypatch):
     written = []
     monkeypatch.setattr(she, "_upsert_factor", lambda conn, sid, dt, fid, v: written.append((fid, v)))
     she._forward_fill_score_factors(c, ["2026-05-04"])
-    assert sorted(written) == [("F002", 70.0), ("F008", 40.0)]  # F002 = 综合分 70,不是盈利单项 60
+    assert sorted(written) == [("F002", 70.0)]  # F002 = 综合分 70,不是盈利单项 60;F008 不再拿估值单项 40 顶替

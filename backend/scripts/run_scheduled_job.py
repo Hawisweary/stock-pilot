@@ -228,8 +228,7 @@ def main() -> int:
         from services.scheduler import daily_ok, run_daily_tasks
 
         summary = str(run_daily_tasks())
-        ok = daily_ok(summary)  # 行情步失败 / 当天行情不全 → partial
-        summary = summary[:600]
+        ok = daily_ok(summary)  # 行情步失败 / 当天行情不全 / 任何一步报错 → partial;摘要整段输出,长度由调度器控制
 
     # ok=False 表示作业跑完了但有步骤失败(调度器记为 partial)
     print(json.dumps({"job": args.job, "ok": ok, "summary": summary}, ensure_ascii=False))

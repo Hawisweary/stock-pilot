@@ -122,3 +122,24 @@ def test_score_history_uses_composite_not_profitability(tmp_path, monkeypatch):
     assert got == {"2026-12-18": 61.0, "2026-12-21": 72.0}        # 各日用当时最新的综合分
     assert f002[("F002", "2026-12-18")] == 61.0 and f002[("F002", "2026-12-21")] == 72.0
     c.close()
+
+
+def test_failed_step_marks_daily_partial():
+    from services import scheduler as sch
+
+    ok = "2026-12-17→2026-12-17 自动任务: 估值(5292) 宏观OK "
+    assert sch.daily_ok(ok)
+    assert not sch.daily_ok(ok.replace("自动任务: ", f"自动任务: {sch.FAILED_STEPS_MARK}1):宏观 "))
+
+
+def test_every_daily_step_reports_failure():
+    """run_daily_tasks 里每个把异常写进摘要的 except 都要 _fail(),否则状态仍会显示 ok。"""
+    import inspect
+    import re
+
+    from services import scheduler as sch
+
+    src = inspect.getsource(sch.run_daily_tasks)
+    blocks = re.findall(r"except Exception as (e2?):[^\n]*\n((?:[^\n]*\n){2})", src)
+    missing = [b for _, b in blocks if "msg +=" in b and "_fail(" not in b]
+    assert len(blocks) >= 28 and missing == []

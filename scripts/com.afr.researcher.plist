@@ -9,7 +9,7 @@
   <key>ProgramArguments</key>
   <array>
     <string>__PROJECT_DIR__/launch.sh</string>
-    <string>_launchd</string>
+    <string>_boot</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -20,7 +20,7 @@
   </dict>
   <key>RunAtLoad</key>
   <true/>
-  <key>KeepAlive</key>
+  <key>AbandonProcessGroup</key>
   <true/>
   <key>StandardOutPath</key>
   <string>__PROJECT_DIR__/.pids/launchd.log</string>

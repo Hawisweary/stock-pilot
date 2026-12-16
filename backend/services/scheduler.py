@@ -608,11 +608,12 @@ def _valuation_snapshot_retry(min_rows: int = 1000, timeout: int = 300) -> str:
     return f"{day} 原 {n} 行 → {rows} 行"
 
 
-DAILY_PARTIAL_MARKERS = ("行情tushare失败", "当日行情不全")
+FAILED_STEPS_MARK = "⚠️失败步骤("
+DAILY_PARTIAL_MARKERS = ("行情tushare失败", "当日行情不全", FAILED_STEPS_MARK)
 
 
 def daily_ok(msg: str) -> bool:
-    """每日任务摘要 → 是否完整成功。行情步失败或当天行情不全记 partial(P15,以前一律记 ok)。"""
+    """每日任务摘要 → 是否完整成功。行情步失败、当天行情不全、或任何一步报错都记 partial。"""
     return not any(m in (msg or "") for m in DAILY_PARTIAL_MARKERS)
 
 
@@ -677,6 +678,13 @@ def run_daily_tasks():
 
     msg = ""
     _fh = _open_daily_log()
+    failed: list[str] = []
+
+    def _fail(step: str, err) -> None:
+        """记下报错的步骤:写进分步日志,最后汇总到摘要开头(状态记 partial)。以前只有行情步失败才算。"""
+        failed.append(step)
+        _dlog(_fh, f"✗ {step} 失败: {str(err)[:300]}")
+
     _dlog(_fh, "════ run_daily_tasks 开始 ════")
 
     # ① 批量日行情同步 — 主源 Tushare（按日批量，快且不受 eastmoney 封锁影响）
@@ -712,6 +720,7 @@ def run_daily_tasks():
         msg += f"行情同步[tushare]({last_line[:80]}) "
         _bound_wal(_fh)
     except Exception as e:
+        _fail("行情tushare", e)
         msg += f"行情tushare失败:{str(e)[:80]} "
         try:
             result = subprocess.run(
@@ -722,6 +731,7 @@ def run_daily_tasks():
             last_line = (result.stdout or "").strip().split("\n")[-1]
             msg += f"行情同步[fallback]({last_line[:60]}) "
         except Exception as e2:
+            _fail("行情fallback", e2)
             msg += f"行情fallback:{str(e2)[:60]} "
 
     # ② 市场页特色数据：沪深股通十大成交 / L2 资金流 / 资金共振 / 市场广度·总貌
@@ -751,11 +761,14 @@ def run_daily_tasks():
                 if r.returncode == 0:
                     msg += f"{label}({tail}) "
                 else:
+                    _fail(label, (r.stderr or tail)[-300:])
                     msg += f"{label}失败({(r.stderr or tail)[-40:]}) "
             except Exception as e:
+                _fail(label, e)
                 msg += f"{label}:{str(e)[:40]} "
         _bound_wal(_fh)
     except Exception as e:
+        _fail("市场特色", e)
         msg += f"市场特色:{e} "
 
     # 同花顺当日强势股归因(市场页热点)。此前从未接入调度→ths_hotspots 停更数月。
@@ -764,8 +777,11 @@ def run_daily_tasks():
         from services.astock_data import sync_ths_hotspots
 
         r = sync_ths_hotspots()
+        if r.get("error"):
+            _fail("同花顺热点", r["error"])
         msg += f"同花顺热点({r.get('error') or r.get('count', 0)}) "
     except Exception as e:
+        _fail("同花顺热点", e)
         msg += f"同花顺热点:{str(e)[:40]} "
 
     # 目标日期必须在行情同步之后解析，否则全流程按旧交易日计算。
@@ -788,6 +804,7 @@ def run_daily_tasks():
         _dlog(_fh, f"· {r}")
         msg += f"ArcticDB日线({r}) "
     except Exception as e:  # 只多写一份 ArcticDB,失败不影响后面的步骤
+        _fail("ArcticDB日线", e)
         msg += f"ArcticDB日线:{str(e)[:60]} "
 
     try:
@@ -796,6 +813,7 @@ def run_daily_tasks():
         _dlog(_fh, f"· {r}")
         msg += f"ArcticDB技术因子({r}) "
     except Exception as e:  # 只多写一份 ArcticDB,失败不影响后面的步骤
+        _fail("ArcticDB技术因子", e)
         msg += f"ArcticDB技术因子:{str(e)[:60]} "
 
     try:  # 行情同步那一刻 daily_basic 可能还没发布(12/7 拉到 0 行):这时日线双写已过,再补拉一次估值快照
@@ -804,6 +822,7 @@ def run_daily_tasks():
             _dlog(_fh, f"· 估值快照补拉 {r}")
             msg += f"估值快照补拉({r}) "
     except Exception as e:
+        _fail("估值快照补拉", e)
         msg += f"估值快照补拉:{str(e)[:60]} "
 
     try:
@@ -813,6 +832,7 @@ def run_daily_tasks():
         r = compute_valuation_scores()
         msg += f"估值({r.get('computed', 0)}) "
     except Exception as e:
+        _fail("估值", e)
         msg += f"估值:{e} "
 
     try:
@@ -822,6 +842,7 @@ def run_daily_tasks():
         r = refresh_daily_baseline()
         msg += f"基本面基准({r.get('stock_count', 0)}) "
     except Exception as e:
+        _fail("基本面基准", e)
         msg += f"基本面基准:{e} "
 
     try:  # 每周第一个交易日全市场重算一次(7/12 起丢了这一步,评分停在年中);放在因子之前,F002 当天就用新分
@@ -834,6 +855,7 @@ def run_daily_tasks():
             msg += f"基本面周算({r}) "
         _bound_wal(_fh)
     except Exception as e:
+        _fail("基本面周算", e)
         msg += f"基本面周算:{str(e)[:80]} "
 
     try:
@@ -844,6 +866,7 @@ def run_daily_tasks():
         msg += f"技术面(filled={r.get('filled', 0)},cache={r.get('from_cache', 0)}) "
         _bound_wal(_fh)
     except Exception as e:
+        _fail("技术面", e)
         msg += f"技术面:{e} "
 
     try:
@@ -875,6 +898,7 @@ def run_daily_tasks():
             msg += f"因子全量({r.get('factors_computed', 0)}) "
         _bound_wal(_fh)
     except Exception as e:
+        _fail("因子", e)
         msg += f"因子:{e} "
 
     try:
@@ -887,6 +911,7 @@ def run_daily_tasks():
             f"算{r.get('computed_days', '?')}/跳{r.get('skipped_days', '?')}) "
         )
     except Exception as e:
+        _fail("因子历史", e)
         msg += f"因子历史:{e} "
 
     try:
@@ -900,6 +925,7 @@ def run_daily_tasks():
         if e0.get("removed"):
             msg += f"空壳清理({e0['removed']}) "
     except Exception as e:
+        _fail("因子保留", e)
         msg += f"因子保留:{e} "
 
     try:
@@ -909,6 +935,7 @@ def run_daily_tasks():
         r = backfill_interest_coverage()
         msg += f"利息保障({r.get('updated', 0)}) "
     except Exception as e:
+        _fail("利息保障", e)
         msg += f"利息保障:{e} "
 
     # 因子合成预设(tech_multi_*)不再每晚跑(Harry 12/9 定):没有组合用它,门槛判定近乎随机导致时有时无,
@@ -924,6 +951,7 @@ def run_daily_tasks():
             f"算{r.get('computed_days', '?')}/跳{r.get('skipped_days', '?')}) "
         )
     except Exception as e:
+        _fail("评分历史", e)
         msg += f"评分历史:{e} "
 
     try:
@@ -933,6 +961,7 @@ def run_daily_tasks():
         ff = sync_stock_fund_flow()
         msg += f"主力流({ff.get('synced', 0)}) "
     except Exception as e:
+        _fail("主力流", e)
         msg += f"主力流:{e} "
 
     try:
@@ -945,6 +974,7 @@ def run_daily_tasks():
         msg += f"资金({n},同步{synced}) "
         _bound_wal(_fh)
     except Exception as e:
+        _fail("资金", e)
         msg += f"资金:{e} "
 
     try:
@@ -957,6 +987,7 @@ def run_daily_tasks():
         msg += f"情绪({n},同步{synced}) "
         _bound_wal(_fh)
     except Exception as e:
+        _fail("情绪", e)
         msg += f"情绪:{e} "
 
     try:
@@ -964,6 +995,7 @@ def run_daily_tasks():
         synced = _sync_to_comprehensive("policy_scores", "policy_score", today)
         msg += f"政策同步({synced}) "
     except Exception as e:
+        _fail("政策同步", e)
         msg += f"政策同步:{e} "
 
     try:
@@ -984,6 +1016,7 @@ def run_daily_tasks():
             else:
                 msg += f"ML:{tr.get('reason', tr.get('status'))} "
     except Exception as e:
+        _fail("ML", e)
         msg += f"ML:{e} "
 
     # 原"DB快照"(每天把主库整库复制成 afr_read.db)已停用(P4):读取方改读主库
@@ -995,6 +1028,7 @@ def run_daily_tasks():
         db.backup()
         msg += "备份OK "
     except Exception as e:
+        _fail("备份", e)
         msg += f"备份失败:{e} "
 
     try:
@@ -1008,6 +1042,7 @@ def run_daily_tasks():
             f"{'OK' if v5.get('ok') else '部分'}) "
         )
     except Exception as e:
+        _fail("V5日常", e)
         msg += f"V5日常:{e} "
 
     try:
@@ -1017,6 +1052,7 @@ def run_daily_tasks():
         sync_macro_indicators()
         msg += "宏观OK "
     except Exception as e:
+        _fail("宏观", e)
         msg += f"宏观:{e} "
 
     try:
@@ -1043,6 +1079,7 @@ def run_daily_tasks():
                 msg += "维度同步(无缺口) "
         _bound_wal(_fh)
     except Exception as e:
+        _fail("维度同步", e)
         msg += f"维度同步:{e} "
 
     try:
@@ -1053,6 +1090,7 @@ def run_daily_tasks():
         _dlog(_fh, f"· {_ca}")
         msg += f"除权除息({_ca}) "
     except Exception as e:  # 失败只记摘要,不影响模拟盘快照 / 入队
+        _fail("除权除息", e)
         msg += f"除权除息:{str(e)[:60]} "
 
     try:
@@ -1088,6 +1126,7 @@ def run_daily_tasks():
             msg += f"⚠️模拟盘积压({st['stale_count']}笔>{st['max_age_days']}天:{names}) "
             logger.warning("[模拟盘哨兵] %d 笔调仓超期未执行: %s", st["stale_count"], names)
     except Exception as e:
+        _fail("模拟盘", e)
         msg += f"模拟盘:{e} "
 
     try:
@@ -1097,8 +1136,11 @@ def run_daily_tasks():
         r = warm_all(forward_days=20)
         msg += f"因子分析预热({r.get('warmed', 0)}/{r.get('total', 0)}) "
     except Exception as e:
+        _fail("因子分析预热", e)
         msg += f"因子分析预热:{e} "
 
+    if failed:  # 放在摘要开头,状态和检查脚本一眼能看到
+        msg = msg.replace("自动任务: ", f"自动任务: {FAILED_STEPS_MARK}{len(failed)}):{'、'.join(failed)} ", 1)
     _dlog(_fh, f"════ run_daily_tasks 结束 ════\n{msg}")
     if _fh is not None:
         try:

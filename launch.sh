@@ -201,6 +201,17 @@ stop_port() {
     rm -f "$pidfile"
 }
 
+# 保活是否真的在跑:只看 PID 存在不够 —— 机器重启后旧 PID 可能被别的进程占用
+daemon_alive() {
+    [ -f "$DAEMON_PID" ] && ps -p "$(cat "$DAEMON_PID")" -o args= 2>/dev/null | grep -qE "launch\.sh (_keepalive|_launchd)"
+}
+
+spawn_keepalive() {
+    nohup "$SCRIPT_DIR/launch.sh" _keepalive </dev/null >> "$PID_DIR/daemon.log" 2>&1 &
+    echo $! > "$DAEMON_PID"
+    disown 2>/dev/null || true
+}
+
 keepalive_loop() {
     set +e
     local health_fail=0
@@ -236,7 +247,7 @@ case "${1:-daemon}" in
         elif [ "$MODE_ARG" = "prod" ]; then
             FRONTEND_MODE=prod
         fi
-        if [ "$1" = "daemon" ] && [ -f "$DAEMON_PID" ] && kill -0 "$(cat "$DAEMON_PID")" 2>/dev/null; then
+        if [ "$1" = "daemon" ] && daemon_alive; then
             echo "保活已在运行 (PID: $(cat "$DAEMON_PID"))"
             ./launch.sh status
             exit 0
@@ -245,9 +256,7 @@ case "${1:-daemon}" in
         start_backend || exit 1
         start_frontend || exit 1
         if [ "$1" = "daemon" ]; then
-            nohup "$SCRIPT_DIR/launch.sh" _keepalive </dev/null >> "$PID_DIR/daemon.log" 2>&1 &
-            echo $! > "$DAEMON_PID"
-            disown 2>/dev/null || true
+            spawn_keepalive
             echo ""
             echo "=== 已就绪（后台保活）==="
             echo "  前端: http://localhost:$FRONTEND_PORT  或  http://127.0.0.1:$FRONTEND_PORT"
@@ -261,6 +270,25 @@ case "${1:-daemon}" in
         fi
         ;;
 
+    _boot)
+        # 登录后由 launchd 跑一次(scripts/install-macos-service.sh)。只负责拉起来,之后由保活接手;
+        # 不设 KeepAlive,所以部署时 ./launch.sh stop 停得住。
+        FRONTEND_MODE=prod
+        if daemon_alive; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') 开机启动:服务已在运行,不动"
+            exit 0
+        fi
+        rm -f "$DAEMON_PID"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') 开机启动:拉起服务"
+        if ! start_backend; then
+            # 刚开机磁盘冷,导入可能超过 start_backend 的 15 秒:再等 3 分钟,别急着交给保活重复起进程
+            for _ in $(seq 1 90); do is_backend_up && break; sleep 2; done
+        fi
+        start_frontend || true
+        spawn_keepalive
+        echo "$(date '+%Y-%m-%d %H:%M:%S') 开机启动:完成(保活 PID $(cat "$DAEMON_PID"))"
+        ;;
+
     _keepalive|_launchd)
         FRONTEND_MODE="$(cat "$FRONTEND_MODE_FILE" 2>/dev/null || echo prod)"
         if [ "$1" = "_launchd" ]; then
@@ -272,6 +300,7 @@ case "${1:-daemon}" in
 
     stop)
         echo "停止服务..."
+        daemon_alive || rm -f "$DAEMON_PID"   # 旧 PID 可能已是别的进程,别误杀
         stop_pidfile "保活" "$DAEMON_PID"
         stop_port "后端" "$BACKEND_PORT" "$BACKEND_PID"
         stop_port "前端" "$FRONTEND_PORT" "$FRONTEND_PID"
@@ -302,7 +331,7 @@ case "${1:-daemon}" in
         else
             echo "  前端: 未运行"
         fi
-        if [ -f "$DAEMON_PID" ] && kill -0 "$(cat "$DAEMON_PID")" 2>/dev/null; then
+        if daemon_alive; then
             echo "  保活: 运行中 (PID: $(cat "$DAEMON_PID"))"
         else
             echo "  保活: 未运行 → 请执行: ./launch.sh daemon"

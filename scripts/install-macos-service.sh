@@ -1,29 +1,25 @@
 #!/bin/bash
-# 安装 macOS 开机自启 + 崩溃自动重启（launchd）
+# 登录后自动启动服务(launchd,只启动一次;崩溃重启仍由 launch.sh 的保活负责)
+#   scripts/install-macos-service.sh             安装(服务已在跑时不会动它)
+#   scripts/install-macos-service.sh uninstall   卸载
+# 用户级 LaunchAgent:要等这个账号登录后才会跑。机器重启后停在登录界面时不会启动。
 set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-PLIST_SRC="$SCRIPT_DIR/com.afr.researcher.plist"
-PLIST_DST="$HOME/Library/LaunchAgents/com.afr.researcher.plist"
-UID_NUM="$(id -u)"
+LABEL="com.afr.researcher"
+PLIST_DST="$HOME/Library/LaunchAgents/$LABEL.plist"
+DOMAIN="gui/$(id -u)"
 
-mkdir -p "$PROJECT_DIR/.pids"
-chmod +x "$PROJECT_DIR/launch.sh"
-
-# 先构建生产前端
-if [ ! -f "$PROJECT_DIR/frontend/.next/BUILD_ID" ]; then
-  echo "首次构建前端..."
-  (cd "$PROJECT_DIR/frontend" && npm run build)
+launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+if [ "${1:-}" = "uninstall" ]; then
+  rm -f "$PLIST_DST"
+  echo "已卸载(正在运行的服务不受影响)"
+  exit 0
 fi
 
-sed "s|__PROJECT_DIR__|$PROJECT_DIR|g" "$PLIST_SRC" > "$PLIST_DST"
-echo "已写入 $PLIST_DST"
-
-launchctl bootout "gui/$UID_NUM/com.afr.researcher" 2>/dev/null || true
-launchctl bootstrap "gui/$UID_NUM" "$PLIST_DST"
-launchctl kickstart -k "gui/$UID_NUM/com.afr.researcher"
-
-echo ""
-echo "已安装并启动。访问: http://localhost:3002"
-echo "查看状态: cd $PROJECT_DIR && ./launch.sh status"
-echo "卸载: launchctl bootout gui/$UID_NUM/com.afr.researcher && rm $PLIST_DST"
+mkdir -p "$PROJECT_DIR/.pids" "$HOME/Library/LaunchAgents"
+sed "s|__PROJECT_DIR__|$PROJECT_DIR|g" "$SCRIPT_DIR/$LABEL.plist" > "$PLIST_DST"
+plutil -lint "$PLIST_DST"
+launchctl bootstrap "$DOMAIN" "$PLIST_DST"
+echo "已安装 $PLIST_DST"
+echo "日志: $PROJECT_DIR/.pids/launchd.log"

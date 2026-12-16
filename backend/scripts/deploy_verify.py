@@ -261,9 +261,13 @@ def stage_nextday(day: str | None = None) -> None:
     check("每日任务状态", None, f"{status} @ {st.get('last_daily_status_at')}:{detail[:300]}")
     summary = job_summary(detail)
     check("每日任务日期", summary.startswith(f"{today}→"), summary[:30])
-    partial = ("行情tushare失败" in detail) or ("当日行情不全" in detail)
-    check("状态与摘要一致(行情问题记 partial,否则 ok)", status == ("partial" if partial else "ok"),
-          f"status={status} 摘要含行情问题={partial}")
+    from services.scheduler import DAILY_PARTIAL_MARKERS, FAILED_STEPS_MARK
+
+    partial = any(m in detail for m in DAILY_PARTIAL_MARKERS)
+    check("状态与摘要一致(行情问题 / 有步骤报错记 partial,否则 ok)", status == ("partial" if partial else "ok"),
+          f"status={status} 摘要含问题={partial}")
+    i = detail.find(FAILED_STEPS_MARK)
+    check("每日任务没有报错的步骤", i < 0, detail[i:i + 200] if i >= 0 else "无")
     conn = ro()
     try:
         q = quotes_last_days(conn, 3)
