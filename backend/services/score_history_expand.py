@@ -17,7 +17,7 @@ def _forward_fill_score_factors(conn: sqlite3.Connection, trade_dates: list[str]
     当技术分 —— 开发机 41.8 万行技术分里 11.2 万行其实是基本面动量,F001 有 12.6 万行是因子引擎综合
     (12/9 查明,scripts/check_tech_fallback.py)。这两项去掉;已写进库的旧值另行处理。"""
     fid_map = [
-        ("profitability_score", "F002"),
+        ("composite_score", "F002"),  # 基本面分 = 五项综合分;以前误用盈利单项 profitability_score
         ("value_score", "F008"),
     ]
     col_names = [c for c, _ in fid_map]
@@ -113,7 +113,7 @@ def expand_score_history(days: int = 90, db_path: str = None) -> dict:
             ).fetchone()
 
             fs = conn.execute(
-                """SELECT composite_score, profitability_score, momentum_score, value_score
+                """SELECT composite_score
                    FROM factor_scores WHERE stock_id=? AND calc_date<=? ORDER BY calc_date DESC LIMIT 1""",
                 (sid, dt),
             ).fetchone()
@@ -137,9 +137,10 @@ def expand_score_history(days: int = 90, db_path: str = None) -> dict:
                     fv[col] = float(row[0])
 
             dims = {
-                "fundamental_score": (fs["profitability_score"] if fs else None)
-                or fv.get("fundamental_score")
-                or _dim(conn, "factor_scores", "profitability_score", sid, dt, "calc_date"),
+                # 和"维度同步" / F002 定义一致,用五项综合分。以前误用盈利单项:最新一天靠维度同步改回来,
+                # 其它日子和 F002 都是盈利分;周算当天源数据是新的,维度同步不改,连最新一天也会错。
+                "fundamental_score": (fs["composite_score"] if fs else None)
+                or fv.get("fundamental_score"),
                 "technical_score": fv.get("technical_score") or _dim(conn, "tech_analysis_cache", "score", sid, dt, "created_at"),
                 "sentiment_score": fv.get("sentiment_score") or _dim(conn, "sentiment_scores", "composite_score", sid, dt),
                 "capital_score": fv.get("capital_score") or _dim(conn, "capital_scores", "composite_score", sid, dt),

@@ -17,3 +17,22 @@ def test_job_summary_formats():
     assert job_summary(cut).startswith("2026-12-04→")
     assert job_summary("2026-12-04→2026-12-04 老格式纯文本").startswith("2026-12-04→")
     assert job_summary("") == ""
+
+
+def test_daily_day_before_and_after_1530():
+    from datetime import datetime
+
+    from scripts.deploy_verify import daily_day
+
+    assert daily_day(datetime(2026, 12, 15, 1, 7)) == "2026-12-14"    # 美西 12/14 09:07 跑
+    assert daily_day(datetime(2026, 12, 14, 15, 29)) == "2026-12-13"
+    assert daily_day(datetime(2026, 12, 14, 17, 0)) == "2026-12-14"
+
+
+def test_last_open_day_skips_weekend(monkeypatch):
+    import services.trade_calendar as tc
+    from scripts.deploy_verify import last_open_day
+
+    monkeypatch.setattr(tc, "_open_dates", {"2026-12-11", "2026-12-14"})
+    assert last_open_day("2026-12-13") == "2026-12-11"
+    assert last_open_day("2026-12-14") == "2026-12-14"

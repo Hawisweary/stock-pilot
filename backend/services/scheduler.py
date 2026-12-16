@@ -176,6 +176,18 @@ def _status_from_error(e: Exception) -> str:
     return "timeout" if "timeout" in str(e).lower() or "exit=-9" in str(e) else "failed"
 
 
+def _clip_detail(detail: str, limit: int = 4000) -> str:
+    """状态文件里的作业摘要:平时整段保存(每日任务约 1200 字);太长才掐掉中间,头尾都留。
+
+    以前只留前 300 字:JSON 被截断解析不了,行情之后各步的结果也都看不到。
+    """
+    s = detail or ""
+    if len(s) <= limit:
+        return s
+    half = limit // 2
+    return f"{s[:half]} …(省略 {len(s) - 2 * half} 字)… {s[-half:]}"
+
+
 def _record_job_result(job: str, status: str, detail: str = "") -> None:
     """记录作业最近一次的真实结果(P14):ok / partial / failed / timeout。
 
@@ -186,7 +198,7 @@ def _record_job_result(job: str, status: str, detail: str = "") -> None:
     now = datetime.now(_TZ_CN)
     _save_state(f"last_{job}_status", status)
     _save_state(f"last_{job}_status_at", now.strftime("%Y-%m-%d %H:%M"))
-    _save_state(f"last_{job}_detail", (detail or "")[:300])
+    _save_state(f"last_{job}_detail", _clip_detail(detail))
     if status == "ok":
         _save_state(f"last_{job}_ok_date", now.strftime("%Y-%m-%d"))
 
@@ -811,6 +823,18 @@ def run_daily_tasks():
         msg += f"基本面基准({r.get('stock_count', 0)}) "
     except Exception as e:
         msg += f"基本面基准:{e} "
+
+    try:  # 每周第一个交易日全市场重算一次(7/12 起丢了这一步,评分停在年中);放在因子之前,F002 当天就用新分
+        _dlog(_fh, "▶ 基本面周算")
+        from services.factor_scores_weekly import refresh_if_due
+
+        r = refresh_if_due(today, quotes_ok=today_n is None)
+        _dlog(_fh, f"· {r or '本周已算或非交易日'}")
+        if r:
+            msg += f"基本面周算({r}) "
+        _bound_wal(_fh)
+    except Exception as e:
+        msg += f"基本面周算:{str(e)[:80]} "
 
     try:
         _dlog(_fh, "▶ 技术面")

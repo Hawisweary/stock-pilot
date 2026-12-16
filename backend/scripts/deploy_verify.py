@@ -227,9 +227,34 @@ def job_summary(detail: str) -> str:
     return detail
 
 
-def stage_nextday() -> None:
+def daily_day(now: datetime) -> str:
+    """nextday 该看哪天的每日任务:任务每天北京 15:30 起跑,15:30 前看的是前一天那次。
+
+    美西白天已过北京零点,以前直接用"北京今天"去比,12/14 那次两项误报 FAIL。
+    """
+    d = now.date() if (now.hour, now.minute) >= (15, 30) else now.date() - timedelta(days=1)
+    return d.isoformat()
+
+
+def last_open_day(day: str) -> str:
+    """day(含)往前最近一个交易日。"""
+    from datetime import date
+
+    from services.trade_calendar import is_trading_day
+
+    d = date.fromisoformat(day)
+    for _ in range(30):
+        if is_trading_day(d):
+            break
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+def stage_nextday(day: str | None = None) -> None:
     """每日任务之后:日期对、状态与摘要一致;行情不全时不入队新单。"""
-    today = cn_today()
+    today = day or daily_day(datetime.now(ZoneInfo("Asia/Shanghai")))
+    open_day = last_open_day(today)
+    check("看哪天的每日任务(北京)", None, f"{today}(最近交易日 {open_day})")
     st = state()
     detail = str(st.get("last_daily_detail") or "")
     status = st.get("last_daily_status")
@@ -244,16 +269,18 @@ def stage_nextday() -> None:
         q = quotes_last_days(conn, 3)
         check("最近 3 个交易日行情行数", all(n >= 5000 for _, n in q) or None, q)
         ltd = config.latest_trading_date()
-        check("最新完整交易日", ltd == today or ("当日行情不全" in detail and ltd < today), ltd)
+        check("最新完整交易日", ltd == open_day or ("当日行情不全" in detail and ltd < open_day),
+              f"{ltd}(期望 {open_day})")
         new = conn.execute(
             """SELECT kind, signal_date, execute_date, COUNT(*) FROM portfolio_pending_orders
-               WHERE created_at >= ? GROUP BY kind, signal_date, execute_date""",
-            ((datetime.now(ZoneInfo("Asia/Shanghai")) - timedelta(hours=12)).strftime("%Y-%m-%d %H:%M:%S"),),
+               WHERE created_at >= ? AND created_at < date(?, '+1 day')
+               GROUP BY kind, signal_date, execute_date""",
+            (f"{today} 15:30:00", today),
         ).fetchall()
         if "当日行情不全" in detail:
             check("行情不全时没有新单", not new, new or "无")
         else:
-            check("新单(signal_date 应为今天)", all(r[1] == today for r in new) if new else None, new or "无")
+            check("新单(signal_date 应为当天)", all(r[1] == today for r in new) if new else None, new or "无")
     finally:
         conn.close()
     blog = ROOT / ".pids" / "backend.log"
@@ -419,10 +446,10 @@ def stage_weekly(day: str | None = None) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", required=True, choices=["pre", "post", "evening", "nextday", "pubtime", "jump", "weekly"])
-    ap.add_argument("--date", default=None, help="weekly:北京日期 YYYY-MM-DD(默认北京今天)")
+    ap.add_argument("--date", default=None, help="weekly / nextday:北京日期 YYYY-MM-DD(默认 weekly=北京今天;nextday=最近一次 15:30 那天)")
     args = ap.parse_args()
     print(f"== deploy_verify {args.stage} · {datetime.now():%Y-%m-%d %H:%M %Z} · 北京 {cn_today()} · db={config.DB_PATH}")
-    {"pre": stage_pre, "post": stage_post, "evening": stage_evening, "nextday": stage_nextday,
+    {"pre": stage_pre, "post": stage_post, "evening": stage_evening, "nextday": lambda: stage_nextday(args.date),
      "pubtime": stage_pubtime, "jump": stage_jump,
      "weekly": lambda: stage_weekly(args.date)}[args.stage]()
     n_fail = sum(1 for t, _, _ in _results if t == "FAIL")
