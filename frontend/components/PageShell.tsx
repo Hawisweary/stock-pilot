@@ -85,7 +85,7 @@ export function SegTabs<T extends string>({ tabs, value, onChange, className = "
   className?: string;
 }) {
   return (
-    <div role="tablist" className={`afr-glass mb-3 inline-flex flex-wrap gap-0.5 rounded-full p-1 ${className}`}>
+    <div role="tablist" className={`afr-glass mb-3 inline-flex flex-wrap gap-0.5 rounded-[22px] p-1 ${className}`}>
       {tabs.map((t) => (
         <button
           key={t.id}

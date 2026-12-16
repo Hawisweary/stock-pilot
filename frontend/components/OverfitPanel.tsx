@@ -1,44 +1,39 @@
 "use client";
 
 import type { OverfitStats } from "@/types/beta";
+import { Panel } from "@/components/PageShell";
 
-/** D29.1:参数扫描 / Walk-forward 训练窗的过拟合统计。warn 时标黄。 */
-export function OverfitPanel({ data, title = "过拟合检验" }: { data?: OverfitStats | null; title?: string }) {
+/** 参数扫描 / 样本外训练段的过拟合统计:四个问题,每个给答案 + 合格线。统计量的原名放在悬停说明里。 */
+export function OverfitPanel({ data, title = "这是本事还是运气(过拟合检验)" }: { data?: OverfitStats | null; title?: string }) {
   if (!data) return null;
   const dsr = data.dsr?.dsr;
   const pbo = data.pbo?.pbo;
   const plateau = data.plateau?.score;
-  const cell = (label: string, value: string, bad: boolean | null, hint: string) => (
-    <div className="rounded border border-border px-3 py-2" title={hint}>
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className={`font-mono tabular-nums text-sm ${bad == null ? "" : bad ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>{value}</div>
-    </div>
-  );
+  const pc = (v: number) => `${(v * 100).toFixed(0)}%`;
+  const rows: { q: string; a: string; bar: string; bad: boolean; hint: string }[] = [
+    { q: "扣掉“试了很多组”的运气后,最好那组夏普真大于 0 的概率", a: dsr == null ? "数据不够" : pc(dsr), bar: "95% 以上才算", bad: dsr != null && dsr < 0.95,
+      hint: "DSR(Deflated Sharpe):最优组夏普超过同样多次无效试验里期望最大夏普的概率" },
+    { q: "挑出来的最好一组,换段数据掉到后一半的概率", a: pbo == null ? "数据不够" : pc(pbo), bar: "50% 以下", bad: pbo != null && pbo > 0.5,
+      hint: "PBO(回测过拟合概率),组合对称交叉验证" },
+    { q: "旁边的参数是不是也好", a: plateau == null ? "最好一组也亏,不算" : plateau.toFixed(2), bar: "接近 1 最好,0.5 以下是孤峰", bad: plateau != null && plateau < 0.5,
+      hint: "相邻格子的平均夏普 ÷ 最优夏普" },
+  ];
   return (
-    <div className={`rounded-md border p-3 space-y-2 ${data.warn ? "border-amber-400 bg-amber-50 dark:bg-amber-950/30" : "border-border"}`}>
-      <div className="text-xs font-medium">
-        {title} · {data.days} 个交易日 · {data.trials} 组参数{data.distinct != null && data.distinct < data.trials ? `(结果互不相同的 ${data.distinct} 组)` : ""}
-      </div>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-        {cell("DSR(扣掉挑选后夏普显著的概率)", dsr == null ? "—" : dsr.toFixed(3), dsr == null ? null : dsr < 0.95,
-          "Deflated Sharpe:最优组夏普超过同样多无效试验期望最大夏普的概率,≥ 0.95 才算显著")}
-        {cell("PBO(回测过拟合概率)", pbo == null ? "—" : pbo.toFixed(3), pbo == null ? null : pbo > 0.5,
-          "组合对称交叉验证:样本内最优的那组在样本外排到中位数以下的比例,> 0.5 说明挑出来的多半是运气")}
-        {cell("参数平台得分", plateau == null ? "—" : plateau.toFixed(2), plateau == null ? null : plateau < 0.5,
-          "最优参数相邻格子的平均夏普 ÷ 最优夏普;接近 1 是平台,接近 0 是孤峰")}
-        {cell("有效试验数", data.dsr ? String(data.dsr.n_eff) : "—", null, "参数相近的组收益高度相关,不算独立试验")}
-      </div>
-      {data.dsr && (
-        <div className="text-[11px] text-muted-foreground">
-          最优组年化夏普 {data.dsr.best_sharpe_annual} · 无效试验期望最大夏普 {data.dsr.sr0_annual}
-          {data.pbo ? ` · 样本内最优在样本外亏钱的比例 ${(data.pbo.best_is_oos_loss_rate * 100).toFixed(0)}%(${data.pbo.combos} 种切法)` : ""}
-        </div>
-      )}
+    <Panel title={title} source={`${data.days} 个交易日 · ${data.trials} 组参数${data.distinct != null && data.distinct < data.trials ? `,结果互不相同的 ${data.distinct} 组` : ""}`}>
+      <dl className="text-sm">
+        {rows.map((r) => (
+          <div key={r.q} title={r.hint} className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 border-b border-border py-2 last:border-0 sm:grid-cols-[1fr_9em_13em]">
+            <dt>{r.q}</dt>
+            <dd className={`text-right font-mono tabular-nums ${r.bad ? "text-amber-700 dark:text-amber-500" : ""}`}>{r.a}</dd>
+            <dd className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:text-right">{r.bar}</dd>
+          </div>
+        ))}
+      </dl>
       {data.notes.length > 0 && (
-        <ul className="text-[11px] text-muted-foreground list-disc pl-4">
+        <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
           {data.notes.map((n, i) => <li key={i}>{n}</li>)}
         </ul>
       )}
-    </div>
+    </Panel>
   );
 }

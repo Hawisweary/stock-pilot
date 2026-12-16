@@ -529,7 +529,7 @@ function PortfolioInner() {
                   )}
                   {navSeries && navSeries.dates.length > 1 && (
                     <BetaDualChart
-                      title="净值走势（归一化 100）"
+                      title="净值走势" strategyName="组合"
                       strategy={navSeries.dates.map((d, i) => ({ date: d, value: navSeries.nav[i] / 100 }))}
                       benchmark={
                         navSeries.benchmark.some((v) => v != null)
@@ -866,9 +866,9 @@ function PortfolioInner() {
                     <div className="bg-muted rounded p-2"><div className="font-bold font-mono tabular-nums">{compare.backtest_return_pct}%</div>回测</div>
                     <div className="bg-muted rounded p-2"><div className={`font-bold font-mono tabular-nums ${compare.gap_pct >= 0 ? "text-up" : "text-down"}`}>{compare.gap_pct}%</div>差距</div>
                   </div>
-                  <BetaDualChart title="模拟盘 vs 回测" strategy={compare.simulated_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} benchmark={compare.backtest_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} />
+                  <BetaDualChart title="模拟盘 vs 回测" strategyName="模拟盘" benchmarkName="回测" strategy={compare.simulated_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} benchmark={compare.backtest_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} />
                   {compare.benchmark_curve && compare.benchmark_curve.length > 0 && (
-                    <BetaDualChart title="回测 vs 等权基准" strategy={compare.backtest_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} benchmark={compare.benchmark_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} />
+                    <BetaDualChart title="回测 vs 等权基准" strategyName="回测" benchmarkName="等权基准" strategy={compare.backtest_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} benchmark={compare.benchmark_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} />
                   )}
                 </>
               )}
@@ -1280,7 +1280,7 @@ function PositionPerfDetail({ p }: { p: PositionPerf }) {
         {p.pool_return_pct != null && cell("同期自选池", `${p.pool_return_pct >= 0 ? "+" : ""}${p.pool_return_pct}%`)}
       </div>
       {p.curve.length > 1 && (
-        <BetaDualChart title={`${p.name} vs 沪深300(买入=100)`}
+        <BetaDualChart title={`${p.name} vs 沪深300(从买入日算)`} strategyName={p.name} benchmarkName="沪深300"
           strategy={p.curve.map((c) => ({ date: c.date, value: c.v / 100 }))}
           benchmark={p.csi300_curve.map((c) => ({ date: c.date, value: c.v / 100 }))} />
       )}

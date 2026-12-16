@@ -1,62 +1,84 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { BetaShell } from "@/components/BetaShell";
-import { BetaDualChart } from "@/components/BetaDualChart";
+import { AlertTriangle } from "lucide-react";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/useToast";
-import { BACKTEST_PRESETS, type BacktestParams, type BacktestResult, type ExecutionStats, type MonteCarloStats, type OverfitStats } from "@/types/beta";
-import { OverfitPanel } from "@/components/OverfitPanel";
-import { ExecutionPanel } from "@/components/ExecutionPanel";
-import type { McBand } from "@/components/BetaDualChart";
+import { useHashTab } from "@/lib/useHashTab";
 import { FALLBACK_STRATEGIES, LOOKBACK_STRATEGIES } from "@/lib/strategies";
-import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, ReferenceLine, Cell,
-} from "recharts";
+import { BACKTEST_PRESETS, type BacktestParams, type BacktestResult, type BetaHealth } from "@/types/beta";
 import { BacktestProgress } from "@/components/BacktestProgress";
-import { MonthlyHeatmap } from "@/components/MonthlyHeatmap";
-import { HoldingsPie } from "@/components/HoldingsPie";
-import { Filter } from "lucide-react";
+import { PageHeader, Panel, SegTabs } from "@/components/PageShell";
+import { ResultView } from "@/components/backtest/ResultView";
+import { RollingView, ScanView, WalkView } from "@/components/backtest/RobustViews";
+import { HistoryView } from "@/components/backtest/HistoryView";
 
 type Tab = "single" | "rolling" | "scan" | "walkforward" | "history";
-
-const RUN_TYPE_LABEL: Record<string, string> = { single: "单次", rolling: "滚动窗口", scan: "参数扫描", walkforward: "Walk-forward" };
-
-const EXTRA_BACKTEST = [
-  { v: "ml_pred", l: "ML 预测（实验）" },
+const IDS = ["single", "rolling", "scan", "walkforward", "history"] as const;
+const TABS: { id: Tab; label: string }[] = [
+  { id: "single", label: "单次回测" },
+  { id: "rolling", label: "滚动窗口" },
+  { id: "scan", label: "参数扫描" },
+  { id: "walkforward", label: "样本外" },
+  { id: "history", label: "历史" },
 ];
+const ABOUT: Record<Tab, string> = {
+  single: "按一套参数跑一段历史:赚多少、比基准多多少、中途亏多深。已扣佣金、印花税和滑点,信号次日开盘成交,遵守 T+1。",
+  rolling: "同一套参数,每隔 20 个交易日换一个起点各跑一段,看是不是只在某一段历史里灵。",
+  scan: "持股数和最低分各试几个值,看结果是一片都好,还是只有一格碰巧好。最多 48 组。",
+  walkforward: "用前 60 个交易日挑参数,再拿后面没看过的 20 个交易日检验。",
+  history: "每次运行都会自动存下来,最近 30 次在这里。",
+};
+const HINT: Record<Tab, string> = {
+  single: "全市场 250 天大约 20 秒", rolling: "大约 20 秒", scan: "每组参数约 1–3 秒", walkforward: "要先在训练段扫一遍参数,大约 20 秒", history: "",
+};
+type Any = Record<string, unknown>;
+/** 选股能用、但回测引擎还没实现的策略(services/backtest_engine.py 会报"未知策略"),不放进下拉 */
+const NO_ENGINE = new Set(["reversal"]);
 
 export default function BacktestPage() {
   return (
-    <Suspense fallback={<div className="p-8 animate-pulse bg-muted rounded h-64" />}>
+    <Suspense fallback={<div className="h-64 animate-pulse rounded-[20px] bg-muted" />}>
       <BacktestInner />
     </Suspense>
+  );
+}
+
+const CTRL = "mt-1 block h-9 rounded-lg border border-border bg-[var(--glass-strong)] px-2.5 text-sm";
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return <label className="text-xs text-muted-foreground" title={hint}>{label}{children}</label>;
+}
+
+function NumField({ label, hint, value, onChange, placeholder, width = "w-20", ...rest }: {
+  label: string; hint?: string; value: number | ""; onChange: (v: number | undefined) => void; placeholder?: string; width?: string; step?: string; min?: string; max?: string;
+}) {
+  return (
+    <Field label={label} hint={hint}>
+      <input type="number" className={`${CTRL} ${width} font-mono tabular-nums text-foreground`} value={value} placeholder={placeholder} {...rest}
+        onChange={(e) => onChange(e.target.value === "" ? undefined : +e.target.value)} />
+    </Field>
   );
 }
 
 function BacktestInner() {
   const sp = useSearchParams();
   const toast = useToast();
-  const [tab, setTab] = useState<Tab>("single");
-  const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useHashTab<Tab>(IDS, "single");
+  const [running, setRunning] = useState<Tab | null>(null);
   const [result, setResult] = useState<BacktestResult | null>(null);
-  const [rolling, setRolling] = useState<Record<string, unknown> | null>(null);
-  const [scan, setScan] = useState<Record<string, unknown> | null>(null);
-  const [walk, setWalk] = useState<Record<string, unknown> | null>(null);
-  const [scanGrid, setScanGrid] = useState({ top_n: "3,5,8,10,15", min_score: "40,50,60" });
-  const [compareResult, setCompareResult] = useState<BacktestResult | null>(null);
-  const [comparing, setComparing] = useState(false);
-  const [history, setHistory] = useState<{ runs: Record<string, unknown>[] } | null>(null);
-  const [selectedRuns, setSelectedRuns] = useState<Set<string>>(new Set());
-  const [runDetail, setRunDetail] = useState<Record<string, unknown> | null>(null);
-  const [combinations, setCombinations] = useState<Record<string, unknown>[]>([]);
+  const [ran, setRan] = useState<BacktestParams | null>(null);   // 屏幕上这次结果用的参数;表单之后可能又改过
+  const [compare, setCompare] = useState<{ r: BacktestResult; label: string } | null>(null);
+  const [robust, setRobust] = useState<Partial<Record<Tab, Any>>>({});
+  const [err, setErr] = useState<{ tab: Tab; msg: string } | null>(null);
+  const [grid, setGrid] = useState({ top_n: "3,5,8,10,15", min_score: "40,50,60" });
+  const [combos, setCombos] = useState<Any[]>([]);
+  const [health, setHealth] = useState<BetaHealth | null>(null);
   const [strategies, setStrategies] = useState<{ v: string; l: string; d?: string }[]>([
-    ...FALLBACK_STRATEGIES.map((s) => ({ v: s.id, l: s.label, d: s.description })),
-    ...EXTRA_BACKTEST,
+    ...FALLBACK_STRATEGIES.filter((s) => !NO_ENGINE.has(s.id)).map((s) => ({ v: s.id, l: s.label, d: s.description })),
+    { v: "ml_pred", l: "ML 预测(实验)" },
   ]);
-  const [portfolioId, setPortfolioId] = useState("");
   const [params, setParams] = useState<BacktestParams>({
     days: 90, top_n: 5, lookback: 20, pos_style: "equal", strategy: sp.get("strategy") || "composite",
     min_score: sp.get("min_score") ? +sp.get("min_score")! : 50,
@@ -64,474 +86,215 @@ function BacktestInner() {
     benchmark_mode: "equal", sector_window: 5,
     combination_id: sp.get("combination_id") ? +sp.get("combination_id")! : undefined,
   });
-  const fromScreener = !!sp.get("from_screener");
+  const set = (p: Partial<BacktestParams>) => setParams((old) => ({ ...old, ...p }));
 
   useEffect(() => {
-    const s = sp.get("strategy");
-    const cid = sp.get("combination_id");
-    const ms = sp.get("min_score");
-    if (s || cid || ms) {
-      setParams((p) => ({
-        ...p,
-        ...(s ? { strategy: s } : {}),
-        ...(cid ? { combination_id: +cid } : {}),
-        ...(ms ? { min_score: +ms } : {}),
-      }));
-    }
+    const s = sp.get("strategy"), cid = sp.get("combination_id"), ms = sp.get("min_score");
+    if (s || cid || ms) set({ ...(s ? { strategy: s } : {}), ...(cid ? { combination_id: +cid } : {}), ...(ms ? { min_score: +ms } : {}) });
   }, [sp]);
 
   useEffect(() => {
-    api.factorCombinationsList().then((d) => setCombinations(d.combinations || [])).catch(() => {});
+    api.getBetaHealth().then(setHealth).catch(() => {});
+    api.factorCombinationsList().then((d) => setCombos(d.combinations || [])).catch(() => {});
     api.strategyList(false).then((r) => {
-      if (r.strategies?.length) {
-        setStrategies([
-          ...r.strategies.map((s) => ({ v: s.id, l: s.label, d: s.description })),
-          ...EXTRA_BACKTEST,
-        ]);
-      }
+      if (r.strategies?.length) setStrategies([...r.strategies.filter((s) => !NO_ENGINE.has(s.id)).map((s) => ({ v: s.id, l: s.label, d: s.description })), { v: "ml_pred", l: "ML 预测(实验)" }]);
     }).catch(() => {});
   }, []);
 
-  const loadHistory = () => api.backtestHistory(30).then(setHistory).catch(() => {});
-  const openRun = (id: string) => {
-    if (runDetail && String(runDetail.id) === id) { setRunDetail(null); return; }
-    api.backtestHistoryDetail(id).then((d) => {
-      if (d.error) throw new Error(d.error);
-      setRunDetail(d as unknown as Record<string, unknown>);
-    }).catch((e) => toast.error(e instanceof Error ? e.message : "读取失败"));
-  };
+  const labelOf = (id: string) => strategies.find((s) => s.v === id)?.l ?? (id || "—");
+  const strat = strategies.find((s) => s.v === params.strategy);
+  const pool = params.universe && params.universe !== "all";
 
-  useEffect(() => { if (tab === "history") loadHistory(); }, [tab]);
-
-  const run = async () => {
-    setLoading(true);
-    setResult(null);
-    try {
-      const data = await api.backtestRun({ ...params, engine: "python", save: true });
-      if (data.error) throw new Error(data.error);
-      setResult(data);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "回测失败";
-      setResult({ error: msg });
-      toast.error(msg);
-    }
-    setLoading(false);
+  const guard = async (t: Tab, fn: () => Promise<void>) => {
+    if (params.strategy === "factor_combination" && !params.combination_id) { toast.error("先选一个合成方案"); return; }
+    setRunning(t); setErr(null);
+    try { await fn(); } catch (e) { setErr({ tab: t, msg: e instanceof Error ? e.message : "运行失败" }); }
+    setRunning(null);
   };
+  const runSingle = () => guard("single", async () => {
+    setResult(null); setCompare(null);
+    const d = await api.backtestRun({ ...params, engine: "python", save: true });
+    if (d.error) throw new Error(d.error);
+    setResult(d); setRan(params);
+  });
+  const runCompare = () => guard("single", async () => {
+    const d = await api.backtestRun({ ...params, engine: "python", save: false });
+    if (d.error) throw new Error(d.error);
+    setCompare({ r: d, label: `B:${labelOf(params.strategy || "")} ${params.days} 天 ${params.top_n} 只` });
+  });
+  const runRobust = (t: Tab) => guard(t, async () => {
+    const d: Any = t === "rolling"
+      ? await api.backtestRolling({ window: params.days, step: 20, top_n: params.top_n, min_score: params.min_score, strategy: params.strategy })
+      : t === "scan" ? await api.backtestScan(params.days, params.strategy, grid.top_n, grid.min_score)
+      : await api.backtestWalkForward(60, 20, params.strategy);
+    if (d.error) throw new Error(String(d.error));
+    setRobust((old) => ({ ...old, [t]: d }));
+  });
 
-  const runCompare = async () => {
-    setComparing(true);
-    setCompareResult(null);
-    try {
-      const data = await api.backtestRun({ ...params, engine: "python", save: false });
-      if (data.error) throw new Error(data.error);
-      setCompareResult(data);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "对比回测失败");
-    }
-    setComparing(false);
-  };
-
-  const runRolling = async () => {
-    setLoading(true);
-    try {
-      const data = await api.backtestRolling({
-        window: params.days, step: 20, top_n: params.top_n, min_score: params.min_score, strategy: params.strategy,
-      });
-      if (data.error) throw new Error(String(data.error));
-      setRolling(data);
-    } catch (e) { toast.error(e instanceof Error ? e.message : "失败"); }
-    setLoading(false);
-  };
-
-  const runScan = async () => {
-    setLoading(true);
-    try {
-      setScan(await api.backtestScan(params.days, params.strategy, scanGrid.top_n, scanGrid.min_score));
-    } catch (e) { toast.error(e instanceof Error ? e.message : "失败"); }
-    setLoading(false);
-  };
-
-  const runWalk = async () => {
-    setLoading(true);
-    try {
-      const data = await api.backtestWalkForward(60, 20, params.strategy);
-      if (data.error) throw new Error(String(data.error));
-      setWalk(data);
-    } catch (e) { toast.error(e instanceof Error ? e.message : "失败"); }
-    setLoading(false);
-  };
-
-  const importPortfolio = async () => {
-    const pid = +portfolioId;
-    if (!pid) { toast.error("请输入组合 ID"); return; }
-    try {
-      const r = await api.portfolioBuildTop(pid, {
-        top_n: params.top_n || 5,
-        min_score: params.min_score || 50,
-        strategy: params.strategy,
-      });
-      if (r.error) throw new Error(String(r.error));
-      toast.success(`已导入组合 #${pid}，建仓 ${r.count} 只`);
-    } catch (e) { toast.error(e instanceof Error ? e.message : "导入失败"); }
-  };
+  const busy = running !== null;
+  const issues = (health?.issues ?? []).filter((i) => i.level !== "info");
 
   return (
-    <BetaShell title="回测系统" subtitle="默认综合分 Top N · 含成本与 T+1">
-
-      <div className="flex gap-2 flex-wrap">
-        {(["single", "rolling", "scan", "walkforward", "history"] as Tab[]).map((t) => (
-          <button key={t} onClick={() => setTab(t)}
-            className={`px-3 py-1 text-xs rounded ${tab === t ? "bg-primary text-primary-foreground" : "bg-muted"}`}>
-            {{ single: "策略回测", rolling: "滚动窗口", scan: "参数扫描", walkforward: "Walk-forward", history: "历史" }[t]}
-          </button>
-        ))}
-      </div>
-
-      {fromScreener && (
-        <div className="rounded-md border border-primary/20 bg-primary/5 px-4 py-2 text-sm text-primary flex items-center gap-2">
-          <Filter className="h-3.5 w-3.5 shrink-0" />
-          <span>已从选股筛选导入参数：最低分 <strong className="font-mono">{params.min_score}</strong> · 策略 <strong>{params.strategy}</strong></span>
-        </div>
+    <div>
+      <PageHeader asof={health?.latest_quote_date} />
+      {health && !health.backtest_ready && (
+        <p className="mb-4 flex items-center gap-2 rounded-[14px] bg-amber-500/10 px-4 py-2.5 text-sm text-amber-700 dark:text-amber-500">
+          <AlertTriangle className="h-4 w-4 shrink-0" />行情还不够跑回测(现有 {health.trade_days} 个交易日)。
+        </p>
       )}
+      <SegTabs tabs={TABS} value={tab} onChange={setTab} />
+      <p className="mb-4 max-w-[72ch] text-sm text-muted-foreground">{ABOUT[tab]}</p>
 
-      <Card>
-        <CardHeader><CardTitle className="text-base">参数</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            {BACKTEST_PRESETS.map((p) => (
-              <button key={p.id} onClick={() => setParams({ ...params, ...p.params })}
-                className="text-[10px] px-2 py-1 rounded border hover:bg-muted">{p.label}</button>
-            ))}
-          </div>
-          <div className="flex flex-wrap gap-3 items-end">
-            <label className="text-xs">策略
-              <select className="block mt-1 border rounded px-2 py-1 text-sm" value={params.strategy}
-                onChange={(e) => setParams({ ...params, strategy: e.target.value })}>
+      {tab !== "history" && (
+        <Panel>
+          {sp.get("from_screener") && (
+            <p className="mb-3 text-xs text-primary">已从选股页带入:{labelOf(params.strategy || "")},最低 <span className="font-mono">{params.min_score}</span> 分</p>
+          )}
+          <div className="flex flex-wrap items-end gap-x-3 gap-y-3">
+            <Field label="策略">
+              <select className={`${CTRL} max-w-[14em] text-foreground`} value={params.strategy} onChange={(e) => set({ strategy: e.target.value })}>
+                {!strat && params.strategy && <option value={params.strategy}>{params.strategy}</option>}
                 {strategies.map((s) => <option key={s.v} value={s.v}>{s.l}</option>)}
               </select>
-              {strategies.find((s) => s.v === params.strategy)?.d && (
-                <span className="block mt-1 max-w-xs text-[11px] text-gray-500">
-                  {strategies.find((s) => s.v === params.strategy)?.d}
-                </span>
-              )}
-            </label>
+            </Field>
             {params.strategy === "factor_combination" && (
-              <label className="text-xs">合成方案
-                <select className="block mt-1 border rounded px-2 py-1 text-sm min-w-[140px]"
-                  value={params.combination_id ?? ""}
-                  onChange={(e) => setParams({ ...params, combination_id: e.target.value ? +e.target.value : undefined })}>
+              <Field label="合成方案">
+                <select className={`${CTRL} max-w-[16em] text-foreground`} value={params.combination_id ?? ""} onChange={(e) => set({ combination_id: e.target.value ? +e.target.value : undefined })}>
                   <option value="">选择方案</option>
-                  {combinations.map((c) => (
-                    <option key={String(c.id)} value={String(c.id)}>
-                      #{String(c.id)} {String(c.name)} ({String(c.output_factor_id || "-")})
-                    </option>
-                  ))}
+                  {combos.map((c) => <option key={String(c.id)} value={String(c.id)}>#{String(c.id)} {String(c.name)}</option>)}
                 </select>
-              </label>
+              </Field>
             )}
-            {[["days", "天数", 90], ["top_n", "Top N", 5], ["min_score", "最低分", 50]].map(([k, l, d]) => (
-              <label key={k} className="text-xs">{l}
-                <input type="number" className="block w-20 mt-1 border rounded px-2 py-1 text-sm"
-                  value={(params as Record<string, number>)[k] ?? d}
-                  onChange={(e) => setParams({ ...params, [k]: +e.target.value })} />
-              </label>
-            ))}
-            {tab === "scan" && (
-              <>
-                <label className="text-xs" title="逗号分隔;不同取值越多,过拟合检验越可靠(PBO 要至少 10 组结果不同)">Top N 列表
-                  <input className="block w-32 mt-1 border rounded px-2 py-1 text-sm font-mono" value={scanGrid.top_n}
-                    onChange={(e) => setScanGrid({ ...scanGrid, top_n: e.target.value })} />
-                </label>
-                <label className="text-xs" title="逗号分隔;只对用综合分的策略有效">最低分列表
-                  <input className="block w-32 mt-1 border rounded px-2 py-1 text-sm font-mono" value={scanGrid.min_score}
-                    onChange={(e) => setScanGrid({ ...scanGrid, min_score: e.target.value })} />
-                </label>
-              </>
+            {tab !== "walkforward" && (
+              <NumField label={tab === "rolling" ? "每段天数" : "天数"} hint="交易日,250 约一年" value={params.days ?? ""} onChange={(v) => set({ days: v })} min="20" />
             )}
-            <label className="text-xs" title="按每个调仓日当时的指数成分选股(避免用现在的成分回测过去)">股票池
-              <select className="block mt-1 border rounded px-2 py-1 text-sm" value={params.universe || "all"}
-                onChange={(e) => {
-                  const u = e.target.value as NonNullable<BacktestParams["universe"]>;
-                  setParams({ ...params, universe: u, benchmark_mode: u === "all" && params.benchmark_mode === "index" ? "equal" : params.benchmark_mode });
-                }}>
-                <option value="all">全市场</option>
-                <option value="csi300">沪深300 成分</option>
-                <option value="csi500">中证500 成分</option>
-                <option value="csi800">中证800 成分</option>
-                <option value="csi1000">中证1000 成分</option>
-              </select>
-            </label>
-            <label className="text-xs">基准
-              <select className="block mt-1 border rounded px-2 py-1 text-sm" value={params.benchmark_mode || "equal"}
-                onChange={(e) => setParams({ ...params, benchmark_mode: e.target.value as NonNullable<BacktestParams["benchmark_mode"]> })}>
-                <option value="equal">{params.universe && params.universe !== "all" ? "成分等权" : "等权池"}</option>
-                <option value="csi300">沪深300</option>
-                {params.universe && params.universe !== "all" && <option value="index">该指数</option>}
-              </select>
-            </label>
-            {LOOKBACK_STRATEGIES.has(params.strategy || "") && (
-              <label className="text-xs">lookback
-                <input type="number" className="block w-20 mt-1 border rounded px-2 py-1 text-sm"
-                  value={params.lookback ?? 20}
-                  onChange={(e) => setParams({ ...params, lookback: +e.target.value })} />
-              </label>
-            )}
-            {params.strategy === "sector_rotation" && (
-              <label className="text-xs">行业窗口
-                <input type="number" className="block w-16 mt-1 border rounded px-2 py-1 text-sm"
-                  value={params.sector_window ?? 5}
-                  onChange={(e) => setParams({ ...params, sector_window: +e.target.value })} />
-              </label>
-            )}
+            {(tab === "single" || tab === "rolling") && <NumField label="持股数" value={params.top_n ?? ""} onChange={(v) => set({ top_n: v })} min="1" />}
+            {tab === "rolling" && <NumField label="最低分" hint="只对按分数选股的策略有效" value={params.min_score ?? ""} onChange={(v) => set({ min_score: v })} />}
             {tab === "single" && (
               <>
-                <label className="text-xs" title="初始资金(元);小资金买不起高价股整手,大资金受成交量限制">初始资金
-                  <input type="number" className="block w-28 mt-1 border rounded px-2 py-1 text-sm"
-                    value={params.initial_cash ?? 100000}
-                    onChange={(e) => setParams({ ...params, initial_cash: +e.target.value || 100000 })} />
-                </label>
-                <label className="text-xs" title="单只股票一天最多买到当日成交额的百分之几;空 = 不限(默认)">成交量上限 %
-                  <input type="number" step="1" min="0" max="100" className="block w-20 mt-1 border rounded px-2 py-1 text-sm"
-                    value={params.volume_cap_pct != null ? params.volume_cap_pct * 100 : ""} placeholder="不限"
-                    onChange={(e) => setParams({ ...params, volume_cap_pct: e.target.value ? +e.target.value / 100 : undefined })} />
-                </label>
-                <label className="text-xs" title="平方根冲击:额外滑点 = k × 20 日波动率 × √(下单额 / 20 日均成交额);空 = 不计(默认)。k 未校准">冲击系数 k
-                  <input type="number" step="0.1" min="0" max="5" className="block w-20 mt-1 border rounded px-2 py-1 text-sm"
-                    value={params.impact_k ?? ""} placeholder="不计"
-                    onChange={(e) => setParams({ ...params, impact_k: e.target.value ? +e.target.value : undefined })} />
-                </label>
+                <Field label="调仓">
+                  <select className={`${CTRL} text-foreground`} value={params.rebalance} onChange={(e) => set({ rebalance: e.target.value })}>
+                    <option value="daily">每天</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="none">只按策略信号</option>
+                  </select>
+                </Field>
+                <Field label="股票池" hint="指数成分按每个调仓日当时的名单算,不用现在的成分回测过去">
+                  <select className={`${CTRL} text-foreground`} value={params.universe || "all"} onChange={(e) => {
+                    const u = e.target.value as NonNullable<BacktestParams["universe"]>;
+                    set({ universe: u, benchmark_mode: u === "all" && params.benchmark_mode === "index" ? "equal" : params.benchmark_mode });
+                  }}>
+                    <option value="all">全市场</option><option value="csi300">沪深300</option><option value="csi500">中证500</option>
+                    <option value="csi800">中证800</option><option value="csi1000">中证1000</option>
+                  </select>
+                </Field>
               </>
             )}
-            <label className="text-xs">调仓
-              <select className="block mt-1 border rounded px-2 py-1 text-sm" value={params.rebalance}
-                onChange={(e) => setParams({ ...params, rebalance: e.target.value })}>
-                <option value="daily">日</option><option value="weekly">周</option><option value="monthly">月</option>
-              </select>
-            </label>
-            <span className="text-xs self-end pb-2 px-2 py-1 rounded bg-muted text-muted-foreground">
-              引擎 Python（默认）
-            </span>
-            <button disabled={loading} onClick={() => tab === "single" ? run() : tab === "rolling" ? runRolling() : tab === "scan" ? runScan() : tab === "walkforward" ? runWalk() : loadHistory()}
-              className="rounded bg-primary text-primary-foreground px-4 py-2 text-sm disabled:opacity-50">
-              {loading ? "运行中…" : "运行"}
+            {tab === "scan" && (
+              <>
+                <Field label="持股数(逗号分隔)" hint="取值越多,过拟合检验越可靠,至少要 10 组结果不同">
+                  <input className={`${CTRL} w-36 font-mono text-foreground`} value={grid.top_n} onChange={(e) => setGrid({ ...grid, top_n: e.target.value })} />
+                </Field>
+                <Field label="最低分(逗号分隔)" hint="只对按分数选股的策略有效">
+                  <input className={`${CTRL} w-36 font-mono text-foreground`} value={grid.min_score} onChange={(e) => setGrid({ ...grid, min_score: e.target.value })} />
+                </Field>
+              </>
+            )}
+            <button type="button" disabled={busy} onClick={tab === "single" ? runSingle : () => runRobust(tab)}
+              className="h-9 rounded-full bg-primary px-6 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50">
+              {running === tab ? "运行中" : "运行"}
             </button>
-            <span className="text-[11px] text-muted-foreground self-center">每次运行自动存入"历史"</span>
-            {tab === "single" && result && !result.error && (
-              <button disabled={comparing} onClick={runCompare}
-                className="rounded border border-amber-500/50 text-amber-700 dark:text-amber-500 px-4 py-2 text-sm disabled:opacity-50">
-                {comparing ? "对比中…" : "对比回测 B"}
-              </button>
+            {tab === "single" && result && (
+              <button type="button" disabled={busy} onClick={runCompare} title="改好参数后点这里,新结果叠在当前结果上比"
+                className="h-9 rounded-full border border-border px-4 text-sm hover:bg-[var(--hair)] disabled:opacity-50">叠加对比</button>
+            )}
+            {tab === "single" && compare && (
+              <button type="button" onClick={() => setCompare(null)} className="h-9 px-1 text-xs text-muted-foreground hover:text-foreground">去掉对比</button>
             )}
           </div>
-          <p className="text-[10px] text-muted-foreground leading-relaxed">
-            回测统一使用 Python 引擎（全策略、CSI300 基准、交易明细）。
-            Rust 回测依赖非开源 qars3，当前环境未安装，已在系统状态中标记为禁用。
-          </p>
-        </CardContent>
-      </Card>
-
-      <BacktestProgress days={params.days ?? 90} active={loading && tab === "single"} />
-
-      {tab === "single" && result?.error && <p className="text-destructive text-sm">{result.error}</p>}
-      {tab === "single" && result && !result.error && (
-        <>
-          {result.meta?.warnings?.length ? (
-            <div className="text-xs text-amber-700 dark:text-amber-500 bg-amber-500/10 rounded p-2">{result.meta.warnings.join(" · ")}</div>
-          ) : null}
-          <ExecutionPanel exec={result.execution as ExecutionStats | null | undefined}
-            mc={result.monte_carlo as MonteCarloStats | null | undefined} />
-          {(result.engine || result.rust_fallback) && (
-            <p className="text-xs text-muted-foreground">
-              引擎: {String(result.engine ?? (typeof result.params?.engine === "string" ? result.params.engine : "python"))}
-              {result.rust_fallback ? "（Rust 不可用，已 fallback Python）" : ""}
-              {result.elapsed_ms != null ? ` · ${result.elapsed_ms}ms` : ""}
-            </p>
-          )}
-          <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
-            {[
-              ["总收益", `${result.total_return_pct}%`],
-              ["夏普", String(result.sharpe)],
-              ["回撤", `${result.max_drawdown_pct}%`],
-              ["基准", result.benchmark ? `${result.benchmark.return_pct}%` : "-"],
-              ["超额", result.excess_return_pct != null ? `${result.excess_return_pct}%` : "-"],
-              ["胜率", `${result.win_rate_pct}%`],
-            ].map(([l, v]) => (
-              <Card key={l}><CardContent className="p-2 text-center"><div className="font-bold font-mono tabular-nums">{v}</div><div className="text-[10px] text-muted-foreground">{l}</div></CardContent></Card>
-            ))}
-          </div>
-          {compareResult && !compareResult.error && (
-            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1">
-              <p className="font-medium text-amber-800 dark:text-amber-400">策略 B 对比结果</p>
-              <div className="flex flex-wrap gap-4 text-amber-700 dark:text-amber-500">
-                {[
-                  ["总收益", `${compareResult.total_return_pct}%`],
-                  ["夏普", String(compareResult.sharpe)],
-                  ["回撤", `${compareResult.max_drawdown_pct}%`],
-                  ["胜率", `${compareResult.win_rate_pct}%`],
-                ].map(([l, v]) => (
-                  <span key={l}><strong className="font-mono tabular-nums">{v}</strong> {l}</span>
-                ))}
+          {strat?.d && <p className="mt-2.5 max-w-[80ch] text-xs text-muted-foreground">{strat.d}</p>}
+          {tab === "single" && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">更多设置</summary>
+              <div className="mt-3 flex flex-wrap items-end gap-3">
+                <Field label="套用方案">
+                  <select className={`${CTRL} text-foreground`} value="" onChange={(e) => { const p = BACKTEST_PRESETS.find((x) => x.id === e.target.value); if (p) set(p.params); }}>
+                    <option value="">选一个常用方案</option>
+                    {BACKTEST_PRESETS.filter((p) => !NO_ENGINE.has(p.params.strategy ?? "")).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                </Field>
+                <NumField label="最低分" hint="只对按分数选股的策略有效" value={params.min_score ?? ""} onChange={(v) => set({ min_score: v })} />
+                <Field label="基准">
+                  <select className={`${CTRL} text-foreground`} value={params.benchmark_mode || "equal"} onChange={(e) => set({ benchmark_mode: e.target.value as NonNullable<BacktestParams["benchmark_mode"]> })}>
+                    <option value="equal">{pool ? "成分等权" : "全市场等权"}</option><option value="csi300">沪深300</option>{pool && <option value="index">该指数</option>}
+                  </select>
+                </Field>
+                {LOOKBACK_STRATEGIES.has(params.strategy || "") && <NumField label="回看天数" value={params.lookback ?? ""} onChange={(v) => set({ lookback: v })} />}
+                {params.strategy === "sector_rotation" && <NumField label="行业回看天数" value={params.sector_window ?? ""} onChange={(v) => set({ sector_window: v })} />}
+                <NumField label="初始资金(元)" hint="小资金买不起高价股整手,大资金受成交量限制" width="w-32" placeholder="100000" value={params.initial_cash ?? ""} onChange={(v) => set({ initial_cash: v })} />
+                <NumField label="成交量上限 %" hint="单只一天最多买到当日成交额的百分之几;空 = 不限" placeholder="不限" min="0" max="100" width="w-24"
+                  value={params.volume_cap_pct != null ? Math.round(params.volume_cap_pct * 1e4) / 100 : ""} onChange={(v) => set({ volume_cap_pct: v ? v / 100 : undefined })} />
+                <NumField label="冲击系数" hint="额外滑点 = 系数 × 20 日波动率 × √(下单额 / 20 日均成交额);空 = 不计。系数没有校准过" placeholder="不计" step="0.1" min="0" max="5" width="w-24"
+                  value={params.impact_k ?? ""} onChange={(v) => set({ impact_k: v || undefined })} />
               </div>
-            </div>
+            </details>
           )}
-          {result.daily_values && (
-            <BetaDualChart
-              strategy={result.daily_values}
-              benchmark={result.benchmark_curve}
-              compare={compareResult?.daily_values}
-              compareLabel={`B: ${compareResult?.total_return_pct ?? ""}%`}
-              band={(result.monte_carlo as (MonteCarloStats & { band?: McBand }) | null | undefined)?.band ?? null}
-            />
-          )}
-          {result.current_holdings && result.current_holdings.length > 0 && (
-            <Card>
-              <CardContent className="p-4">
-                <HoldingsPie
-                  holdings={result.current_holdings}
-                  title="回测末期持仓分布"
-                />
-              </CardContent>
-            </Card>
-          )}
-          {result.daily_values && result.daily_values.length > 20 && (
-            <Card>
-              <CardContent className="p-4">
-                <MonthlyHeatmap daily={result.daily_values} />
-              </CardContent>
-            </Card>
-          )}
-          <Card>
-            <CardHeader><CardTitle className="text-sm">导入模拟盘</CardTitle></CardHeader>
-            <CardContent className="flex gap-2 items-center">
-              <input placeholder="组合 ID" value={portfolioId} onChange={(e) => setPortfolioId(e.target.value)}
-                className="border rounded px-2 py-1 text-sm w-24" />
-              <button onClick={importPortfolio} className="text-sm bg-primary text-primary-foreground px-3 py-1 rounded hover:bg-primary/90 transition-colors">按 Top N 建仓</button>
-            </CardContent>
-          </Card>
+        </Panel>
+      )}
+
+      <BacktestProgress active={running === tab} hint={HINT[tab]} />
+
+      {err?.tab === tab && running !== tab && (
+        <p role="alert" className="mb-4 rounded-[14px] border border-destructive/40 bg-destructive/5 px-4 py-2.5 text-sm">没跑成:{err.msg}</p>
+      )}
+
+      {tab === "single" && result && ran && (
+        <>
+          <ResultView result={result} name={labelOf(ran.strategy || "")} compare={compare?.r} compareLabel={compare?.label} />
+          <ToPortfolio params={ran} label={labelOf(ran.strategy || "")} />
         </>
       )}
+      {tab === "rolling" && robust.rolling && <RollingView data={robust.rolling} />}
+      {tab === "scan" && robust.scan && <ScanView data={robust.scan} />}
+      {tab === "walkforward" && robust.walkforward && <WalkView data={robust.walkforward} />}
+      {tab === "history" && <HistoryView labelOf={labelOf} />}
 
-      {tab === "rolling" && rolling && !rolling.error && (
-        <Card><CardContent className="p-4 text-sm space-y-2">
-          <p>窗口 {String(rolling.windows)} · 胜率 {String(rolling.win_rate)}% · 均收益 {String(rolling.avg_return)}%</p>
-          {rolling.psr != null && (
-            <p className="text-xs text-muted-foreground" title="概率夏普 PSR:按整条连续净值的日收益,考虑偏度、峰度和长度,真实夏普大于 0 的概率;≥ 0.95 才算显著">
-              整段夏普 &gt; 0 的概率(PSR){" "}
-              <span className={`font-mono ${Number(rolling.psr) >= 0.95 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>{Number(rolling.psr).toFixed(3)}</span>
-            </p>
-          )}
-          <table className="w-full text-xs"><tbody>
-            {(rolling.window_results as Record<string, unknown>[] || []).map((w, i) => (
-              <tr key={i} className="border-b border-border"><td className="py-1">{String(w.period)}</td><td className="font-mono tabular-nums">{String(w.return_pct)}%</td></tr>
-            ))}
-          </tbody></table>
-        </CardContent></Card>
+      {tab !== "history" && issues.length > 0 && (
+        <details className="mb-4 text-xs text-muted-foreground">
+          <summary className="cursor-pointer hover:text-foreground">数据提示 {issues.length} 条</summary>
+          <ul className="mt-1.5 space-y-1">{issues.slice(0, 6).map((i, k) => <li key={k}>[{i.module}] {i.msg}</li>)}</ul>
+        </details>
       )}
+    </div>
+  );
+}
 
-      {tab === "scan" && scan && (
-        <Card><CardContent className="p-4 text-xs space-y-3">
-          <OverfitPanel data={scan.overfit as OverfitStats | null | undefined} />
-          <table className="w-full"><thead><tr><th>TopN</th><th>最低分</th><th>收益</th><th>Sharpe</th></tr></thead>
-            <tbody>{(scan.results as Record<string, unknown>[] || []).map((r, i) => (
-              <tr key={i} className="border-b border-border font-mono tabular-nums"><td>{String(r.top_n)}</td><td>{String(r.min_score)}</td><td>{String(r.total_return_pct)}%</td><td>{String(r.sharpe)}</td></tr>
-            ))}</tbody></table>
-        </CardContent></Card>
-      )}
-
-      {tab === "walkforward" && walk && !walk.error && (
-        <Card><CardContent className="p-4 text-sm">
-          <p>样本外收益: {String(walk.test_return_pct)}% · Sharpe {String(walk.test_sharpe)}</p>
-          {walk.train_end ? <p className="text-xs text-muted-foreground">训练截至 {String(walk.train_end)} · 测试 {String(walk.test_period)}(训练、测试不重叠)</p> : null}
-          <p className="text-xs text-muted-foreground">最优参数 Top{String((walk.best_params as Record<string, unknown>)?.top_n)} / 最低分 {(walk.best_params as Record<string, unknown>)?.min_score as number}</p>
-          <OverfitPanel data={walk.in_sample_overfit as OverfitStats | null | undefined} title="训练窗挑参数的过拟合检验" />
-        </CardContent></Card>
-      )}
-
-      {tab === "history" && history && (
-        <div className="space-y-4">
-          <Card><CardContent className="p-4 text-xs space-y-1">
-            {history.runs.map((r) => {
-              const rid = String(r.id);
-              const strategy = (r.params as Record<string, unknown>)?.strategy as string;
-              const checked = selectedRuns.has(rid);
-              return (
-                <div key={rid} className="border-b border-border py-1 flex items-center gap-2">
-                  <input type="checkbox" checked={checked} onChange={() => {
-                    setSelectedRuns((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(rid)) next.delete(rid); else next.add(rid);
-                      return next;
-                    });
-                  }} />
-                  <button type="button" onClick={() => openRun(rid)} className="flex-1 text-left font-mono text-[11px] hover:underline">
-                    #{rid} {String(r.created_at).slice(0, 16).replace("T", " ")} · {RUN_TYPE_LABEL[String(r.run_type || "single")] || String(r.run_type)} · {strategy}
-                  </button>
-                  <span className={`font-mono tabular-nums ${Number(r.total_return_pct) >= 0 ? "text-up" : "text-down"}`}>
-                    {r.total_return_pct == null ? "—" : `${String(r.total_return_pct)}%`} / Sharpe {r.sharpe == null ? "—" : Number(r.sharpe).toFixed(2)}
-                  </span>
-                </div>
-              );
-            })}
-          </CardContent></Card>
-          {runDetail && (() => {
-            const res = (runDetail.result || {}) as Record<string, unknown>;
-            const meta = (runDetail.meta || {}) as Record<string, unknown>;
-            const dv = res.daily_values as { date: string; value: number }[] | undefined;
-            return (
-              <Card>
-                <CardHeader><CardTitle className="text-sm">
-                  #{String(runDetail.id)} · {RUN_TYPE_LABEL[String(runDetail.run_type)] || String(runDetail.run_type)} · {String(runDetail.created_at).replace("T", " ")}
-                </CardTitle></CardHeader>
-                <CardContent className="space-y-3 text-xs">
-                  <div>
-                    <p className="text-muted-foreground mb-1">参数</p>
-                    <p className="font-mono break-all">{Object.entries((runDetail.params || {}) as Record<string, unknown>)
-                      .filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `${k}=${String(v)}`).join("  ")}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground mb-1">复现信息</p>
-                    <p className="font-mono break-all">{Object.keys(meta).length ? Object.entries(meta).map(([k, v]) => `${k}=${String(v)}`).join("  ") : "旧记录,没有"}</p>
-                  </div>
-                  {dv && dv.length > 1 && (
-                    <BetaDualChart strategy={dv} benchmark={res.benchmark_curve as { date: string; value: number }[] | undefined} />
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })()}
-          {selectedRuns.size > 0 && (() => {
-            const chartData = history.runs
-              .filter((r) => selectedRuns.has(String(r.id)))
-              .map((r) => ({
-                name: `#${r.id} ${(r.params as Record<string, unknown>)?.strategy || ""}`,
-                total_return_pct: Number(r.total_return_pct),
-                sharpe: Number(r.sharpe),
-              }));
-            return (
-              <Card>
-                <CardHeader><CardTitle className="text-sm">对比：选中 {selectedRuns.size} 个回测</CardTitle></CardHeader>
-                <CardContent>
-                  <ResponsiveContainer width="100%" height={220}>
-                    <BarChart data={chartData} margin={{ top: 4, right: 8, left: -16, bottom: 40 }}>
-                      <XAxis dataKey="name" tick={{ fontSize: 10 }} angle={-20} textAnchor="end" interval={0} />
-                      <YAxis tick={{ fontSize: 10 }} />
-                      <Tooltip formatter={((v: number, n: string) => [n === "sharpe" ? v.toFixed(2) : `${v}%`, n === "sharpe" ? "Sharpe" : "总收益"]) as any} />
-                      <Legend wrapperStyle={{ fontSize: 10 }} />
-                      <ReferenceLine y={0} stroke="var(--border)" />
-                      <Bar dataKey="total_return_pct" name="总收益%" radius={[3,3,0,0]}>
-                        {chartData.map((d, i) => (
-                          <Cell key={i} fill={d.total_return_pct >= 0 ? "var(--up)" : "var(--down)"} />
-                        ))}
-                      </Bar>
-                      <Bar dataKey="sharpe" name="Sharpe" fill="var(--primary)" radius={[3,3,0,0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </CardContent>
-              </Card>
-            );
-          })()}
-        </div>
-      )}
-    </BetaShell>
+/** 把当前参数用到一个模拟组合(会立刻按 Top N 建仓,所以要再确认一次) */
+function ToPortfolio({ params, label }: { params: BacktestParams; label: string }) {
+  const toast = useToast();
+  const [list, setList] = useState<{ id: number; name: string }[] | null>(null);
+  const [pid, setPid] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => { if (!list) api.portfolioList().then(setList).catch(() => toast.error("读取组合失败")); };
+  const go = async () => {
+    const p = list?.find((x) => String(x.id) === pid);
+    if (!p || !window.confirm(`按「${label}」给模拟组合「${p.name}」建仓 ${params.top_n ?? 5} 只?会马上生成买入。`)) return;
+    setBusy(true);
+    try {
+      const r = await api.portfolioBuildTop(p.id, { top_n: params.top_n || 5, min_score: params.min_score ?? 50, strategy: params.strategy });
+      if (r.error) throw new Error(String(r.error));
+      toast.success(`「${p.name}」已建仓 ${r.count} 只`);
+    } catch (e) { toast.error(e instanceof Error ? e.message : "建仓失败"); }
+    setBusy(false);
+  };
+  return (
+    <details className="mb-4 text-sm" onToggle={(e) => { if (e.currentTarget.open) load(); }}>
+      <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">用这套参数给模拟组合建仓</summary>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <select aria-label="模拟组合" className="h-9 rounded-lg border border-border bg-[var(--glass-strong)] px-2.5 text-sm" value={pid} onChange={(e) => setPid(e.target.value)}>
+          <option value="">{list ? "选一个组合" : "读取中"}</option>
+          {list?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <button type="button" disabled={!pid || busy} onClick={go} className="h-9 rounded-full border border-border px-4 text-sm hover:bg-[var(--hair)] disabled:opacity-50">建仓</button>
+      </div>
+    </details>
   );
 }

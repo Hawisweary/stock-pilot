@@ -869,7 +869,7 @@ export const api = {
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== null) q.set(k, String(v));
     });
-    return request<import("@/types/beta").BacktestResult>(`/backtest/run?${q}`);
+    return request<import("@/types/beta").BacktestResult>(`/backtest/run?${q}`, { timeoutMs: 180_000 });  // 全市场 250 天约 20 秒,更长的回测更久
   },
 
   backtestScan: (days = 90, strategy = "composite", topNList?: string, minScoreList?: string) => {
@@ -885,7 +885,7 @@ export const api = {
   backtestRolling: (params: { window?: number; step?: number; top_n?: number; min_score?: number; strategy?: string }) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => v != null && q.set(k, String(v)));
-    return request<Record<string, unknown>>(`/backtest/rolling?${q}`);
+    return request<Record<string, unknown>>(`/backtest/rolling?${q}`, { timeoutMs: 180_000 });
   },
 
   backtestWalkForward: (trainDays = 60, testDays = 20, strategy = "composite") =>
