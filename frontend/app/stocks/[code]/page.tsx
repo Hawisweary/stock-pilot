@@ -3,7 +3,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { StockDetailSkeleton } from '@/components/StockDetailSkeleton';
 import { ScoreTrendChart } from '@/components/ScoreTrendChart';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { KpiStrip, Panel, SegTabs } from '@/components/PageShell';
+import { signed, tone } from '@/components/backtest/fmt';
+import { useHashTab } from '@/lib/useHashTab';
 import { KLineChart } from '@/components/KLineChart';
 import { IntradayChart, type IntradayBar } from '@/components/IntradayChart';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -11,7 +13,7 @@ import { StockAiCommentarySection } from '@/components/StockAiCommentarySection'
 import { MarketFundamentalsCard } from '@/components/MarketFundamentalsCard';
 import { StockMarketSignalsPanel } from '@/components/StockMarketSignalsPanel';
 import { PeerDeepPanel } from '@/components/PeerDeepPanel';
-import { V5ScorePanel, V5ScoreBadge } from '@/components/V5ScorePanel';
+import { V5ScorePanel } from '@/components/V5ScorePanel';
 import { ReportRagPanel } from '@/components/ReportRagPanel';
 import { ConceptBoardsCard } from '@/components/ConceptBoardsCard';
 import { CompanyInfoCard } from '@/components/CompanyInfoCard';
@@ -20,13 +22,17 @@ import { MoneyFlowDetailCard } from '@/components/MoneyFlowDetailCard';
 import { LhbPeriodStatsCard } from '@/components/LhbPeriodStatsCard';
 import { AlphaFactorsCard } from '@/components/AlphaFactorsCard';
 import { ConsensusEpsCard } from '@/components/ConsensusEpsCard';
-import Link from 'next/link';
-import { ArrowLeft, Download, Ruler, Factory, BarChart3, FileText, Newspaper } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { api } from '@/lib/api';
-import { avgReliableYoy, formatProfitYoy, formatRevenueYoy } from '@/lib/yoyDisplay';
-import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { BarChart, Bar, LineChart, Line, ReferenceLine, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 
 const KLINE_DAYS = 250;
+const QUARTER: Record<string, string> = { '03': '一季度', '06': '二季度', '09': '三季度', '12': '四季度' };
+type Tab = 'report' | 'peers' | 'flow' | 'news' | 'profile' | 'ai';
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'report', label: '财报' }, { id: 'peers', label: '同行和评分' }, { id: 'flow', label: '资金和信号' },
+  { id: 'news', label: '新闻公告' }, { id: 'profile', label: '公司和指标' }, { id: 'ai', label: 'AI 和研报' },
+];
 
 const LIMIT_STATUS_LABELS: Record<number, string> = {
   0: '平盘', 1: '上涨', 2: '涨停', 3: '一字涨停',
@@ -37,6 +43,7 @@ export default function StockDetailPage() {
   const params = useParams<{ code: string }>();
   const code = params.code;
   const [stockId, setStockId] = useState<number>(0);
+  const [tab, setTab] = useHashTab<Tab>(TABS.map((t) => t.id), 'report');
   const [stock, setStock] = useState<any>(null);
   const [state, setState] = useState<string>('loading');
   const [klinePeriod, setKlinePeriod] = useState<string>('intraday');
@@ -59,11 +66,14 @@ export default function StockDetailPage() {
         else setState('error');
       }).catch(() => setState('error'));
     } else {
-      fetch('/api/stocks').then(r => r.json()).then(stocks => {
-        const s = stocks.find((x: any) => x.code === code);
-        if (s) { setStockId(s.id); setStock(s); fetchKline(s.id); fetchIntraday(s.id); }
-        else setState('error');
-      }).catch(() => setState('error'));
+      fetch(`/api/stocks/by-code/${code}`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+        .then((s) => {
+          setStockId(s.id);
+          fetchIntraday(s.id);
+          return fetch(`/api/stocks/${s.id}`).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { setStock(d); fetchKline(s.id); });
+        })
+        .catch(() => setState('error'));
     }
   }, [code]);
 
@@ -197,457 +207,185 @@ export default function StockDetailPage() {
   const priceAsof = d8 ? `${Number(d8.slice(4, 6))} 月 ${Number(d8.slice(6, 8))} 日${useIntraday && lastBar.time ? ` ${String(lastBar.time).slice(0, 2)}:${String(lastBar.time).slice(-2)}` : "收盘"}` : "";
   const priceStr = price != null ? `¥${Number(price).toFixed(2)}` : "--";
 
+  const inds = [stockData.industry_sw, stockData.industry_sw2, stockData.industry_sw3].filter((x: string, i: number, arr: string[]) => x && arr.indexOf(x) === i);
+  const yi = (v?: number | null) => (v != null ? <>{Math.round(v / 1e8).toLocaleString()}<span className="ml-1 font-sans text-sm font-normal">亿</span></> : '—');
+  const q = stockData.profit_yoy_period ? `${stockData.profit_yoy_period.slice(0, 4)} 年${QUARTER[stockData.profit_yoy_period.slice(5, 7)] ?? ''}` : '最近一季';
+
   return (
-    <div className="max-w-7xl mx-auto px-4 py-4 space-y-4">
-      {/* Hero 头部 */}
-      <div className="rounded-md border border-border bg-card px-5 py-4">
-        <div className="flex items-start gap-4 flex-wrap">
-          <Link href="/" className="mt-1"><ArrowLeft className="w-4 h-4 text-muted-foreground" /></Link>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-xl font-semibold tracking-tight">{stockData.name}</h1>
-              <span className="text-muted-foreground text-sm font-mono">{stockData.code}</span>
-              {stockData.industry_sw && (
-                <span className="text-[11px] bg-primary/10 text-primary px-2 py-0.5 rounded font-medium">
-                  {stockData.industry_sw}
-                </span>
-              )}
-              {stockData.industry_sw2 && stockData.industry_sw2 !== stockData.industry_sw && (
-                <span className="text-[11px] bg-primary/5 text-primary/80 px-2 py-0.5 rounded font-medium">
-                  {stockData.industry_sw2}
-                </span>
-              )}
-              {stockData.industry_sw3 && stockData.industry_sw3 !== stockData.industry_sw2 && stockData.industry_sw3 !== stockData.industry_sw && (
-                <span className="text-[10px] bg-primary/5 text-primary/60 px-2 py-0.5 rounded font-medium">
-                  {stockData.industry_sw3}
-                </span>
-              )}
-            </div>
-            {/* 快速指标横排 */}
-            <div className="flex flex-wrap gap-x-5 gap-y-1 mt-2">
-              <div>
-                <span className="text-2xl font-bold font-mono tabular-nums">{priceStr}</span>
-                {chg != null && <span className={`ml-2 font-mono text-sm tabular-nums ${chg > 0 ? "text-up" : chg < 0 ? "text-down" : ""}`}>{chg > 0 ? "+" : ""}{chg.toFixed(2)}%</span>}
-                {priceAsof && <span className="ml-2 text-xs text-muted-foreground">{priceAsof}</span>}
-              </div>
-              {stockData.pe_ttm != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">PE(TTM) </span>
-                  <span className={`font-semibold font-mono tabular-nums ${stockData.pe_ttm > 100 ? 'text-up' : stockData.pe_ttm < 15 ? 'text-down' : ''}`}>
-                    {stockData.pe_ttm.toFixed(1)}x
-                  </span>
-                </div>
-              )}
-              {stockData.pe != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">PE </span>
-                  <span className="font-semibold font-mono tabular-nums">{stockData.pe.toFixed(1)}x</span>
-                </div>
-              )}
-              {stockData.ps_ttm != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">PS(TTM) </span>
-                  <span className="font-semibold font-mono tabular-nums">{stockData.ps_ttm.toFixed(2)}x</span>
-                </div>
-              )}
-              {stockData.pb != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">PB </span>
-                  <span className="font-semibold font-mono tabular-nums">{stockData.pb.toFixed(2)}x</span>
-                </div>
-              )}
-              {stockData.roe_ttm != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">ROE </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.roe_ttm * 100).toFixed(1)}%</span>
-                </div>
-              )}
-              {stockData.total_mv != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">市值 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.total_mv / 1e8).toFixed(0)}亿</span>
-                </div>
-              )}
-              {stockData.turnover_rate != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">换手率 </span>
-                  <span className="font-semibold font-mono tabular-nums">{Number(stockData.turnover_rate).toFixed(2)}%</span>
-                </div>
-              )}
-              {stockData.volume != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">成交量 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.volume / 1e4).toFixed(1)}万股</span>
-                </div>
-              )}
-              {stockData.amount != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">成交额 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.amount / 1e8).toFixed(2)}亿</span>
-                </div>
-              )}
-              {stockData.volume_ratio != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">量比 </span>
-                  <span className="font-semibold font-mono tabular-nums">{Number(stockData.volume_ratio).toFixed(2)}</span>
-                </div>
-              )}
-              {stockData.total_share != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">总股本 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.total_share / 1e4).toFixed(2)}亿股</span>
-                </div>
-              )}
-              {stockData.float_share != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">流通股本 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.float_share / 1e4).toFixed(2)}亿股</span>
-                </div>
-              )}
-              {stockData.free_share != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">自由流通股本 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.free_share / 1e4).toFixed(2)}亿股</span>
-                </div>
-              )}
-              {stockData.turnover_rate_f != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">自由流通换手率 </span>
-                  <span className="font-semibold font-mono tabular-nums">{Number(stockData.turnover_rate_f).toFixed(2)}%</span>
-                </div>
-              )}
-              {stockData.dividend_yield != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">股息率 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.dividend_yield * 100).toFixed(2)}%</span>
-                </div>
-              )}
-              {stockData.dividend_yield_ttm != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">股息率(TTM) </span>
-                  <span className="font-semibold font-mono tabular-nums">{Number(stockData.dividend_yield_ttm).toFixed(2)}%</span>
-                </div>
-              )}
-              {stockData.limit_status != null && stockData.limit_status !== 0 && (
-                <div className="text-sm" title="上一交易日收盘涨跌停状态（Tushare daily_basic，非实时）">
-                  <span className="text-muted-foreground text-xs">昨日状态 </span>
-                  <span className={`font-semibold font-mono tabular-nums ${[2, 3].includes(stockData.limit_status) ? 'text-up' : [5, 6].includes(stockData.limit_status) ? 'text-down' : ''}`}>
-                    {LIMIT_STATUS_LABELS[stockData.limit_status] ?? '--'}
-                  </span>
-                </div>
-              )}
-              {stockData.eps != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">每股收益 </span>
-                  <span className="font-semibold font-mono tabular-nums">{Number(stockData.eps).toFixed(2)}元</span>
-                </div>
-              )}
-              {stockData.rd_exp != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">研发费用 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.rd_exp / 1e8).toFixed(2)}亿</span>
-                </div>
-              )}
-              {stockData.money_cap != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">货币资金 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.money_cap / 1e8).toFixed(2)}亿</span>
-                </div>
-              )}
-              {stockData.inventories != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">存货 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.inventories / 1e8).toFixed(2)}亿</span>
-                </div>
-              )}
-              {stockData.goodwill != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">商誉 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.goodwill / 1e8).toFixed(2)}亿</span>
-                </div>
-              )}
-              {stockData.fix_assets != null && (
-                <div className="text-sm">
-                  <span className="text-muted-foreground text-xs">固定资产 </span>
-                  <span className="font-semibold font-mono tabular-nums">{(stockData.fix_assets / 1e8).toFixed(2)}亿</span>
-                </div>
-              )}
-            </div>
+    <div>
+      <header className="mb-4 flex flex-wrap items-end gap-x-6 gap-y-2">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-[25px] font-semibold leading-snug tracking-[-0.01em]">
+            {stockData.name} <span className="num text-base font-normal text-muted-foreground">{stockData.code}</span>
+          </h1>
+          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-3">
+            <span className="num text-[28px] font-semibold leading-tight">{priceStr}</span>
+            <span className={`num text-lg ${tone(chg)}`}>{signed(chg, 2)}</span>
+            <span className="text-sm text-muted-foreground">{[priceAsof, inds.join(' › ')].filter(Boolean).join(' · ')}</span>
           </div>
-          <div className="flex items-center gap-2">
-            {stockId > 0 && <V5ScoreBadge stockId={stockId} />}
-            {stockId > 0 && (
-              <a
-                href={api.reportExportUrl(stockId)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs border rounded px-2 py-1 hover:bg-muted"
-              >
-                <Download className="h-3.5 w-3.5" /> 研报
-              </a>
+        </div>
+        {stockId > 0 && (
+          <a href={api.reportExportUrl(stockId)} target="_blank" rel="noopener noreferrer" className="afr-glass inline-flex shrink-0 items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] hover:bg-[var(--glass-strong)]">
+            <Download className="h-3.5 w-3.5" />导出报告
+          </a>
+        )}
+      </header>
+
+      <KpiStrip items={[
+        { label: '市盈率 TTM', value: stockData.pe_ttm != null ? (stockData.pe_ttm < 0 ? '亏损' : stockData.pe_ttm.toFixed(1)) : '—', sub: stockData.pb != null ? `市净率 ${stockData.pb.toFixed(2)}` : undefined },
+        { label: '总市值', value: yi(stockData.total_mv), sub: stockData.dividend_yield_ttm != null ? `近一年股息率 ${Number(stockData.dividend_yield_ttm).toFixed(2)}%` : undefined },
+        { label: `${q}净利润同比`, value: <span className={tone(stockData.profit_yoy)}>{stockData.profit_yoy_reliable ? signed(stockData.profit_yoy) : '—'}</span>, sub: stockData.profit_yoy_reliable ? '单季，和去年同季比' : stockData.profit_yoy_note ?? '没有可比数据' },
+        { label: `${q}营收同比`, value: <span className={tone(stockData.revenue_yoy)}>{stockData.revenue_yoy_reliable ? signed(stockData.revenue_yoy) : '—'}</span>, sub: stockData.revenue_yoy_reliable ? '单季，和去年同季比' : stockData.revenue_yoy_note ?? '没有可比数据' },
+      ]} />
+
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
+        <Panel
+          title={klinePeriod === 'intraday' ? '今天走势' : '价格走势'}
+          actions={
+            <div className="ml-auto flex gap-0.5">
+              {([['intraday', '分时'], ['5min', '5 分'], ['daily', '日'], ['weekly', '周'], ['monthly', '月']] as const).map(([p, label]) => (
+                <button key={p} onClick={() => setKlinePeriod(p)} aria-pressed={klinePeriod === p}
+                  className={`rounded-lg px-2.5 py-1 text-[13px] ${klinePeriod === p ? 'bg-[var(--glass-sel)] font-medium text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          }
+        >
+          <ErrorBoundary>
+            {klinePeriod === 'intraday' ? (
+              <IntradayChart bars={intradayBars} prevClose={intradayPrevClose} tradeDate={intradayTradeDate} height={360} />
+            ) : chartKlineData.length > 0 ? (
+              <KLineChart height={400} key={klinePeriod} data={chartKlineData} minuteBars={klinePeriod === '5min'} />
+            ) : (
+              <div className="flex h-[220px] items-center justify-center text-sm text-muted-foreground">没有{klinePeriod === '5min' ? ' 5 分钟' : ''}行情数据</div>
             )}
-          </div>
-        </div>
+          </ErrorBoundary>
+        </Panel>
+        <V5ScorePanel stockId={stockId} />
       </div>
 
-      {/* 两栏主布局 */}
-      <div className="grid grid-cols-1 lg:grid-cols-7 gap-4">
-        {/* 左栏：行情 + K线 + 财报 */}
-        <div className="lg:col-span-5 space-y-4">
-          {/* 行情图：分时 + K线 */}
-          {(intradayBars.length > 0 || klineData.length > 0 || stockData.kline?.length > 0) && (
-            <Card>
-              <CardHeader className="pb-2 flex flex-row items-center justify-between">
-                <CardTitle className="text-sm">
-                  {klinePeriod === 'intraday' ? '分时图' : klinePeriod === '5min' ? '5分钟K线' : 'K线图'}
-                </CardTitle>
-                <div className="flex gap-1 flex-wrap justify-end">
-                  {([
-                    ['intraday', '分时'],
-                    ['5min', '5分'],
-                    ['daily', '日'],
-                    ['weekly', '周'],
-                    ['monthly', '月'],
-                  ] as const).map(([p, label]) => (
-                    <button key={p} onClick={() => setKlinePeriod(p)}
-                      className={`text-xs px-2 py-1 rounded ${klinePeriod === p ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </CardHeader>
-              <CardContent className="p-0">
-                <ErrorBoundary>
-                  {klinePeriod === 'intraday' ? (
-                    <IntradayChart
-                      bars={intradayBars}
-                      prevClose={intradayPrevClose}
-                      tradeDate={intradayTradeDate}
-                    />
-                  ) : chartKlineData.length > 0 ? (
-                    <KLineChart
-                      key={klinePeriod}
-                      data={chartKlineData}
-                      minuteBars={klinePeriod === '5min'}
-                    />
-                  ) : (
-                    <div className="flex items-center justify-center text-xs text-muted-foreground h-[220px]">
-                      暂无{klinePeriod === '5min' ? '5分钟' : ''}K线数据
-                    </div>
-                  )}
-                </ErrorBoundary>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* 深度基本面分析 */}
-          <DeepFundamental stockId={stockId} />
-
-          {/* 财报趋势 */}
-          <QuarterlySection stockId={stockId} stockName={stockData.name} />
-        </div>
-
-        {/* 右栏：Tab 分区 */}
-        <div className="lg:col-span-2">
-          <RightSidebarTabs
-            stockId={stockId}
-            stock={stockData}
-            stockCode={stock?.code}
-          />
-        </div>
-      </div>
+      <SegTabs tabs={TABS} value={tab} onChange={setTab} />
+      {tab === 'report' && <>
+        <QuarterlySection stockId={stockId} />
+        <Two><EarningsAlertsCard stockId={stockId} />{stock?.code && <ConsensusEpsCard code={stock.code} />}</Two>
+      </>}
+      {tab === 'peers' && <>
+        <PeerDeepPanel stockId={stockId} />
+        <Panel title="评分变化"><ScoreTrendChart stockId={stockId} /></Panel>
+      </>}
+      {tab === 'flow' && <Two>
+        <MoneyFlowDetailCard stockId={stockId} />
+        <LhbPeriodStatsCard stockId={stockId} />
+        {stock?.code && <StockMarketSignalsPanel code={stock.code} />}
+        <AlphaFactorsCard stockId={stockId} />
+      </Two>}
+      {tab === 'news' && <Two>
+        <NewsSection stockId={stockId} />
+        <AnnouncementsSection stockId={stockId} />
+      </Two>}
+      {tab === 'profile' && <>
+        <AllMetrics s={stockData} />
+        <Two><CompanyInfoCard stockId={stockId} />{stock?.code && <ConceptBoardsCard code={stock.code} />}<MarketFundamentalsCard stockId={stockId} /></Two>
+      </>}
+      {tab === 'ai' && <Two>
+        <StockAiCommentarySection stockId={stockId} />
+        <ReportRagPanel stockId={stockId} />
+      </Two>}
     </div>
   );
 }
 
-function DeepFundamental({ stockId }: { stockId: number }) {
-  const [quarters, setQuarters] = useState<any>(null);
-  useEffect(() => {
-    fetch(`/api/stocks/${stockId}/quarterly`)
-      .then((r) => r.json())
-      .then(setQuarters)
-      .catch(() => {});
-  }, [stockId]);
-  if (!quarters?.quarters?.length) return null;
-
-  const recentQ = quarters?.quarters?.slice(-4) || [];
-  const avgRevGrowth = avgReliableYoy(recentQ, 'revenue');
-  const avgProfitGrowth = avgReliableYoy(recentQ, 'profit');
-
-  return (
-    <Card>
-      <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-1.5"><Ruler className="w-3.5 h-3.5 text-muted-foreground" /> 深度基本面</CardTitle></CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-2 gap-3 text-center">
-          <div className="border border-border rounded p-2">
-            <div className="text-[10px] text-muted-foreground uppercase tracking-wide">近4Q平均营收增速</div>
-            <div className={"text-lg font-bold font-mono tabular-nums "+ ((avgRevGrowth ?? 0)>10?'text-up':(avgRevGrowth ?? 0)>0?'text-down':'text-muted-foreground')}>
-              {avgRevGrowth != null ? `${avgRevGrowth.toFixed(1)}%` : '基期过小'}
-            </div>
-          </div>
-          <div className="border border-border rounded p-2">
-            <div className="text-[10px] text-muted-foreground uppercase tracking-wide">近4Q平均利润增速</div>
-            <div className={"text-lg font-bold font-mono tabular-nums "+ ((avgProfitGrowth ?? 0)>15?'text-up':(avgProfitGrowth ?? 0)>0?'text-down':'text-muted-foreground')}>
-              {avgProfitGrowth != null ? `${avgProfitGrowth.toFixed(1)}%` : '基期过小'}
-            </div>
-          </div>
-        </div>
-
-        {recentQ.length > 0 && (
-          <div className="mt-3 border-t border-border pt-3">
-            <div className="text-[11px] text-muted-foreground mb-2">近4季度趋势</div>
-            <div className="grid grid-cols-4 gap-1">
-              {recentQ.map((q: any, i: number) => {
-                const rev = formatRevenueYoy(q);
-                const prof = formatProfitYoy(q);
-                return (
-                <div key={i} className="text-center text-[10px]">
-                  <div className="text-muted-foreground font-mono">{q.period_end_date?.slice(5)}</div>
-                  <div
-                    className={'font-mono tabular-nums ' + (rev.warning ? 'text-orange-600 bg-orange-500/10 rounded px-0.5 ' : '') + (q.revenue_yoy>=15?"text-up font-bold":q.revenue_yoy>=0?"text-down":"text-muted-foreground")}
-                    title={rev.title}
-                  >
-                    营收{rev.text}
-                  </div>
-                  <div
-                    className={'font-mono tabular-nums ' + (prof.warning ? 'text-orange-600 bg-orange-500/10 rounded px-0.5 font-medium ' : '') + (q.profit_yoy>=20?"text-up font-bold":q.profit_yoy>=0?"text-down":"text-up")}
-                    title={prof.title}
-                  >
-                    利润{prof.text.startsWith('基期') ? prof.text : (q.profit_yoy != null && q.profit_yoy >= 0 ? '+' : '') + prof.text}
-                  </div>
-                </div>
-              );})}
-            </div>
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
+/** 两栏瀑布:卡片高矮不一也不留大空 */
+function Two({ children }: { children: React.ReactNode }) {
+  return <div className="gap-4 lg:columns-2 [&>*]:mb-4 [&>*]:break-inside-avoid">{children}</div>;
 }
 
-// ========== 同业对比 ==========
-function PeerSection({ stockId, stock }: { stockId: number; stock: any }) {
-  const [peers, setPeers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const ind = stock.industry_sw || stock.industry_list?.[0] || '';
-    if (!ind) {
-      setLoading(false);
-      return;
-    }
-    fetch('/api/stocks/search/by-name?q=' + encodeURIComponent(ind.split(',')[0]))
-      .then((r) => r.json())
-      .then((d) => {
-        if (Array.isArray(d)) setPeers(d.filter((p) => p.id !== stockId).slice(0, 5));
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [stockId, stock.industry_sw]);
-
-  if (loading || !peers.length) return null;
-
+// ========== 全部指标(原来全挤在页头) ==========
+function AllMetrics({ s }: { s: any }) {
+  const yi = (v: any, d = 2) => (v != null ? `${(v / 1e8).toFixed(d)} 亿` : null);
+  const shares = (v: any) => (v != null ? `${(v / 1e4).toFixed(2)} 亿股` : null);
+  const num = (v: any, d: number, unit = '') => (v != null ? `${Number(v).toFixed(d)}${unit}` : null);
+  const groups: [string, [string, string | null][]][] = [
+    ['估值', [['市盈率 TTM', num(s.pe_ttm, 1)], ['市盈率（上年）', num(s.pe, 1)], ['市净率', num(s.pb, 2)], ['市销率 TTM', num(s.ps_ttm, 2)], ['股息率', s.dividend_yield != null ? num(s.dividend_yield * 100, 2, '%') : null], ['股息率 TTM', num(s.dividend_yield_ttm, 2, '%')]]],
+    ['上一交易日', [['成交额', yi(s.amount)], ['成交量', s.volume != null ? `${(s.volume / 1e4).toFixed(1)} 万股` : null], ['换手率', num(s.turnover_rate, 2, '%')], ['自由流通换手率', num(s.turnover_rate_f, 2, '%')], ['量比', num(s.volume_ratio, 2)], ['涨跌状态', s.limit_status ? LIMIT_STATUS_LABELS[s.limit_status] ?? null : null]]],
+    ['股本', [['总股本', shares(s.total_share)], ['流通股本', shares(s.float_share)], ['自由流通股本', shares(s.free_share)], ['每股收益', num(s.eps, 2, ' 元')]]],
+    ['最近财报', [['货币资金', yi(s.money_cap)], ['存货', yi(s.inventories)], ['固定资产', yi(s.fix_assets)], ['商誉', yi(s.goodwill)], ['研发费用', yi(s.rd_exp)]]],
+  ];
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-1.5"><Factory className="w-3.5 h-3.5 text-muted-foreground" /> 同业</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <table className="w-full text-[11px]">
-          <thead>
-            <tr className="text-left text-muted-foreground border-b border-border">
-              <th className="font-normal">股票</th>
-              <th className="text-right font-normal">PE</th>
-              <th className="text-right font-normal">V5</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[{ ...stock, is_current: true }, ...peers].map((p, i) => (
-              <tr key={i} className={'border-b border-border ' + (p.is_current ? 'bg-primary/5 font-semibold' : '')}>
-                <td className="py-0.5">
-                  {p.name?.slice(0, 6)}
-                  {p.is_current ? <span className="text-primary">·当前</span> : ''}
-                </td>
-                <td className="py-0.5 text-right font-mono tabular-nums">{p.pe_ttm?.toFixed(1) || '--'}</td>
-                <td className="py-0.5 text-right font-mono tabular-nums font-semibold">
-                  {p.composite_v5?.toFixed(0) || '--'}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </CardContent>
-    </Card>
+    <Panel title="全部指标">
+      <div className="grid gap-x-10 gap-y-5 sm:grid-cols-2 lg:grid-cols-4">
+        {groups.map(([name, rows]) => {
+          const have = rows.filter(([, v]) => v != null);
+          return have.length > 0 && (
+            <div key={name}>
+              <h3 className="mb-1 text-[13px] font-medium">{name}</h3>
+              <dl>{have.map(([k, v]) => (
+                <div key={k} className="flex justify-between border-b border-[var(--hair)] py-1 text-[13px] last:border-0"><dt className="text-muted-foreground">{k}</dt><dd className="num">{v}</dd></div>
+              ))}</dl>
+            </div>
+          );
+        })}
+      </div>
+    </Panel>
   );
 }
 
 // ========== 财报趋势 ==========
-function QuarterlySection({ stockId, stockName }: { stockId: number; stockName: string }) {
+function QuarterlySection({ stockId }: { stockId: number }) {
   const [data, setData] = useState<any>(null);
-
   useEffect(() => {
-    fetch(`/api/stocks/${stockId}/quarterly`)
-      .then((r) => r.json())
-      .then((d) => setData(d))
-      .catch(() => {});
+    if (!stockId) return;
+    fetch(`/api/stocks/${stockId}/quarterly`).then((r) => r.json()).then(setData).catch(() => {});
   }, [stockId]);
+  if (!data) return null;
+  if (!data.quarters?.length) return <Panel title="每季营收和利润"><p className="text-sm text-muted-foreground">还没有这只股票的季报。</p></Panel>;
 
-  if (!data?.quarters?.length) return null;
-
-  const quarters = data.quarters.slice(-8);
-  const chartData = quarters.map((q: any) => ({
-    period: q.period_end_date?.slice(0, 7) || '',
-    营收: +(q.revenue / 1e8).toFixed(2),
-    净利润: +((q.net_profit_parent ?? q.net_profit ?? 0) / 1e8).toFixed(2),
-    营收同比: q.revenue_yoy ?? null,
-    利润同比: q.profit_yoy ?? null,
+  const yi = (v: number | null) => (v == null ? null : +(v / 1e8).toFixed(2));
+  const rows = data.quarters.map((r: any) => ({
+    period: `${r.period_end_date.slice(2, 4)}Q${r.report_type.slice(1)}`,
+    营收: yi(r.revenue), 净利润: yi(r.net_profit_parent),
+    营收同比: r.revenue_yoy_reliable ? r.revenue_yoy : null, 利润同比: r.profit_yoy_reliable ? r.profit_yoy : null,
   }));
-  const formatYi = (v: number) => (v >= 100 ? (v / 100).toFixed(1) + '百亿' : v + '亿');
-
+  const last = rows[rows.length - 1];
+  const tip = { contentStyle: { fontSize: 12, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--popover)' } };
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-1.5"><BarChart3 className="w-3.5 h-3.5 text-muted-foreground" /> 财报趋势 · {stockName}</CardTitle>
-        {data.yoy_note && (
-          <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">{data.yoy_note}</p>
-        )}
-      </CardHeader>
-      <CardContent>
-        <div className="h-64 w-full min-w-0">
-          <ResponsiveContainer width="100%" height={256} minWidth={0}>
-            <BarChart data={chartData} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis dataKey="period" tick={{ fontSize: 11 }} tickLine={false} />
-              <YAxis tickFormatter={formatYi} tick={{ fontSize: 10 }} width={52} />
-              <Tooltip
-                formatter={(value: number, name: string) =>
-                  name === '营收' || name === '净利润' ? [`${value}亿`, name] : [`${value}%`, name]
-                }
-                contentStyle={{ fontSize: 12 }}
-              />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
-              <Bar dataKey="营收" name="营收(亿)" fill="var(--color-chart-1)" radius={[2, 2, 0, 0]} />
-              <Bar dataKey="净利润" name="净利润(亿)" fill="var(--color-chart-2)" radius={[2, 2, 0, 0]} />
+    <Panel
+      title={last.利润同比 != null ? `${last.period} 净利润${last.利润同比 >= 0 ? '增长' : '下降'} ${Math.abs(last.利润同比).toFixed(1)}%` : '每季营收和利润'}
+      source={data.yoy_note}
+    >
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
+        <div>
+          <h3 className="mb-1 text-[13px] text-muted-foreground">单季金额（亿元）</h3>
+          <ResponsiveContainer width="100%" height={240} minWidth={0}>
+            <BarChart data={rows} margin={{ top: 8, right: 4, left: 0, bottom: 0 }} barGap={2}>
+              <CartesianGrid vertical={false} stroke="var(--hair)" />
+              <XAxis dataKey="period" tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }} tickLine={false} axisLine={false} />
+              <YAxis tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }} tickLine={false} axisLine={false} width={44} />
+              <Tooltip {...tip} cursor={{ fill: 'var(--hair)' }} formatter={(v) => `${v} 亿`} />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Bar dataKey="营收" isAnimationActive={false} fill="var(--chart-1)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+              <Bar dataKey="净利润" isAnimationActive={false} fill="var(--chart-2)" radius={[4, 4, 0, 0]} maxBarSize={22} />
             </BarChart>
           </ResponsiveContainer>
         </div>
-        {chartData.some((d) => d.营收同比 !== null) && (
-          <div className="h-48 w-full mt-2 min-w-0">
-            <ResponsiveContainer width="100%" height={192} minWidth={0}>
-              <LineChart data={chartData} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <XAxis dataKey="period" tick={{ fontSize: 11 }} tickLine={false} />
-                <YAxis tickFormatter={(v) => v + '%'} tick={{ fontSize: 10 }} width={44} domain={['auto', 'auto']} />
-                <Tooltip formatter={(value: number) => [`${value}%`, '']} contentStyle={{ fontSize: 12 }} />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Line type="monotone" dataKey="营收同比" name="营收同比" stroke="var(--color-chart-1)" strokeWidth={2} dot={{ r: 3 }} connectNulls />
-                <Line type="monotone" dataKey="利润同比" name="利润同比" stroke="var(--color-chart-2)" strokeWidth={2} dot={{ r: 3 }} connectNulls />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+        <div>
+          <h3 className="mb-1 text-[13px] text-muted-foreground">和去年同季比</h3>
+          <ResponsiveContainer width="100%" height={240} minWidth={0}>
+            <LineChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <CartesianGrid vertical={false} stroke="var(--hair)" />
+              <XAxis dataKey="period" tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }} tickLine={false} axisLine={false} />
+              <YAxis tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }} tickLine={false} axisLine={false} width={48} />
+              <ReferenceLine y={0} stroke="var(--border)" />
+              <Tooltip {...tip} formatter={(v) => `${v}%`} />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Line dataKey="营收同比" isAnimationActive={false} stroke="var(--chart-1)" strokeWidth={2} dot={{ r: 3 }} />
+              <Line dataKey="利润同比" isAnimationActive={false} stroke="var(--chart-2)" strokeWidth={2} dot={{ r: 3 }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </Panel>
   );
 }
 
@@ -675,109 +413,32 @@ function AnnouncementsSection({ stockId }: { stockId: number }) {
       .catch(() => {});
   }, [stockId]);
 
-  if (!items.length) return null;
+  if (!items.length) return <Panel title="公告"><p className="text-sm text-muted-foreground">没有公告。</p></Panel>;
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-1.5"><FileText className="w-3.5 h-3.5 text-muted-foreground" /> 公告</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-1.5">
+    <Panel title="公告">
         {items.map((a, i) => (
           <a
             key={a.art_code || i}
             href={a.pdf_url || a.url || '#'}
             target="_blank"
             rel="noopener"
-            className="block hover:bg-muted p-1.5 rounded -mx-1.5"
+            className="-mx-2 block rounded-lg px-2 py-1.5 hover:bg-[var(--glass-sel)]"
           >
-            <div className="text-xs leading-relaxed line-clamp-2">{a.title}</div>
-            <div className="text-[10px] text-muted-foreground flex gap-2 mt-0.5 flex-wrap">
+            <div className="line-clamp-2 text-sm">{a.title}</div>
+            <div className="text-xs text-muted-foreground flex gap-2 mt-0.5 flex-wrap">
               {a.ann_type && <span>{a.ann_type}</span>}
               <span>{a.source}</span>
               <span>{a.pub_date}</span>
             </div>
           </a>
         ))}
-      </CardContent>
-    </Card>
-  );
-}
-
-// ========== 右侧 Tab 分区 ==========
-function RightSidebarTabs({
-  stockId, stock, stockCode,
-}: { stockId: number; stock: any; stockCode?: string }) {
-  const [tab, setTab] = useState<"评分" | "基本面" | "信号" | "AI" | "资讯">("评分");
-  const tabs = ["评分", "基本面", "信号", "AI", "资讯"] as const;
-
-  return (
-    <div className="space-y-3">
-      {/* Tab 切换条 */}
-      <div className="flex rounded-md border border-border overflow-hidden divide-x divide-border">
-        {tabs.map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`flex-1 text-xs py-2 font-medium transition-colors ${
-              tab === t ? "bg-primary text-primary-foreground" : "hover:bg-muted"
-            }`}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-
-      {tab === "评分" && (
-        <div className="space-y-3">
-          <V5ScorePanel stockId={stockId} />
-          <div className="rounded-md border border-border bg-card p-4 space-y-2">
-            <h3 className="text-sm font-semibold">评分历史</h3>
-            <ScoreTrendChart stockId={stockId} />
-          </div>
-          <PeerSection stockId={stockId} stock={stock} />
-          <PeerDeepPanel stockId={stockId} />
-        </div>
-      )}
-
-      {tab === "基本面" && (
-        <div className="space-y-3">
-          <MarketFundamentalsCard stockId={stockId} />
-          <EarningsAlertsCard stockId={stockId} />
-          <MoneyFlowDetailCard stockId={stockId} />
-          <LhbPeriodStatsCard stockId={stockId} />
-          <AlphaFactorsCard stockId={stockId} />
-          {stockCode && <ConceptBoardsCard code={stockCode} />}
-          <CompanyInfoCard stockId={stockId} />
-          {stockCode && <ConsensusEpsCard code={stockCode} />}
-          <ReportRagPanel stockId={stockId} />
-        </div>
-      )}
-
-      {tab === "信号" && (
-        <div className="space-y-3">
-          {stockCode && <StockMarketSignalsPanel code={stockCode} />}
-        </div>
-      )}
-
-      {tab === "AI" && (
-        <div className="space-y-3">
-          <StockAiCommentarySection stockId={stockId} />
-        </div>
-      )}
-
-      {tab === "资讯" && (
-        <div className="space-y-3">
-          <NewsSection stockId={stockId} stockName={stock.name} />
-          <AnnouncementsSection stockId={stockId} />
-        </div>
-      )}
-    </div>
+    </Panel>
   );
 }
 
 // ========== 新闻 ==========
-function NewsSection({ stockId, stockName }: { stockId: number; stockName: string }) {
+function NewsSection({ stockId }: { stockId: number }) {
   const [news, setNews] = useState<any[]>([]);
 
   useEffect(() => {
@@ -790,30 +451,25 @@ function NewsSection({ stockId, stockName }: { stockId: number; stockName: strin
       .catch(() => {});
   }, [stockId]);
 
-  if (!news.length) return null;
+  if (!news.length) return <Panel title="新闻"><p className="text-sm text-muted-foreground">没有新闻。</p></Panel>;
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-1.5"><Newspaper className="w-3.5 h-3.5 text-muted-foreground" /> 新闻 · {stockName}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-1.5">
+    <Panel title="新闻">
         {news.map((n, i) => (
           <a
             key={i}
             href={n.url || '#'}
             target="_blank"
             rel="noopener"
-            className="block hover:bg-muted p-1.5 rounded -mx-1.5"
+            className="-mx-2 block rounded-lg px-2 py-1.5 hover:bg-[var(--glass-sel)]"
           >
-            <div className="text-xs leading-relaxed line-clamp-2">{n.title}</div>
-            <div className="text-[10px] text-muted-foreground flex gap-2 mt-0.5">
+            <div className="line-clamp-2 text-sm">{n.title}</div>
+            <div className="text-xs text-muted-foreground flex gap-2 mt-0.5">
               <span>{n.source}</span>
               <span>{n.pub_date || n.date}</span>
             </div>
           </a>
         ))}
-      </CardContent>
-    </Card>
+    </Panel>
   );
 }

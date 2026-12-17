@@ -20,13 +20,13 @@ interface TrendPoint {
 }
 
 const DIMS: { key: keyof TrendPoint; label: string; color: string }[] = [
-  { key: "score", label: "综合分", color: "#7c3aed" },
-  { key: "fundamental_score", label: "基本面", color: "#2563eb" },
+  { key: "score", label: "综合分", color: "var(--chart-1)" },
+  { key: "fundamental_score", label: "基本面", color: "#0f766e" },
   { key: "val_score", label: "估值面", color: "#16a34a" },
   { key: "technical_score", label: "技术面", color: "#d97706" },
   { key: "capital_score", label: "资金面", color: "#dc2626" },
   { key: "sentiment_score", label: "新闻面", color: "#0891b2" },
-  { key: "policy_score", label: "政策面", color: "#7c3aed" },
+  { key: "policy_score", label: "政策面", color: "#64748b" },
   { key: "mood_score", label: "情绪面", color: "#be185d" },
 ];
 
@@ -95,7 +95,7 @@ export function ScoreTrendChart({ stockId }: Props) {
             <button
               key={d}
               onClick={() => setDays(d)}
-              className={`px-2 py-0.5 text-xs rounded border transition-colors ${
+              className={`px-2 py-0.5 text-xs rounded-lg border transition-colors ${
                 days === d
                   ? "bg-primary text-primary-foreground border-primary"
                   : "border-border hover:bg-accent"
@@ -108,7 +108,7 @@ export function ScoreTrendChart({ stockId }: Props) {
         {industryTrend.length > 0 && (
           <button
             onClick={() => setShowBenchmark(b => !b)}
-            className={`px-2 py-0.5 text-xs rounded border transition-colors ${
+            className={`px-2 py-0.5 text-xs rounded-lg border transition-colors ${
               showBenchmark
                 ? "bg-gray-500 text-white border-gray-500"
                 : "border-border text-muted-foreground hover:bg-accent"
@@ -122,7 +122,7 @@ export function ScoreTrendChart({ stockId }: Props) {
             <button
               key={dim.key}
               onClick={() => toggleDim(dim.key)}
-              className={`px-2 py-0.5 text-xs rounded border transition-colors ${
+              className={`px-2 py-0.5 text-xs rounded-lg border transition-colors ${
                 activeDims.has(dim.key)
                   ? "text-white border-transparent"
                   : "border-border text-muted-foreground hover:bg-accent"
@@ -138,22 +138,22 @@ export function ScoreTrendChart({ stockId }: Props) {
       {/* 折线图 */}
       <ResponsiveContainer width="100%" height={220}>
         <LineChart data={mergedData} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
           <XAxis
             dataKey="calc_date"
-            tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
+            tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
             tickFormatter={(v: string) => v.slice(5)}
             interval="preserveStartEnd"
           />
           <YAxis
             domain={[0, 100]}
-            tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
+            tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
             width={28}
           />
           <Tooltip
             contentStyle={{
-              background: "hsl(var(--popover))",
-              border: "1px solid hsl(var(--border))",
+              background: "var(--popover)",
+              border: "1px solid var(--border)",
               borderRadius: "6px",
               fontSize: 11,
             }}

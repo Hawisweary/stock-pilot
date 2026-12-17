@@ -389,17 +389,65 @@ def enrich_reports_with_yoy(
                 break
 
 
-def select_quarterly_reports(
-    all_reports: list[dict],
-    periods: int = 8,
-) -> tuple[list[dict], list[dict], str]:
-    """筛选季报序列并标注数据粒度。"""
-    quarterly = [
-        r
-        for r in all_reports
-        if is_quarterly_report_type(r.get("report_type", ""), r.get("period_end_date", ""))
-    ]
-    reports = quarterly if len(quarterly) >= 2 else all_reports
-    reports = list(reversed(reports[-(periods + 4) :]))
-    granularity = "quarterly" if len(quarterly) >= 2 else "annual_fallback"
-    return reports, quarterly, granularity
+_QUARTER_MONTHS = ("03", "06", "09", "12")
+_FLOW_FIELDS = ("revenue", "net_profit_parent", "gross_profit", "operating_cf")
+
+
+def single_quarter_series(all_reports: list[dict]) -> list[dict]:
+    """把财报行整理成"每季一行、单季值"的序列(旧 → 新)。
+
+    financial_reports 里同一天可能有两种行,直接混用会拿单季比累计:
+      - quarterly / annual:年初到期末的**累计**值(全部股票都有)
+      - q1 / q2 / q3:**单季**值(只有少数股票有)
+    单季 = 本期累计 − 同年上一期累计(Q1 就是累计);缺上一期累计时用 q 行,都没有就不给这一季。
+    营收取 revenue / operating_revenue 中较大的(营业总收入),因为两种行里这两列是对调的。
+    """
+    cum: dict[str, dict] = {}
+    single: dict[str, dict] = {}
+    for r in all_reports:
+        pe, rt = str(r.get("period_end_date") or ""), r.get("report_type") or ""
+        if pe[5:7] not in _QUARTER_MONTHS:
+            continue
+        row = dict(r)
+        revs = [v for v in (r.get("revenue"), r.get("operating_revenue")) if v is not None]
+        row["revenue"] = max(revs) if revs else None
+        if row.get("net_profit_parent") is None:
+            row["net_profit_parent"] = r.get("net_profit")
+        if rt in ("q1", "q2", "q3"):
+            single[pe] = row
+        elif rt == "annual" and pe[5:7] == "12":
+            cum[pe] = row
+        elif rt == "quarterly":
+            cum.setdefault(pe, row)
+
+    out: list[dict] = []
+    for pe in sorted(set(cum) | set(single)):
+        year, qi = pe[:4], _QUARTER_MONTHS.index(pe[5:7])
+        cur = cum.get(pe)
+        prev = None
+        if qi:
+            prev = next((r for d, r in cum.items() if d[:4] == year and d[5:7] == _QUARTER_MONTHS[qi - 1]), None)
+        own = single.get(pe) or {}
+        row: dict = {"period_end_date": pe, "report_type": f"q{qi + 1}"}
+        for f in _FLOW_FIELDS:
+            v = None
+            if cur is not None and cur.get(f) is not None:
+                if qi == 0:
+                    v = cur[f]
+                elif prev is not None and prev.get(f) is not None:
+                    v = cur[f] - prev[f]
+            row[f] = v if v is not None else own.get(f)
+        if row["revenue"] is None and row["net_profit_parent"] is None:
+            continue
+        out.append(row)
+    return out
+
+
+def enrich_single_quarters_with_yoy(quarters: list[dict], *, max_ratio: float = YOY_MAX_RATIO) -> None:
+    """给单季序列就地补同比;去年同季缺失时字段为 None,不当成 0。"""
+    by_key = {(q["period_end_date"][:4], q["report_type"]): q for q in quarters}
+    for q in quarters:
+        prev = by_key.get((str(int(q["period_end_date"][:4]) - 1), q["report_type"])) or {}
+        _apply_growth_fields(q, "revenue_yoy", compute_yoy_meta(q["revenue"], prev.get("revenue"), max_ratio=max_ratio))
+        _apply_growth_fields(q, "profit_yoy", compute_yoy_meta(
+            q["net_profit_parent"], prev.get("net_profit_parent"), max_ratio=max_ratio))

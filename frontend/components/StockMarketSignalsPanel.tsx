@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Panel } from "@/components/PageShell";
 import {
   fetchBlockTrade,
   fetchDividends,
@@ -10,7 +10,6 @@ import {
   fetchUnlock,
 } from "@/lib/signals";
 import { DragonTigerStockPanel } from "@/components/DragonTigerCard";
-import { Activity } from "lucide-react";
 
 type Tab = "margin" | "dragon" | "unlock" | "block" | "holders" | "dividend";
 
@@ -23,22 +22,38 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "dividend", label: "分红" },
 ];
 
-function renderRows(rows: Record<string, unknown>[], keys: string[]) {
-  if (!rows.length) return <p className="text-xs text-muted-foreground py-2">暂无数据</p>;
+type Row = Record<string, unknown>;
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const yi = (v: unknown) => (num(v) != null ? `${(num(v)! / 1e8).toFixed(2)} 亿` : "—");
+const pct = (v: unknown, d = 1) => (num(v) != null ? `${num(v)! > 0 ? "+" : ""}${num(v)!.toFixed(d)}%` : "—");
+
+/** 每种信号显示哪几列:表头、取值 */
+const COLS: Record<Exclude<Tab, "dragon">, [string, (r: Row) => string][]> = {
+  margin: [["日期", (r) => String(r.date ?? "—")], ["融资余额", (r) => yi(r.margin_balance)], ["当天融资买入", (r) => yi(r.margin_buy)]],
+  unlock: [["解禁日", (r) => String(r.date ?? "—")], ["股数", (r) => (num(r.shares) != null ? `${(num(r.shares)! / 1e4).toFixed(0)} 万` : "—")], ["占比", (r) => (num(r.ratio) != null ? `${num(r.ratio)!.toFixed(2)}%` : "—")]],
+  block: [["日期", (r) => String(r["日期"] ?? r.date ?? "—")], ["成交价", (r) => num(r["成交价"])?.toFixed(2) ?? "—"], ["比当天收盘价", (r) => (num(r["折溢率%"]) ? pct(r["折溢率%"], 2) : "平价")]],
+  holders: [["截止日", (r) => String(r["截止日"] ?? r.date ?? "—")], ["股东户数", (r) => num(r["股东户数"])?.toLocaleString() ?? "—"], ["比上期", (r) => pct(r["增减%"])]],
+  dividend: [["除息日", (r) => String(r.date ?? "—")], ["每 10 股派现", (r) => (num(r.cash_div) != null ? `${num(r.cash_div)!.toFixed(2)} 元` : "—")]],
+};
+const EMPTY: Record<Exclude<Tab, "dragon">, string> = {
+  margin: "没有融资融券数据", unlock: "未来 90 天没有限售股解禁", block: "最近没有大宗交易", holders: "没有股东户数数据", dividend: "没有分红记录",
+};
+
+function Rows({ rows, tab }: { rows: Row[]; tab: Exclude<Tab, "dragon"> }) {
+  if (!rows.length) return <p className="py-2 text-sm text-muted-foreground">{EMPTY[tab]}</p>;
+  const key = (r: Row) => String(r.date ?? r["日期"] ?? r["截止日"] ?? "");
+  const sorted = [...rows].sort((a, b) => key(b).localeCompare(key(a))).slice(0, 8);
   return (
-    <div className="space-y-1 max-h-48 overflow-y-auto">
-      {rows.slice(0, 8).map((r, i) => (
-        <div key={i} className="text-xs border-b last:border-0 py-1 flex flex-wrap gap-x-2">
-          {keys.map((k) =>
-            r[k] != null ? (
-              <span key={k}>
-                <span className="text-muted-foreground">{k}:</span> {String(r[k])}
-              </span>
-            ) : null,
-          )}
-        </div>
-      ))}
-    </div>
+    <table className="w-full text-[13px]">
+      <thead><tr className="border-b border-border text-right text-xs text-muted-foreground [&>th]:py-1.5 [&>th]:font-normal [&>th:first-child]:text-left">
+        {COLS[tab].map(([h]) => <th key={h}>{h}</th>)}
+      </tr></thead>
+      <tbody>{sorted.map((r, i) => (
+        <tr key={i} className="num border-b border-[var(--hair)] text-right last:border-0 [&>td]:py-1.5 [&>td:first-child]:text-left">
+          {COLS[tab].map(([h, f]) => <td key={h}>{f(r)}</td>)}
+        </tr>
+      ))}</tbody>
+    </table>
   );
 }
 
@@ -70,44 +85,21 @@ export function StockMarketSignalsPanel({ code }: { code: string }) {
 
   let body: React.ReactNode = null;
   const p = payload as Record<string, unknown> | null;
-  if (loading) body = <p className="text-xs text-muted-foreground animate-pulse py-4">加载中…</p>;
-  else if (tab === "margin" && p) body = renderRows((p.history as Record<string, unknown>[]) || [], ["date", "margin_balance", "margin_buy"]);
-  else if (tab === "dragon" && code) body = <DragonTigerStockPanel code={code} />;
-  else if (tab === "unlock" && p) body = renderRows((p.unlocks as Record<string, unknown>[]) || [], ["date", "shares", "ratio"]);
-  else if (tab === "block" && p) {
-    const rows = (p.trades as Record<string, unknown>[]) || [];
-    body = renderRows(rows, rows[0] ? Object.keys(rows[0]).slice(0, 5) : ["date"]);
-  } else if (tab === "holders" && p) {
-    const rows = (p.history as Record<string, unknown>[]) || [];
-    body = renderRows(rows, rows[0] ? Object.keys(rows[0]).slice(0, 5) : ["date"]);
-  } else if (tab === "dividend" && p) {
-    const rows = (p.history as Record<string, unknown>[]) || [];
-    body = renderRows(rows, rows[0] ? Object.keys(rows[0]).slice(0, 5) : ["date"]);
-  }
+  if (loading) body = <p className="py-2 text-sm text-muted-foreground">加载中…</p>;
+  else if (tab === "dragon") body = <DragonTigerStockPanel code={code} />;
+  else body = <Rows tab={tab} rows={((p?.history ?? p?.unlocks ?? p?.trades) as Row[] | undefined) ?? []} />;
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-1.5">
-          <Activity className="h-4 w-4" />
-          市场信号
-        </CardTitle>
-        <div className="flex flex-wrap gap-1 mt-2">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
-                tab === t.id ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </CardHeader>
-      <CardContent className="pt-0">{body}</CardContent>
-    </Card>
+    <Panel title="交易所公开数据">
+      <div className="mb-2 flex flex-wrap gap-1">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-pressed={tab === t.id}
+            className={`rounded-lg px-2.5 py-1 text-[13px] ${tab === t.id ? "bg-[var(--glass-sel)] font-medium text-primary" : "text-muted-foreground hover:text-foreground"}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {body}
+    </Panel>
   );
 }

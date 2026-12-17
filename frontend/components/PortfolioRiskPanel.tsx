@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { ShieldAlert } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Panel } from "@/components/PageShell";
+import { signed, tone } from "@/components/backtest/fmt";
 
 type VarCell = { var: number; es: number | null; nu?: number };
 type RiskResp = {
@@ -27,127 +28,119 @@ const METHODS: [string, string][] = [
 ];
 const KEYS: [string, string][] = [["1d_95", "1 日 95%"], ["1d_99", "1 日 99%"], ["10d_95", "10 日 95%"], ["10d_99", "10 日 99%"]];
 
-/** D29.5 组合事前风险:点按钮才算(读 250 天行情 + 历史情景,约几秒),只读。 */
+/** D29.5 组合事前风险(只读):打开这个分页就算,约几秒。先给大白话结论和图,五种算法的明细收在下面。 */
 export function PortfolioRiskPanel({ pid }: { pid: number }) {
   const [data, setData] = useState<RiskResp | null>(null);
-  const [loading, setLoading] = useState(false);
+  const run = useCallback((signal?: AbortSignal) => {
+    setData(null);
+    fetch(`/api/portfolio/portfolios/${pid}/risk`, { signal })
+      .then(async (r) => setData(r.ok ? await r.json() : { error: `请求失败 ${r.status}` }))
+      .catch((e) => { if (e?.name !== "AbortError") setData({ error: String(e) }); });
+  }, [pid]);
+  useEffect(() => {
+    const c = new AbortController();
+    run(c.signal);
+    return () => c.abort();
+  }, [run]);
 
-  const run = async () => {
-    setLoading(true);
-    try {
-      const r = await fetch(`/api/portfolio/portfolios/${pid}/risk`);
-      setData(r.ok ? await r.json() : { error: `请求失败 ${r.status}` });
-    } catch (e) {
-      setData({ error: String(e) });
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  if (!data) return <Panel title="风险"><p className="text-sm text-muted-foreground">正在用最近约 250 个交易日的行情算，要几秒…</p></Panel>;
+  if (data.error) {
+    return <Panel title="风险"><p className="text-sm text-muted-foreground">没算出来：{data.error} <button onClick={() => run()} className="text-primary hover:underline">再试一次</button></p></Panel>;
+  }
+  const bad = data.var_es?.["1d_95"]?.historical;
+  const act = data.active && !data.active.error ? data.active : null;
+  const bt = data.var_backtest;
+  const worst = (data.stress ?? []).reduce((m, s) => Math.max(m, Math.abs(s.portfolio_return_pct)), 0);
   return (
-    <div className="rounded-md border border-border bg-card p-3 space-y-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <ShieldAlert className="h-4 w-4 text-muted-foreground" />事前风险
-          {data?.window && <span className="text-[10px] text-muted-foreground font-normal">按当前持仓 × {data.window.start} ~ {data.window.end} 日收益</span>}
-        </div>
-        <button onClick={run} disabled={loading}
-          className="text-xs px-2 py-1 rounded border border-border hover:bg-muted disabled:opacity-50">
-          {loading ? "计算中…" : data ? "重新计算" : "计算"}
-        </button>
-      </div>
-      {data?.error && <div className="text-xs text-red-500">{data.error}</div>}
-      {data?.var_es && (
-        <>
-          <div className="text-xs text-muted-foreground">
-            年化波动 <b className="text-foreground">{data.vol_ann_pct}%</b> · 股票仓位 {data.portfolio?.stock_weight_pct}% · {data.portfolio?.positions} 只
+    <>
+      <Panel
+        title={bad ? `20 天里大约有 1 天会亏超过 ${bad.var.toFixed(1)}%` : "风险"}
+        source={data.window && `按现在的持仓，用 ${data.window.start} 到 ${data.window.end} 的行情算`}
+      >
+        <p className="text-sm text-muted-foreground">
+          {bad?.es != null && <>真碰上那种日子，平均亏 {bad.es.toFixed(1)}%。</>}
+          一年的波动大约 {data.vol_ann_pct}%，股票占总资产 {data.portfolio?.stock_weight_pct}%。
+          {act?.beta != null && <>大盘涨跌 1%，这个组合平均跟着动 {act.beta}%。</>}
+        </p>
+        {data.component_var && (
+          <div className="mt-4 grid gap-x-10 gap-y-5 md:grid-cols-2">
+            <Share title="风险来自哪些行业" rows={data.component_var.industries.slice(0, 8).map((g) => ({ key: g.industry, name: g.industry, w: g.weight_pct, r: g.risk_pct }))} />
+            <Share title="风险来自哪几只" rows={data.component_var.positions.slice(0, 8).map((p) => ({ key: p.code, name: p.name, w: p.weight_pct, r: p.risk_pct ?? 0 }))} />
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs tabular-nums">
-              <thead>
-                <tr className="text-muted-foreground">
-                  <th className="text-left font-normal py-1">VaR / ES(亏损 % 总资产)</th>
-                  {METHODS.map(([, l]) => <th key={l} className="text-right font-normal">{l}</th>)}
-                </tr>
-              </thead>
+        )}
+      </Panel>
+
+      {data.stress && data.stress.length > 0 && (
+        <Panel title="如果再来一次历史大跌" source="把现在的持仓放回当时，整段会赚亏多少">
+          <ul>
+            {data.stress.map((s) => (
+              <li key={s.scenario} className="flex items-center gap-3 py-1 text-[13px]">
+                <span className="w-40 shrink-0 sm:w-56">{s.scenario}</span>
+                <span className="relative hidden h-3 flex-1 sm:block">
+                  <i className={`absolute inset-y-0 left-0 rounded-r-full ${s.portfolio_return_pct < 0 ? "bg-down" : "bg-up"}`} style={{ width: `${worst ? (Math.abs(s.portfolio_return_pct) / worst) * 100 : 0}%` }} />
+                </span>
+                <span className={`num ml-auto w-16 text-right ${tone(s.portfolio_return_pct)}`}>{signed(s.portfolio_return_pct)}</span>
+                <span className="hidden w-40 text-right text-xs text-muted-foreground md:block">
+                  {[s.proxied.length > 0 && `${s.proxied.length} 只用行业代替`, s.missing.length > 0 && `${s.missing.length} 只没数据`].filter(Boolean).join("，")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      <details className="afr-glass mb-4 rounded-panel px-5 py-3 text-[13px]">
+        <summary className="cursor-pointer select-none text-sm">计算明细：五种算法、和沪深 300 的偏离、算得准不准</summary>
+        {data.var_es && (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[560px]">
+              <thead><tr className="border-b border-border text-right text-xs text-muted-foreground [&>th]:py-1.5 [&>th]:font-normal">
+                <th className="text-left">最多亏 / 超过后平均亏（%）</th>{METHODS.map(([, l]) => <th key={l}>{l}</th>)}
+              </tr></thead>
               <tbody>
                 {KEYS.map(([k, label]) => (
-                  <tr key={k} className="border-t border-border">
-                    <td className="py-1">{label}</td>
+                  <tr key={k} className="border-b border-[var(--hair)] text-right last:border-0 [&>td]:py-1.5">
+                    <td className="text-left">{label}</td>
                     {METHODS.map(([m]) => {
                       const c = data.var_es?.[k]?.[m] as VarCell | undefined;
-                      return <td key={m} className="text-right">{c ? <>{c.var.toFixed(2)}<span className="text-muted-foreground"> / {c.es?.toFixed(2) ?? "–"}</span></> : "–"}</td>;
+                      return <td key={m} className="num">{c ? <>{c.var.toFixed(2)}<span className="text-muted-foreground"> / {c.es?.toFixed(2) ?? "—"}</span></> : "—"}</td>;
                     })}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <div className="text-[10px] text-muted-foreground">每格是 VaR / ES。五种算法差距大说明尾部厚;10 日的历史法只有约 240 个重叠样本,参考为主。</div>
-        </>
-      )}
-      {data?.component_var && (
-        <div className="grid md:grid-cols-2 gap-3">
-          <div>
-            <div className="text-xs font-medium mb-1">风险贡献 · 行业(占资金 → 占风险)</div>
-            {data.component_var.industries.slice(0, 8).map((g) => (
-              <Bar key={g.industry} label={`${g.industry}(${g.n})`} w={g.weight_pct} r={g.risk_pct} />
-            ))}
-          </div>
-          <div>
-            <div className="text-xs font-medium mb-1">风险贡献 · 持仓前 8</div>
-            {data.component_var.positions.slice(0, 8).map((p) => (
-              <Bar key={p.code} label={`${p.name} ${p.code}`} w={p.weight_pct} r={p.risk_pct ?? 0} />
-            ))}
-          </div>
+        )}
+        <div className="mt-2 space-y-1 text-muted-foreground">
+          <p>五种算法差得越多，说明极端行情越难估。10 日的历史法只有约 240 个互相重叠的样本，参考为主。</p>
+          {act && <p>和沪深 300 比：跟踪误差 {act.tracking_error_pct}%，年化超额 {act.excess_ann_pct}%（t 值 {act.excess_nw_t ?? "—"}），信息比率 {act.information_ratio ?? "—"}。</p>}
+          {bt && <p>回头检验：{bt.error ?? `${bt.n} 天里实际超过 ${bt.exceed} 次，按理该有 ${bt.expected} 次，p = ${bt.p_value}，${bt.ok ? "算得准" : "算得不准，上面的数字要打折看"}`}。</p>}
+          {data.notes?.map((x) => <p key={x}>{x}</p>)}
         </div>
-      )}
-      {data?.stress && (
-        <div>
-          <div className="text-xs font-medium mb-1">历史情景压力测试(当前持仓放回当时)</div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-            {data.stress.map((s) => (
-              <div key={s.scenario} className="rounded border border-border px-2 py-1">
-                <div className="text-[10px] text-muted-foreground">{s.scenario}</div>
-                <div className={`text-sm font-semibold tabular-nums ${s.portfolio_return_pct < 0 ? "text-green-600" : "text-red-500"}`}>
-                  {s.portfolio_return_pct > 0 ? "+" : ""}{s.portfolio_return_pct}%
-                </div>
-                {(s.proxied.length > 0 || s.missing.length > 0) && (
-                  <div className="text-[10px] text-muted-foreground">
-                    {s.proxied.length > 0 && `${s.proxied.length} 只用行业代替`}{s.missing.length > 0 && ` · ${s.missing.length} 只缺`}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-      {data?.active && !data.active.error && (
-        <div className="text-xs text-muted-foreground">
-          相对沪深 300:跟踪误差 <b className="text-foreground">{data.active.tracking_error_pct}%</b> · 超额年化 {data.active.excess_ann_pct}%
-          (NW t {data.active.excess_nw_t ?? "–"}) · 信息比率 {data.active.information_ratio ?? "–"} · β {data.active.beta}
-        </div>
-      )}
-      {data?.var_backtest && (
-        <div className="text-[10px] text-muted-foreground">
-          VaR 回验:{data.var_backtest.error ?? `${data.var_backtest.n} 天超限 ${data.var_backtest.exceed} 次(期望 ${data.var_backtest.expected}),Kupiec p = ${data.var_backtest.p_value}${data.var_backtest.ok ? ",通过" : ",不通过"}`}
-        </div>
-      )}
-      {data?.notes && <div className="text-[10px] text-muted-foreground">{data.notes.join(";")}</div>}
-    </div>
+      </details>
+    </>
   );
 }
 
-function Bar({ label, w, r }: { label: string; w: number; r: number }) {
-  const max = 100;
+/** 占资金 vs 占风险:灰条是资金,蓝条是风险,风险明显更大的标橙 */
+function Share({ title, rows }: { title: string; rows: { key: string; name: string; w: number; r: number }[] }) {
+  const max = Math.max(1, ...rows.flatMap((x) => [x.w, x.r]));
   return (
-    <div className="flex items-center gap-2 text-[11px] py-0.5">
-      <div className="w-32 truncate" title={label}>{label}</div>
-      <div className="flex-1 relative h-3 bg-muted rounded-sm overflow-hidden">
-        <div className="absolute inset-y-0 left-0 bg-slate-300" style={{ width: `${Math.min(w, max)}%` }} />
-        <div className="absolute left-0 h-1.5 bottom-0 bg-blue-500" style={{ width: `${Math.max(0, Math.min(r, max))}%` }} />
+    <div>
+      <div className="mb-1 flex items-baseline justify-between text-[13px]">
+        <h3 className="font-medium">{title}</h3>
+        <span className="text-xs text-muted-foreground"><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-muted-foreground/30" />占资金<i className="ml-3 mr-1 inline-block h-2 w-2 rounded-sm bg-primary" />占风险</span>
       </div>
-      <div className="w-24 text-right tabular-nums text-muted-foreground">{w.toFixed(1)}% → <span className={r > w * 1.3 ? "text-amber-600 font-medium" : ""}>{r.toFixed(1)}%</span></div>
+      {rows.map((x) => (
+        <div key={x.key} className="flex items-center gap-2 py-1 text-[13px]">
+          <span className="w-20 shrink-0 truncate" title={x.name}>{x.name}</span>
+          <span className="flex-1 space-y-0.5">
+            <i className="block h-1.5 rounded-r-full bg-muted-foreground/30" style={{ width: `${(x.w / max) * 100}%` }} />
+            <i className="block h-1.5 rounded-r-full bg-primary" style={{ width: `${(Math.max(0, x.r) / max) * 100}%` }} />
+          </span>
+          <span className="num w-24 text-right text-xs text-muted-foreground">{x.w.toFixed(0)}% → <span className={x.r > x.w * 1.3 ? "font-medium text-amber-700 dark:text-amber-500" : "text-foreground"}>{x.r.toFixed(0)}%</span></span>
+        </div>
+      ))}
     </div>
   );
 }

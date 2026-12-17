@@ -679,31 +679,28 @@ function PortfolioInner() {
           {tab === "perf" && selected && <PerformanceTab pid={selected.id} />}
 
           {tab === "compare" && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap gap-2 items-end">
-                <label className="text-xs">对比天数<input type="number" value={compareDays} onChange={(e) => setCompareDays(+e.target.value)} className="block w-20 border rounded px-1 mt-1" /></label>
+            <Panel
+              title={compare && !compare.error ? `模拟盘比回测${compare.gap_pct >= 0 ? "多赚" : "少赚"} ${Math.abs(compare.gap_pct).toFixed(1)} 个百分点` : "和回测比"}
+              source="同一个策略，模拟盘真实成交和回测算出来的差多少"
+            >
+              <div className="mb-4 flex flex-wrap items-end gap-3 text-[13px]">
+                <label>最近多少天<input type="number" value={compareDays} onChange={(e) => setCompareDays(+e.target.value)} className="mt-1 block w-24 rounded-lg border border-border bg-transparent px-2 py-1" /></label>
                 <BuildControls buildN={buildN} setBuildN={setBuildN} buildMin={buildMin} setBuildMin={setBuildMin}
                   buildStrategy={buildStrategy} setBuildStrategy={setBuildStrategy} buildStyle={buildStyle} setBuildStyle={setBuildStyle}
                   buildComboId={buildComboId} setBuildComboId={setBuildComboId} buildLookback={buildLookback} setBuildLookback={setBuildLookback}
                   buildSectorWindow={buildSectorWindow} setBuildSectorWindow={setBuildSectorWindow}
                   buildPerSector={buildPerSector} setBuildPerSector={setBuildPerSector}
                   strategies={strategies} combinations={combinations} hideBuild />
-                <button onClick={runCompare} className="bg-primary text-primary-foreground text-xs px-3 py-1.5 rounded hover:bg-primary/90 transition-colors">运行对比</button>
+                <button onClick={runCompare} className="rounded-lg bg-primary px-4 py-1.5 text-primary-foreground hover:bg-primary/90">开始对比</button>
               </div>
+              {compare?.error && <p className="text-sm text-muted-foreground">没对比出来：{compare.error}</p>}
               {compare && !compare.error && (
                 <>
-                  <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                    <div className="bg-muted rounded p-2"><div className="font-bold font-mono tabular-nums text-primary">{compare.sim_return_pct}%</div>模拟盘</div>
-                    <div className="bg-muted rounded p-2"><div className="font-bold font-mono tabular-nums">{compare.backtest_return_pct}%</div>回测</div>
-                    <div className="bg-muted rounded p-2"><div className={`font-bold font-mono tabular-nums ${compare.gap_pct >= 0 ? "text-up" : "text-down"}`}>{compare.gap_pct}%</div>差距</div>
-                  </div>
-                  <BetaDualChart title="模拟盘 vs 回测" strategyName="模拟盘" benchmarkName="回测" strategy={compare.simulated_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} benchmark={compare.backtest_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} />
-                  {compare.benchmark_curve && compare.benchmark_curve.length > 0 && (
-                    <BetaDualChart title="回测 vs 等权基准" strategyName="回测" benchmarkName="等权基准" strategy={compare.backtest_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} benchmark={compare.benchmark_curve.map((p: {date:string;value:number}) => ({...p, value: p.value/100}))} />
-                  )}
+                  <p className="text-sm text-muted-foreground">模拟盘 {signed(compare.sim_return_pct)}，回测 {signed(compare.backtest_return_pct)}。</p>
+                  <LineCompare aName="模拟盘" bName="回测" a={compare.simulated_curve} b={compare.backtest_curve} />
                 </>
               )}
-            </div>
+            </Panel>
           )}
           {tab === "settings" && (
             <>

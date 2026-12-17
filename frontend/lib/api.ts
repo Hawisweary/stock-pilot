@@ -518,6 +518,7 @@ export interface DeepPeersResponse {
   industry_sw?: string;
   peer_count: number;
   market_cap_band?: number;
+  peer_basis?: "band" | "nearest";
   self: Record<string, unknown>;
   peers: Record<string, unknown>[];
   percentiles: Record<string, number | null>;

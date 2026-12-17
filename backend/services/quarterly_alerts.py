@@ -13,7 +13,7 @@ class QuarterlyAlert:
 
 def detect_quarterly_alerts(reports: list[dict], is_financial: bool = False) -> list[QuarterlyAlert]:
     """
-    reports: 按 period_end_date ASC 排序的季报列表
+    reports: single_quarter_series 的输出(单季值,旧 → 新);传累计值会把"全年比单季"当成环比
     is_financial: 银行/保险/券商等金融股 — 跳过现金流告警
     """
     if len(reports) < 3:
@@ -23,7 +23,7 @@ def detect_quarterly_alerts(reports: list[dict], is_financial: bool = False) -> 
     q_reports = []
     for r in reports:
         rt = (r.get("report_type") or "").strip().lower()
-        if rt in ("q1", "q2", "q3", "annual"):
+        if rt in ("q1", "q2", "q3", "q4"):
             q_reports.append(r)
     if len(q_reports) < 3:
         return []
@@ -45,20 +45,20 @@ def detect_quarterly_alerts(reports: list[dict], is_financial: bool = False) -> 
             rev_qoq = (rev_cur - rev_prev) / rev_prev
             if rev_qoq > 0.3:
                 alerts.append(QuarterlyAlert(q_label, "revenue_surge", "green",
-                    "营收高增长", f"QoQ {rev_qoq:.0%}"))
+                    "营收高增长", f"环比 {rev_qoq:.0%}"))
             elif rev_qoq < -0.2:
                 alerts.append(QuarterlyAlert(q_label, "revenue_surge", "red",
-                    "营收大幅下滑", f"QoQ {rev_qoq:.0%}"))
+                    "营收大幅下滑", f"环比 {rev_qoq:.0%}"))
 
         # ── 2. 利润 QoQ ──
         if abs(np_prev) > 0:
             np_qoq = (np_cur - np_prev) / abs(np_prev)
             if np_qoq > 0.5 and np_cur > 0:
                 alerts.append(QuarterlyAlert(q_label, "profit_surge", "green",
-                    "利润大幅增长", f"QoQ {np_qoq:.0%}"))
+                    "利润大幅增长", f"环比 {np_qoq:.0%}"))
             elif np_qoq < -0.3 and np_cur > 0:
                 alerts.append(QuarterlyAlert(q_label, "profit_drop", "red",
-                    "利润大幅下降", f"QoQ {np_qoq:.0%}"))
+                    "利润大幅下降", f"环比 {np_qoq:.0%}"))
 
         # ── 3. 毛利率 ──
         gm_cur = cur.get("gross_profit") / rev_cur if rev_cur and cur.get("gross_profit") else 0
@@ -72,6 +72,6 @@ def detect_quarterly_alerts(reports: list[dict], is_financial: bool = False) -> 
             ocf = cur.get("operating_cf") or 0
             if ocf < 0 and np_cur > 0:
                 alerts.append(QuarterlyAlert(q_label, "cash_warning", "amber",
-                    "经营现金流为负", f"净利润正但OCF负({ocf/1e8:.1f}亿)"))
+                    "经营现金流为负", f"净利润为正，经营现金流 {ocf/1e8:.1f} 亿"))
 
     return alerts

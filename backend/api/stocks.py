@@ -267,6 +267,15 @@ def search_stock_by_name(q: str = ""):
     return {"results": [dict(r) for r in rows], "count": len(rows)}
 
 
+@router.get("/stocks/by-code/{code}")
+def get_stock_by_code(code: str):
+    """6 位代码 → 内部 id。个股页打开时用,不用为一只股票拉全部清单。"""
+    rows = execute_sql("SELECT id, code, name FROM stocks WHERE code=? AND is_active=1", (code,))
+    if not rows:
+        raise HTTPException(status_code=404, detail="股票不存在")
+    return dict(rows[0])
+
+
 @router.get("/stocks/grouped/by-industry")
 def stocks_grouped_by_industry():
     """按行业分组"""
@@ -387,34 +396,15 @@ def get_stock_detail(stock_id: int):
         if g.get("profit_cagr_3y") is not None:
             result["profit_cagr_3y"] = round(g["profit_cagr_3y"] * 100, 1)
 
-    # 顶部卡片：优先最新单季同比（与季度表口径一致）
-    from services.data_processor import enrich_reports_with_yoy, select_quarterly_reports
-
-    all_reports = execute_sql(
-        """SELECT report_type, period_end_date,
-                  COALESCE(revenue, operating_revenue, 0) as revenue,
-                  COALESCE(net_profit_parent, net_profit, 0) as net_profit_parent
-           FROM financial_reports WHERE stock_id=?
-           ORDER BY period_end_date DESC LIMIT 16""",
-        (stock_id,),
-    )
-    if all_reports:
-        reports, quarterly, granularity = select_quarterly_reports(
-            [dict(r) for r in all_reports], periods=8
-        )
-        enrich_reports_with_yoy(reports)
-        latest = reports[-1] if reports else None
-        if latest:
-            result["growth_granularity"] = granularity
-            result["revenue_yoy"] = latest.get("revenue_yoy")
-            result["revenue_yoy_reliable"] = latest.get("revenue_yoy_reliable")
-            result["revenue_yoy_note"] = latest.get("revenue_yoy_note")
-            result["profit_yoy"] = latest.get("profit_yoy")
-            result["profit_yoy_raw"] = latest.get("profit_yoy_raw")
-            result["profit_yoy_reliable"] = latest.get("profit_yoy_reliable")
-            result["profit_yoy_note"] = latest.get("profit_yoy_note")
-            result["profit_yoy_change"] = latest.get("profit_yoy_change")
-            result["profit_yoy_period"] = latest.get("period_end_date")
+    # 最新一季的单季同比(和季度表同一个函数)
+    quarters = _load_single_quarters(stock_id)
+    if quarters:
+        latest = quarters[-1]
+        result["growth_granularity"] = "quarterly"
+        for f in ("revenue_yoy", "revenue_yoy_reliable", "revenue_yoy_note", "profit_yoy", "profit_yoy_raw",
+                  "profit_yoy_reliable", "profit_yoy_note", "profit_yoy_change"):
+            result[f] = latest.get(f)
+        result["profit_yoy_period"] = latest.get("period_end_date")
 
     return result
 
@@ -483,34 +473,31 @@ async def fetch_stock_data(stock_id: int):
     return {"ok": True, "status": "started", "stock_id": stock_id}
 
 
+def _load_single_quarters(stock_id: int) -> list[dict]:
+    """单季序列 + 同比(旧 → 新)。"""
+    from services.data_processor import enrich_single_quarters_with_yoy, single_quarter_series
+
+    rows = execute_sql(
+        """SELECT report_type, period_end_date, revenue, operating_revenue,
+                  net_profit, net_profit_parent, gross_profit, operating_cf
+           FROM financial_reports WHERE stock_id=? ORDER BY period_end_date DESC LIMIT 60""",
+        (stock_id,),
+    )
+    quarters = single_quarter_series([dict(r) for r in rows])
+    enrich_single_quarters_with_yoy(quarters)
+    return quarters
+
+
 @router.get("/stocks/{stock_id}/quarterly")
 def get_quarterly_financials(stock_id: int, periods: int = 8):
-    """季度财务趋势数据（优先季报，不足时回退近期非年报）"""
-    from services.data_processor import enrich_reports_with_yoy, select_quarterly_reports
-
-    all_reports = execute_sql(
-        """SELECT report_type, period_end_date,
-                  COALESCE(revenue, operating_revenue, 0) as revenue,
-                  COALESCE(net_profit_parent, net_profit, 0) as net_profit_parent,
-                  COALESCE(gross_profit, 0) as gross_profit,
-                  COALESCE(operating_cf, 0) as operating_cf
-           FROM financial_reports WHERE stock_id=?
-           ORDER BY period_end_date DESC LIMIT ?""",
-        (stock_id, max(periods + 8, 16)),
-    )
-    reports, quarterly, granularity = select_quarterly_reports(
-        [dict(r) for r in all_reports], periods=periods
-    )
-    enrich_reports_with_yoy(reports)
-
-    reports = reports[-periods:] if len(reports) > periods else reports
-
+    """最近几个季度的单季营收、利润和同比。"""
+    quarters = _load_single_quarters(stock_id)
     return {
         "stock_id": stock_id,
-        "quarters": reports,
-        "data_granularity": granularity,
-        "quarterly_count": len(quarterly),
-        "yoy_note": "利润/营收同比为单季同比；变动超过10倍时因基数过小不显示具体百分比，可查看原始值",
+        "quarters": quarters[-periods:] if periods > 0 else [],
+        "data_granularity": "quarterly",
+        "quarterly_count": len(quarters),
+        "yoy_note": "都是单季数，和去年同一季比；去年同季基数太小（差 10 倍以上）时不给百分比",
     }
 
 

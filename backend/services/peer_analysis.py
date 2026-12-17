@@ -3,10 +3,14 @@
 """
 from __future__ import annotations
 
+import math
 import statistics
 from typing import Any
 
 from api_utils import execute_sql
+
+MIN_PEERS = 5
+NEAREST_PEERS = 10
 
 
 def _percentile(value: float | None, series: list[float]) -> float | None:
@@ -83,20 +87,6 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
             """,
             (sid,),
         )
-        growth = execute_sql(
-            """
-            SELECT revenue, net_profit_parent, period_end_date
-            FROM financial_reports WHERE stock_id=?
-            ORDER BY period_end_date DESC LIMIT 2
-            """,
-            (sid,),
-        )
-        rev_yoy = None
-        if len(growth) >= 2 and growth[0].get("revenue") and growth[1].get("revenue"):
-            prev, cur = float(growth[1]["revenue"]), float(growth[0]["revenue"])
-            if prev:
-                rev_yoy = round((cur - prev) / abs(prev) * 100, 2)
-
         row: dict[str, Any] = {"stock_id": sid}
         if ind:
             row.update(ind[0])
@@ -106,22 +96,15 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
             row.update(scores[0])
         if v5:
             row["composite_v5"] = v5[0].get("composite_v5")
-        row["revenue_yoy"] = rev_yoy
         return row
 
     self_m = _load_metrics(stock_id)
     self_cap = self_m.get("market_cap")
-    peer_rows: list[dict] = []
+    all_peers: list[dict] = []
 
     for p in peers_raw:
         m = _load_metrics(p["id"])
-        cap = m.get("market_cap")
-        if self_cap and cap:
-            lo = float(self_cap) / (1 + market_cap_band)
-            hi = float(self_cap) * (1 + market_cap_band)
-            if not (lo <= float(cap) <= hi):
-                continue
-        peer_rows.append(
+        all_peers.append(
             {
                 "code": p["code"],
                 "name": p["name"],
@@ -129,6 +112,20 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
                 **m,
             }
         )
+
+    def _in_band(m: dict) -> bool:
+        cap = m.get("market_cap")
+        if not self_cap or not cap:
+            return True
+        return float(self_cap) / (1 + market_cap_band) <= float(cap) <= float(self_cap) * (1 + market_cap_band)
+
+    peer_rows = [m for m in all_peers if _in_band(m)]
+    basis = "band"
+    if len(peer_rows) < MIN_PEERS and self_cap:
+        # 市值相近的太少(如茅台一家都没有)就取市值最接近的几家;只和自己比会得出"100% 分位"
+        sized = [m for m in all_peers if m.get("market_cap")]
+        peer_rows = sorted(sized, key=lambda m: abs(math.log(float(m["market_cap"]) / float(self_cap))))[:NEAREST_PEERS]
+        basis = "nearest"
 
     self_row = {
         "code": s["code"],
@@ -155,7 +152,7 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
             if r.get(field) is not None
         ]
         percentiles[label] = _percentile(
-            float(self_m[field]) if self_m.get(field) is not None else None,
+            float(self_m[field]) if self_m.get(field) is not None and len(series) > MIN_PEERS else None,
             series,
         )
 
@@ -179,6 +176,7 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
         "industry_sw": s.get("industry_sw") or "",
         "peer_count": len(peer_rows),
         "market_cap_band": market_cap_band,
+        "peer_basis": basis,
         "self": self_row,
         "peers": peer_rows,
         "percentiles": percentiles,

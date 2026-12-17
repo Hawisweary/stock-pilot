@@ -4,95 +4,37 @@ import { useEffect, useState } from "react";
 
 interface ValData {
   available: boolean;
-  date?: string;
   industry?: string;
   industry_sample_n?: number;
-  val_score?: number;
   pe?: number;
   pb?: number;
   pe_cheap_pct?: number;
   pb_cheap_pct?: number;
-  live_pe?: number;
-  live_pb?: number;
-  live_market_cap?: number;
-  live_date?: string;
 }
 
-interface Props { stockId: number }
-
-function PercentileBar({ label, value, raw, unit }: {
-  label: string;
-  value: number | null | undefined;
-  raw: number | null | undefined;
-  unit: string;
-}) {
-  if (value == null) return null;
-  const pct = Math.max(0, Math.min(100, value));
-  // 颜色：pct高=便宜=绿；低=贵=红
-  const color = pct >= 60 ? "bg-green-500" : pct >= 35 ? "bg-amber-400" : "bg-red-500";
-
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="font-medium tabular-nums">
-          {raw != null ? `${raw.toFixed(1)}${unit}` : "—"}
-          <span className="text-muted-foreground ml-1.5">({pct.toFixed(0)}%便宜)</span>
-        </span>
-      </div>
-      <div className="relative h-1.5 rounded-full bg-muted overflow-hidden">
-        <div className={`absolute left-0 top-0 h-full rounded-full transition-all ${color}`}
-          style={{ width: `${pct}%` }} />
-        {/* 中位线 */}
-        <div className="absolute top-0 bottom-0 w-px bg-border/60" style={{ left: "50%" }} />
-      </div>
-    </div>
-  );
-}
-
-export function ValuationPercentileBar({ stockId }: Props) {
-  const [data, setData] = useState<ValData | null>(null);
-
+/** 估值在同行里的位置:越靠右越便宜,中线是同行中位 */
+export function ValuationPercentileBar({ stockId }: { stockId: number }) {
+  const [d, setD] = useState<ValData | null>(null);
   useEffect(() => {
     if (!stockId) return;
-    fetch(`/api/v5/valuation-percentile/${stockId}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => setData(d))
-      .catch(() => {});
+    fetch(`/api/v5/valuation-percentile/${stockId}`).then((r) => (r.ok ? r.json() : null)).then(setD).catch(() => {});
   }, [stockId]);
-
-  if (!data || !data.available) return null;
-
-  const hasLive = data.live_pe != null || data.live_pb != null;
-  const liveDate = data.live_date ?? "";
-  const scoreDate = data.date ?? "";
-  const isStale = hasLive && liveDate !== scoreDate;
-
+  if (!d?.available) return null;
+  const rows = [["市盈率", d.pe_cheap_pct, d.pe], ["市净率", d.pb_cheap_pct, d.pb]].filter((r) => r[1] != null) as [string, number, number | undefined][];
+  if (!rows.length) return null;
   return (
-    <div className="rounded-lg border bg-card px-3 py-2.5 space-y-2.5">
-      <div className="flex items-center justify-between">
-        <p className="text-xs font-medium">估值百分位</p>
-        <span className="text-xs text-muted-foreground">
-          {data.industry ?? "全市场"}
-          {data.industry_sample_n ? ` · ${data.industry_sample_n}只` : ""}
-        </span>
-      </div>
-      <PercentileBar label="市盈率 PE-TTM" value={data.pe_cheap_pct} raw={data.pe} unit="x" />
-      <PercentileBar label="市净率 PB" value={data.pb_cheap_pct} raw={data.pb} unit="x" />
-      {hasLive && isStale && (
-        <div className="flex gap-3 pt-1 border-t border-border/50 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">今日实时</span>
-          {data.live_pe != null && <span>PE {data.live_pe.toFixed(1)}x</span>}
-          {data.live_pb != null && <span>PB {data.live_pb.toFixed(2)}x</span>}
-          {data.live_market_cap != null && (
-            <span>{(data.live_market_cap / 1e8).toFixed(0)}亿</span>
-          )}
+    <div className="mt-3 border-t border-[var(--hair)] pt-3">
+      <div className="mb-1 text-[13px]">和{d.industry ?? "全市场"}{d.industry_sample_n ? ` ${d.industry_sample_n} 只` : ""}比，估值贵不贵</div>
+      {rows.map(([name, pct]) => (
+        <div key={name} className="flex items-center gap-2 py-1 text-[13px]">
+          <span className="w-12 shrink-0 text-muted-foreground">{name}</span>
+          <span className="relative h-1.5 flex-1 rounded-full bg-[var(--hair)]">
+            <i className="absolute inset-y-[-2px] left-1/2 w-px bg-border" />
+            <i className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--background)] bg-primary" style={{ left: `${Math.max(2, Math.min(98, pct))}%` }} />
+          </span>
+          <span className="w-24 shrink-0 text-right text-xs">比 <span className="num">{pct.toFixed(0)}%</span> 便宜</span>
         </div>
-      )}
-      <p className="text-[10px] text-muted-foreground">
-        百分位越高 = 相对同行业越便宜；中线 = 行业中位数
-        {scoreDate && <span> · 评分日期 {scoreDate}</span>}
-      </p>
+      ))}
     </div>
   );
 }

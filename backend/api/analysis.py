@@ -10,11 +10,8 @@ router = APIRouter(prefix="/api/analysis", tags=["analysis"])
 def get_quarterly_alerts(stock_id: int):
     """季度异动告警"""
     reports = execute_sql(
-        """SELECT period_end_date, report_type,
-                  COALESCE(revenue, operating_revenue, 0) as revenue,
-                  COALESCE(net_profit_parent, net_profit, 0) as net_profit_parent,
-                  COALESCE(gross_profit, 0) as gross_profit,
-                  COALESCE(operating_cf, 0) as operating_cf
+        """SELECT period_end_date, report_type, revenue, operating_revenue,
+                  net_profit, net_profit_parent, gross_profit, operating_cf
            FROM financial_reports WHERE stock_id=?
            ORDER BY period_end_date ASC""",
         (stock_id,)
@@ -22,13 +19,14 @@ def get_quarterly_alerts(stock_id: int):
     if not reports:
         return {"alerts": [], "message": "无财报数据"}
 
+    from services.data_processor import single_quarter_series
     from services.quarterly_alerts import detect_quarterly_alerts
     stock = execute_sql("SELECT industry, industry_sw FROM stocks WHERE id=?", (stock_id,))
     is_fin = False
     if stock:
         inds = [stock[0].get("industry",""), stock[0].get("industry_sw","")]
         is_fin = any("银行" in i or "保险" in i or "证券" in i or "financial" in i.lower() for i in inds if i)
-    alerts = detect_quarterly_alerts(reports, is_financial=is_fin)
+    alerts = detect_quarterly_alerts(single_quarter_series([dict(r) for r in reports]), is_financial=is_fin)
     return {"alerts": [a.__dict__ for a in alerts], "total": len(alerts)}
 
 
