@@ -102,15 +102,15 @@ export function IntradayChart({ bars, prevClose, tradeDate, height = 220 }: Prop
       height,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
-        textColor: "#6b7280",
+        textColor: "#8a92a3",
       },
-      grid: { vertLines: { color: "#f3f4f6" }, horzLines: { color: "#f3f4f6" } },
+      grid: { vertLines: { color: "rgba(128,138,160,0.14)" }, horzLines: { color: "rgba(128,138,160,0.14)" } },
       leftPriceScale: {
         visible: pctPoints.length > 0,
-        borderColor: "#e5e7eb",
+        borderColor: "rgba(128,138,160,0.28)",
       },
-      rightPriceScale: { borderColor: "#e5e7eb" },
-      timeScale: { borderColor: "#e5e7eb", timeVisible: true, secondsVisible: false },
+      rightPriceScale: { borderColor: "rgba(128,138,160,0.28)" },
+      timeScale: { borderColor: "rgba(128,138,160,0.28)", timeVisible: true, secondsVisible: false },
       localization: minuteChartLocalization(false),
       crosshair: { mode: 0 },
     });

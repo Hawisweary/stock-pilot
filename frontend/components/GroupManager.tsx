@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Pencil, Trash2, Plus, X, GripVertical, UserPlus } from "lucide-react";
+import Link from "next/link";
+import { X } from "lucide-react";
+import { Panel } from "@/components/PageShell";
 import { useToast } from "@/lib/useToast";
 
 interface Group {
@@ -81,82 +83,73 @@ export function GroupManager({ onSelectGroup }: { onSelectGroup?: (g: Group) => 
     } catch { toast.error("加入分组失败"); }
   };
 
-  const getScoreColor = (s: number) => s >= 70 ? "text-green-600" : s >= 40 ? "text-yellow-600" : "text-red-600";
+  const scoreOf = (x: Group["stocks"][number]) => x.score ?? x.composite_v5 ?? null;
+  const btn = "rounded-lg px-2 py-1 text-[13px] text-muted-foreground hover:bg-[var(--glass-sel)] hover:text-foreground";
 
   return (
-    <div className="space-y-4">
-      {/* 创建分组 */}
-      <div className="flex gap-2">
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="新分组名称..." className="flex-1 px-3 py-1.5 border rounded-md text-sm" onKeyDown={(e) => e.key === "Enter" && create()} />
-        <button onClick={create} disabled={!newName.trim()} className="px-3 py-1.5 bg-primary text-primary-foreground rounded-md text-sm hover:bg-primary/90 disabled:opacity-50"><Plus className="h-4 w-4" /></button>
-      </div>
+    <div>
+      <form onSubmit={(e) => { e.preventDefault(); create(); }} className="mb-3 flex gap-2">
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="新分组的名字" aria-label="新分组的名字" className="afr-glass h-10 w-full rounded-full px-4 text-sm outline-none sm:w-72" />
+        <button type="submit" disabled={!newName.trim()} className="h-10 shrink-0 rounded-lg border border-border px-4 text-sm hover:bg-[var(--glass-sel)] disabled:opacity-40">新建分组</button>
+      </form>
 
-      {loading ? <div className="animate-pulse h-20 bg-muted rounded" /> : groups.length === 0 ? <p className="text-sm text-muted-foreground text-center py-4">暂无分组，上方创建</p> : (
-        <div className="space-y-3">
-          {groups.map((g) => (
-            <div key={g.id} className="border rounded-lg">
-              {/* 分组头 */}
-              <div className="px-3 py-2 bg-muted/30 rounded-t-lg flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <GripVertical className="h-3.5 w-3.5 text-muted-foreground" />
-                  {editing?.id === g.id ? (
-                    <div className="flex gap-1">
-                      <input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} className="px-2 py-0.5 border rounded text-sm w-32" />
-                      <input value={editing.description || ""} onChange={(e) => setEditing({ ...editing, description: e.target.value })} placeholder="备注" className="px-2 py-0.5 border rounded text-sm w-24" />
-                      <button onClick={saveEdit} className="px-2 py-0.5 bg-primary text-primary-foreground rounded text-xs">保存</button>
-                      <button onClick={() => setEditing(null)} className="px-2 py-0.5 border rounded text-xs"><X className="h-3 w-3" /></button>
-                    </div>
-                  ) : (
-                    <span className="font-semibold text-sm cursor-pointer hover:underline" onClick={() => onSelectGroup?.(g)}>{g.name} ({g.stock_count})</span>
-                  )}
-                  {g.description && !editing && <span className="text-xs text-muted-foreground">— {g.description}</span>}
-                </div>
-                <div className="flex gap-1">
-                  <button onClick={() => { setAddingToGroup(g.id); setSearch(""); }} className="p-1 hover:bg-blue-50 rounded" title="加入股票"><UserPlus className="h-3 w-3 text-blue-500" /></button>
-                  <button onClick={() => setEditing({ ...g })} className="p-1 hover:bg-muted rounded"><Pencil className="h-3 w-3" /></button>
-                  <button onClick={() => del(g.id)} className="p-1 hover:bg-red-100 rounded"><Trash2 className="h-3 w-3 text-red-500" /></button>
-                </div>
+      {loading ? <div className="afr-glass h-40 animate-pulse rounded-panel" aria-label="加载中" /> : groups.length === 0 ? (
+        <Panel><p className="py-6 text-center text-sm text-muted-foreground">还没有分组。在上面起个名字新建一个，把想一起看的股票放进去。</p></Panel>
+      ) : groups.map((g) => {
+        const scores = g.stocks.map(scoreOf).filter((v): v is number => v != null);
+        const members = [...g.stocks].sort((x, y) => (scoreOf(y) ?? -1) - (scoreOf(x) ?? -1));
+        return (
+          <Panel
+            key={g.id}
+            title={`${g.name}，${g.stock_count} 只`}
+            source={[g.description, scores.length > 0 && `平均 ${(scores.reduce((m, v) => m + v, 0) / scores.length).toFixed(1)} 分`].filter(Boolean).join(" · ")}
+            actions={
+              <span className="flex gap-0.5">
+                {g.stocks.length > 1 && <button onClick={() => onSelectGroup?.(g)} className={btn}>放一起比</button>}
+                <button onClick={() => { setAddingToGroup(addingToGroup === g.id ? null : g.id); setSearch(""); }} className={btn}>加股票</button>
+                <button onClick={() => setEditing({ ...g })} className={btn}>改名</button>
+                <button onClick={() => del(g.id)} className={`${btn} hover:!text-destructive`}>删除</button>
+              </span>
+            }
+          >
+            {editing?.id === g.id && (
+              <div className="mb-3 flex flex-wrap gap-2 text-sm">
+                <input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} aria-label="分组名" className="w-40 rounded-lg border border-border bg-transparent px-3 py-1" />
+                <input value={editing.description || ""} onChange={(e) => setEditing({ ...editing, description: e.target.value })} placeholder="备注" className="w-56 rounded-lg border border-border bg-transparent px-3 py-1" />
+                <button onClick={saveEdit} className="rounded-lg bg-primary px-3 py-1 text-primary-foreground">保存</button>
+                <button onClick={() => setEditing(null)} className={btn}>取消</button>
               </div>
-              {/* 加入股票面板 */}
-              {addingToGroup === g.id && (
-                <div className="px-3 py-2 border-t bg-blue-50/50">
-                  <div className="flex items-center gap-2 mb-2">
-                    <input value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索代码或名称..." className="flex-1 px-2 py-1 border rounded text-xs" />
-                    <button onClick={() => setAddingToGroup(null)} className="text-xs text-muted-foreground hover:text-foreground">关闭</button>
-                  </div>
-                  <div className="max-h-32 overflow-y-auto space-y-0.5">
-                    {allStocks
-                      .filter(s => !g.stocks.some(gs => gs.id === s.id) && (!search || s.code.includes(search) || s.name.includes(search)))
-                      .slice(0, 20)
-                      .map(s => (
-                        <div key={s.id} className="flex items-center justify-between py-0.5 px-1 rounded hover:bg-blue-100 text-xs cursor-pointer"
-                             onClick={() => addStock(g.id, s.id, s.name)}>
-                          <span><span className="font-mono">{s.code}</span> <span className="text-muted-foreground">{s.name}</span></span>
-                          <Plus className="h-3 w-3 text-blue-500" />
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              )}
-              {/* 成员 */}
-              {g.stocks.length > 0 && (
-                <div className="px-3 py-1.5 divide-y">
-                  {g.stocks.map((s) => (
-                    <div key={s.id} className="py-1.5 flex items-center justify-between text-sm">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{s.name}</span>
-                        <span className="text-muted-foreground font-mono text-xs">{s.code}</span>
-                        {(s.score ?? s.composite_v5) != null && <span className={`font-bold text-xs ${getScoreColor(s.score ?? s.composite_v5 ?? 0)}`}>{(s.score ?? s.composite_v5)!.toFixed(1)}</span>}
-                      </div>
-                      <button onClick={() => removeStock(g.id, s.id)} className="p-0.5 hover:bg-red-50 rounded"><X className="h-3 w-3 text-muted-foreground hover:text-red-500" /></button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+            )}
+            {addingToGroup === g.id && (
+              <div className="mb-3 max-w-md">
+                <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="输代码或名称" className="w-full rounded-lg border border-border bg-transparent px-3 py-1.5 text-sm" />
+                {search.trim() && (
+                  <ul className="mt-1 max-h-48 overflow-y-auto">
+                    {allStocks.filter((s) => !g.stocks.some((x) => x.id === s.id) && (s.code.includes(search.trim()) || s.name.includes(search.trim()))).slice(0, 20).map((s) => (
+                      <li key={s.id}><button onClick={() => addStock(g.id, s.id, s.name)} className="flex w-full justify-between rounded-lg px-3 py-1 text-[13px] hover:bg-[var(--glass-sel)]"><span>{s.name} <span className="num text-xs text-muted-foreground">{s.code}</span></span><span className="text-primary">加入</span></button></li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {members.length > 0 && (
+              <ul className="grid gap-x-8 sm:grid-cols-2 xl:grid-cols-3">
+                {members.map((s) => {
+                  const v = scoreOf(s);
+                  return (
+                    <li key={s.id} className="group flex items-center gap-2 border-b border-[var(--hair)] py-1.5 text-[13px]">
+                      <span className="min-w-0 flex-1 truncate"><Link href={`/stocks/${s.code}`} className="hover:text-primary hover:underline">{s.name}</Link> <span className="num text-xs text-muted-foreground">{s.code}</span></span>
+                      <span className="h-1.5 w-12 overflow-hidden rounded-full bg-[var(--hair)]"><i className="block h-full rounded-full bg-primary" style={{ width: `${v ?? 0}%` }} /></span>
+                      <span className="num w-9 text-right">{v != null ? v.toFixed(1) : "—"}</span>
+                      <button onClick={() => removeStock(g.id, s.id)} aria-label={`把 ${s.name} 移出分组`} className="rounded-lg p-1 text-muted-foreground hover:bg-[var(--hair)] hover:text-destructive"><X className="h-3.5 w-3.5" /></button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Panel>
+        );
+      })}
     </div>
   );
 }

@@ -234,12 +234,12 @@ function useCombinedChart(
       autoSize: true,  // 用 ResizeObserver 自适应容器宽,规避挂载时容器宽为0的竞态
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
-        textColor: "#6b7280",
+        textColor: "#8a92a3",
       },
-      grid: { vertLines: { color: "#f3f4f6" }, horzLines: { color: "#f3f4f6" } },
-      rightPriceScale: { borderColor: "#e5e7eb" },
+      grid: { vertLines: { color: "rgba(128,138,160,0.14)" }, horzLines: { color: "rgba(128,138,160,0.14)" } },
+      rightPriceScale: { borderColor: "rgba(128,138,160,0.28)" },
       timeScale: {
-        borderColor: "#e5e7eb",
+        borderColor: "rgba(128,138,160,0.28)",
         timeVisible: !showIndicator || !!minuteBars,
         secondsVisible: false,
       },

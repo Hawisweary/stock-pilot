@@ -1,9 +1,9 @@
 "use client";
 
-import { PageHeader } from "@/components/PageShell";
+import { PageHeader, SegTabs } from "@/components/PageShell";
 import { useEffect, useState, useRef, useCallback, Suspense } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { StockTable } from "@/components/StockTable";
+import { StockList, type Band, type Quote } from "@/components/StockList";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,18 +13,14 @@ import {
 import { api, pollOnboardUntilDone, pollSingleFetchUntilDone, afterFetchWaitForScore, scoreStockUntilDone, V5_RECALC_EVENT, loadStocksWithV5, getV5RecalcTimestamp } from "@/lib/api"
 import { useToast } from "@/lib/useToast"
 
-import { Plus, Search, Pencil, LayoutGrid, List, Trash2, RotateCw, Filter, X, BarChart3, Upload } from "lucide-react";
+import { Plus, Search, Upload } from "lucide-react";
 import { GroupManager } from "@/components/GroupManager";
 import { GroupCompareTable } from "@/components/GroupCompareTable";
 import { CsvImportDialog } from "@/components/CsvImportDialog";
 
-const FILTER_PRESETS = [
-  { label: "高分", desc: "综合分≥60", filter: (r: any) => ((r.score ?? r.composite_v5) || 0) >= 60 },
-  { label: "中高分", desc: "综合分 40–60", filter: (r: any) => ((r.score ?? r.composite_v5) || 0) >= 40 && ((r.score ?? r.composite_v5) || 0) < 60 },
-  { label: "低分", desc: "综合分<40", filter: (r: any) => ((r.score ?? r.composite_v5) || 0) < 40 && (r.score ?? r.composite_v5) != null },
-  { label: "需回避", desc: "否决", filter: (r: any) => r.veto_status === "exclude" },
-  { label: "全部", desc: "", filter: () => true },
-];
+// 网址里的 ?filter= 沿用旧名字,以前存的链接还能用
+const BAND_URL: Record<Band, string> = { all: "全部", high: "高分", mid: "中高分", low: "低分", veto: "需回避" };
+const bandOf = (v: string | null): Band => (Object.keys(BAND_URL) as Band[]).find((b) => BAND_URL[b] === v) ?? "all";
 
 export default function StocksPageWrapper() {
   return (
@@ -47,7 +43,7 @@ function StocksPage() {
   const [batchCodes, setBatchCodes] = useState("");
   const [batchResults, setBatchResults] = useState<any[]>([]);
   const [batchAdding, setBatchAdding] = useState(false);
-  const [activeFilter, setActiveFilter] = useState(() => searchParams.get("filter") ?? "全部");
+  const [band, setBand] = useState<Band>(() => bandOf(searchParams.get("filter")));
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [viewMode, setViewMode] = useState<"list" | "grouped">(() =>
     searchParams.get("view") === "grouped" ? "grouped" : "list"
@@ -63,8 +59,7 @@ function StocksPage() {
   const [editIndustries, setEditIndustries] = useState<string[]>([]);
   const [stockGroups, setStockGroups] = useState<any[]>([]);
   const [v5CalcDate, setV5CalcDate] = useState<string | null>(null);
-  const [quotes, setQuotes] = useState<Map<string, { price: number; change_pct: number }>>(new Map());
-  const [percentileMap, setPercentileMap] = useState<Map<number, number>>(new Map());
+  const [quotes, setQuotes] = useState<Map<string, Quote>>(new Map());
   const pathname = usePathname();
   const lastV5TsRef = useRef(0);
 
@@ -73,9 +68,9 @@ function StocksPage() {
     const fetchQuotes = () => {
       fetch("/api/realtime/quotes")
         .then(r => r.ok ? r.json() : [])
-        .then((data: { code: string; price: number; change_pct: number }[]) => {
-          const map = new Map<string, { price: number; change_pct: number }>();
-          for (const q of data) map.set(q.code, { price: q.price, change_pct: q.change_pct });
+        .then((data: (Quote & { code: string })[]) => {
+          const map = new Map<string, Quote>();
+          for (const q of data) map.set(q.code, q);
           setQuotes(map);
         })
         .catch(() => {});
@@ -160,13 +155,6 @@ function StocksPage() {
   useEffect(() => {
     loadData();
     loadGroups();
-    api.scorePercentileRanks().then((res) => {
-      const m = new Map<number, number>();
-      for (const [sid, info] of Object.entries(res.ranks)) {
-        m.set(Number(sid), info.percentile);
-      }
-      setPercentileMap(m);
-    }).catch(() => {});
   }, [loadData, pathname]);
 
   useEffect(() => {
@@ -213,8 +201,9 @@ function StocksPage() {
     return () => addPollAbortRef.current?.abort();
   }, []);
 
-  const handleAddByCode = async () => {
-    if (!newCode.trim()) return;
+  const handleAddByCode = async (codeArg?: string) => {
+    const code = (codeArg ?? newCode).trim();
+    if (!code) return;
     addPollAbortRef.current?.abort();
     const ac = new AbortController();
     addPollAbortRef.current = ac;
@@ -222,9 +211,9 @@ function StocksPage() {
     setAdding(true);
     setAddingMsg("正在添加...");
     try {
-      const result = await api.addStock(newCode.trim());
+      const result = await api.addStock(code);
       const stockId = result.id;
-      const stockName = result?.name || newCode.trim();
+      const stockName = result?.name || code;
 
       if (result.fetch_status === "started" && stockId) {
         setAddingMsg(`${stockName} 已添加，抓取数据中…`);
@@ -270,12 +259,12 @@ function StocksPage() {
 
   const handleAddByName = async (code: string) => {
     setNewCode(code);
-    handleAddByCode();
+    await handleAddByCode(code);
   };
 
   const runOnboard = async (codes: string[]) => {
     setBatchOnboardJobId(null);
-    setOnboardProgress("Onboard 启动中…");
+    setOnboardProgress("开始抓取数据…");
     try {
       const queued = await api.onboardStocks({ codes, auto_score: true });
       setBatchOnboardJobId(queued.job_id);
@@ -289,12 +278,12 @@ function StocksPage() {
         await afterFetchWaitForScore(0, scoreInfo.batch_fill_job_id, setOnboardProgress);
       }
       const prog = job.result?.progress as { message?: string } | undefined;
-      toast.success(prog?.message || "Onboard 完成");
+      toast.success(prog?.message || "抓取和评分完成");
       setOnboardHint(null);
       await loadData();
       await loadGroups();
     } catch (e: unknown) {
-      toast.error("Onboard 失败: " + (e instanceof Error ? e.message : String(e)));
+      toast.error("抓取失败: " + (e instanceof Error ? e.message : String(e)));
     } finally {
       setBatchOnboardJobId(null);
       setOnboardProgress("");
@@ -316,7 +305,7 @@ function StocksPage() {
       setBatchResults(data.results || []);
 
       if (data.onboard_job_id) {
-        setOnboardProgress("自动 Onboard 中…");
+        setOnboardProgress("正在抓取数据…");
         const job = await pollOnboardUntilDone(
           data.onboard_job_id,
           setOnboardProgress,
@@ -327,12 +316,12 @@ function StocksPage() {
           await afterFetchWaitForScore(0, scoreInfo.batch_fill_job_id, setOnboardProgress);
         }
         const prog = job.result?.progress as { message?: string } | undefined;
-        toast.success(prog?.message || `已 onboard ${codes.length} 只股票`);
+        toast.success(prog?.message || `${codes.length} 只股票抓取完成`);
         await loadData();
         await loadGroups();
       } else if (data.onboard_hint && (data.stock_ids?.length ?? 0) > 0) {
         setOnboardHint({ stockIds: data.stock_ids, codes });
-        toast.info(`已入库 ${data.stock_ids.length} 只，超过 5 只需确认后 Onboard`);
+        toast.info(`已入库 ${data.stock_ids.length} 只，超过 5 只，请确认后再抓取数据`);
         await loadData();
         await loadGroups();
       } else if (data.results?.some((r: { status?: string }) => r.status === "added" || r.status === "reactivated")) {
@@ -386,134 +375,17 @@ function StocksPage() {
     } catch (e: any) { toast.error("保存失败"); }
   };
 
-  const columns = [
-    { key: "code", header: "代码", sortable: true },
-    { key: "name", header: "名称", sortable: true },
-    { key: "realtime_price", header: "现价", render: (row: any) => {
-      const q = quotes.get(row.code);
-      if (!q || !q.price) return <span className="text-muted-foreground text-xs">—</span>;
-      const isUp = q.change_pct > 0;
-      const isDown = q.change_pct < 0;
-      return (
-        <div>
-          <div className={`font-mono tabular-nums text-xs font-bold ${isUp ? "text-up" : isDown ? "text-down" : ""}`}>
-            {q.price.toFixed(2)}
-          </div>
-          <div className={`text-[10px] font-mono tabular-nums ${isUp ? "text-up" : isDown ? "text-down" : "text-muted-foreground"}`}>
-            {isUp ? "+" : ""}{q.change_pct.toFixed(2)}%
-          </div>
-        </div>
-      );
-    }},
-    { key: "industry_list", header: "行业", render: (row: any) => {
-      const l1 = row.industry_sw || row.industry;
-      const l2 = row.industry_sw2 && row.industry_sw2 !== l1 ? row.industry_sw2 : null;
-      const l3 = row.industry_sw3 && row.industry_sw3 !== l2 && row.industry_sw3 !== l1 ? row.industry_sw3 : null;
-      const tags: string[] = row.industry_list && row.industry_list.length > 0
-        ? row.industry_list
-        : l1 ? [l1] : [];
-      return (
-        <div className="flex flex-wrap items-center gap-0.5">
-          {tags.map((ind: string, i: number) => (
-            <span key={i} className="px-1.5 py-0.5 bg-muted text-foreground/80 rounded text-xs">{ind}</span>
-          ))}
-          {l2 && (
-            <span className="px-1.5 py-0.5 bg-muted/60 text-muted-foreground rounded text-xs">{l2}</span>
-          )}
-          {l3 && (
-            <span className="px-1.5 py-0.5 bg-muted/40 text-muted-foreground/80 rounded text-[11px]">{l3}</span>
-          )}
-        </div>
-      );
-    }},
-    { key: "concepts", header: "概念", render: (row: any) => {
-      const concepts: string[] = row.concepts || [];
-      if (concepts.length === 0) return <span className="text-xs text-muted-foreground">—</span>;
-      const shown = concepts.slice(0, 3);
-      return (
-        <div className="flex flex-wrap items-center gap-0.5" title={concepts.join("、")}>
-          {shown.map((c, i) => (
-            <span key={i} className="px-1.5 py-0.5 bg-primary/10 text-primary rounded text-xs">{c}</span>
-          ))}
-          {concepts.length > shown.length && (
-            <span className="text-[10px] text-muted-foreground">+{concepts.length - shown.length}</span>
-          )}
-        </div>
-      );
-    }},
-    { key: "score", header: "综合分", sortable: true, render: (row: any) => {
-      const v = row.score ?? row.composite_v5;
-      const bg = v == null ? "text-muted-foreground" : v >= 70 ? "bg-primary/15 text-primary" : v >= 40 ? "bg-muted text-foreground" : "bg-muted/50 text-muted-foreground";
-      const pct = v != null ? percentileMap.get(row.id) : undefined;
-      return (
-        <div className="flex flex-col items-start gap-0.5">
-          <span className={`font-bold font-mono px-1.5 py-0.5 rounded text-xs tabular-nums ${bg}`}>
-            {v != null ? Number(v).toFixed(1) : "—"}
-          </span>
-          {pct != null && (
-            <span className="text-[10px] text-muted-foreground leading-none px-0.5">
-              前 {(100 - pct).toFixed(0)}%
-            </span>
-          )}
-        </div>
-      );
-    }},
-    { key: "veto_status", header: "状态", sortable: true, render: (row: any) => (
-      row.veto_status === "exclude" ? (
-        <span className="text-xs font-medium text-up">回避</span>
-      ) : row.veto_status === "reduce" ? (
-        <span className="text-xs text-amber-600 dark:text-amber-500">减仓</span>
-      ) : (
-        <span className="text-xs text-muted-foreground">正常</span>
-      )
-    )},
-    { key: "actions", header: "", render: (row: any) => (
-      <div className="flex items-center gap-1">
-        <button
-          onClick={(e) => { e.stopPropagation(); handleScoreStock(row); }}
-          disabled={scoringId === row.id}
-          className="p-1 hover:bg-primary/10 rounded disabled:opacity-40"
-          title="V5 评分"
-        >
-          <BarChart3 className={`h-3.5 w-3.5 text-primary/70 hover:text-primary ${scoringId === row.id ? "animate-pulse" : ""}`} />
-        </button>
-        <button onClick={(e) => { e.stopPropagation(); fetchStockData(row); }} className="p-1 hover:bg-muted rounded" title="抓取数据">
-          <RotateCw className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
-        </button>
-        <button onClick={(e) => { e.stopPropagation(); openEdit(row); }} className="p-1 hover:bg-muted rounded">
-          <Pencil className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
-        </button>
-        <button onClick={(e) => { e.stopPropagation(); handleDelete(row); }} className="p-1 hover:bg-muted rounded">
-          <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
-        </button>
-      </div>
-    )},
-  ];
+  const high = stocks.filter((r) => (r.composite_v5 ?? -1) >= 60).length;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <PageHeader className="!mb-0 min-w-0 flex-1" asof={v5CalcDate ?? undefined} asofLabel="V5 评分日" />
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => loadData()}
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-          >
-            <RotateCw className="h-4 w-4" /> 刷新分数
-          </button>
-          <button
-            onClick={() => {
-              const next = viewMode === "list" ? "grouped" : "list";
-              setViewMode(next);
-              syncUrl(activeFilter, next);
-            }}
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-          >
-            {viewMode === "list" ? <><LayoutGrid className="h-4 w-4" /> 分组</> : <><List className="h-4 w-4" /> 列表</>}
-          </button>
+    <div>
+      <PageHeader
+        title={loading || !stocks.length ? undefined : `${stocks.length.toLocaleString()} 只股票里，${high} 只评分到 60 分`}
+        question={`点名字看一只股票的走势、财报和评分。${v5CalcDate ? `评分算到 ${v5CalcDate}，价格是实时的。` : ""}`}
+        actions={<>
+          <SegTabs className="!mb-0" tabs={[{ id: "list", label: "全部股票" }, { id: "grouped", label: "我的分组" }]} value={viewMode} onChange={(v) => { setViewMode(v); syncUrl(BAND_URL[band], v); }} />
           <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-            <DialogTrigger className="inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-sm font-medium hover:bg-primary/90">
+            <DialogTrigger className="inline-flex h-10 items-center gap-1 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90">
               <Plus className="h-4 w-4" /> 添加股票
             </DialogTrigger>
             <DialogContent className="max-w-lg">
@@ -526,7 +398,7 @@ function StocksPage() {
               <div className="flex gap-2">
                 <Input placeholder="代码（如 600519）" value={newCode} onChange={(e) => setNewCode(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleAddByCode()} className="flex-1" />
-                <button onClick={handleAddByCode} disabled={adding || !newCode.trim()}
+                <button onClick={() => handleAddByCode()} disabled={adding || !newCode.trim()}
                   className="px-3 py-1.5 bg-primary text-primary-foreground rounded-md text-sm hover:bg-primary/90 disabled:opacity-50">
                   {adding ? "..." : "添加"}
                 </button>
@@ -586,7 +458,7 @@ function StocksPage() {
                   )}
                 </div>
                 {onboardHint && (
-                  <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
                     <p className="mb-2">已入库 {onboardHint.stockIds.length} 只，需确认后开始抓取与评分。</p>
                     <button
                       type="button"
@@ -594,7 +466,7 @@ function StocksPage() {
                       onClick={() => runOnboard(onboardHint.codes)}
                       className="px-3 py-1.5 bg-amber-600 text-white rounded-md text-sm hover:bg-amber-700 disabled:opacity-50"
                     >
-                      {batchOnboardJobId ? "Onboard 中…" : "确认 Onboard"}
+                      {batchOnboardJobId ? "抓取中…" : "开始抓取和评分"}
                     </button>
                   </div>
                 )}
@@ -622,29 +494,25 @@ function StocksPage() {
               )}
             </DialogContent>
           </Dialog>
-        </div>
-      </div>
+        </>}
+      />
 
       {loading ? (
-        <div className="animate-pulse space-y-4">
-          <div className="h-10 bg-muted rounded w-48" />
-          <div className="h-64 bg-muted rounded" />
-        </div>
+        <div className="afr-glass h-[480px] animate-pulse rounded-panel" aria-label="加载中" />
       ) : viewMode === "list" ? (
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-1.5">
-            {FILTER_PRESETS.map(p => (
-              <button key={p.label} onClick={() => { setActiveFilter(p.label); syncUrl(p.label, viewMode); }}
-                className={`text-xs px-2.5 py-1 rounded-md border transition-colors
-                  ${activeFilter === p.label ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-accent"}`}>
-                <Filter className="inline h-3 w-3 mr-0.5" />
-                {p.label}{p.desc ? ` (${p.desc})` : ""}
-              </button>
-            ))}
-          </div>
-          <StockTable columns={columns} data={stocks.filter(FILTER_PRESETS.find(p=>p.label===activeFilter)?.filter||(()=>true))} searchKeys={["code", "name"]}
-          onRowClick={(row: any) => router.push(`/stocks/${row.id}`)} />
-        </div>
+        <StockList
+          rows={stocks}
+          quotes={quotes}
+          band={band}
+          onBand={(b) => { setBand(b); syncUrl(BAND_URL[b], viewMode); }}
+          busyId={scoringId}
+          actions={[
+            { label: "重新评分", run: handleScoreStock },
+            { label: "更新数据", run: fetchStockData },
+            { label: "修改信息", run: openEdit },
+            { label: "从列表移除", danger: true, run: handleDelete },
+          ]}
+        />
       ) : (
         /* 自定义分组视图 */
         <GroupManager onSelectGroup={(g) => {

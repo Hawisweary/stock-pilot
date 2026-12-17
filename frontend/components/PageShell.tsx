@@ -18,14 +18,14 @@ export function PageHeader({ title, question, asof, asofLabel = "数据截至", 
   const nav = findNav(usePathname());
   return (
     <header className={`mb-4 flex flex-wrap items-end gap-x-6 gap-y-2 ${className}`}>
-      <div className="min-w-0 flex-1">
+      <div className="w-full min-w-0 sm:w-auto sm:flex-1">
         <h1 className="text-[25px] font-semibold leading-snug tracking-[-0.01em] text-balance">{title ?? nav?.page.label}</h1>
         <p className="mt-0.5 max-w-[72ch] text-sm text-muted-foreground">
           {question ?? nav?.page.question}
           {asof && <span className="whitespace-nowrap"> {asofLabel} {asof}</span>}
         </p>
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 sm:shrink-0">{actions}</div>}
     </header>
   );
 }
