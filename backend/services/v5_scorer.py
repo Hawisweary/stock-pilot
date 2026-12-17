@@ -265,6 +265,17 @@ def _latest_dimension_pct(
     return float(row[0])
 
 
+def _valuation_pct(conn: sqlite3.Connection, stock_id: int, as_of: str | None) -> float | None:
+    """估值引擎 ≤ 评分日的最新一行(不传评分日取最新)。"""
+    if not _table_exists(conn, "valuation_scores"):
+        return None
+    row = conn.execute(
+        "SELECT composite_score FROM valuation_scores WHERE stock_id=? AND date<=? ORDER BY date DESC LIMIT 1",
+        (stock_id, as_of or "9999"),
+    ).fetchone()
+    return float(row[0]) if row and row[0] is not None else None
+
+
 def _resolve_technical_tier(
     conn: sqlite3.Connection,
     stock_id: int,
@@ -779,17 +790,18 @@ def compute_stock_v5_tiers(
                WHERE stock_id=? ORDER BY calc_date DESC LIMIT 1""",
             (stock_id,),
         ).fetchone()
-        if cs and cs["val_score"] is not None:
-            val_tier: int | None = pct_to_tier(float(cs["val_score"]))
+        # 估值档直接取估值引擎的分。不能先读 comprehensive_scores.val_score:persist_v5_score 会把"档位 × 25"写回
+        # 这一列,再算一次时 1 档(75)就成了 2 档(周度任务、单只刷新都会重算);它还可能被别的步骤写成别的口径。
+        val_pct = _valuation_pct(conn, stock_id, calc_date)
+        if val_pct is not None:
+            val_tier: int | None = pct_to_tier(val_pct)
+            tier_sources["valuation"] = "valuation_scores"
+        elif cs and cs["val_score"] is not None:
+            val_tier = pct_to_tier(float(cs["val_score"]))
             tier_sources["valuation"] = "comprehensive"
         else:
-            val_pct = _latest_dimension_pct(conn, stock_id, "valuation_scores")
-            if val_pct is not None:
-                val_tier = pct_to_tier(val_pct)
-                tier_sources["valuation"] = "valuation_scores"
-            else:
-                val_tier = None
-                tier_sources["valuation"] = "missing"
+            val_tier = None
+            tier_sources["valuation"] = "missing"
 
         tech_tier: int | None = _resolve_technical_tier(conn, stock_id, cs)
         if tech_tier is not None:

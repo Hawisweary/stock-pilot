@@ -64,3 +64,17 @@ def test_lhb_window_counts_back_from_score_date(conn):
 def test_stale_lhb_not_in_capital_tier(conn):
     r = compute_capital_tier_v5(1, conn, code="600519", as_of="2026-12-16")
     assert r["sub_tiers"]["lhb"] is None and "lhb" not in r["effective_weights"]
+
+
+def test_valuation_tier_not_shifted_by_writeback():
+    """估值档只认估值引擎 ≤ 评分日的分;val_score 里写回的"档位 × 25"不能再被当成分数(1 档 → 75 → 2 档)。"""
+    from services import v5_scorer as v5
+
+    c = sqlite3.connect(":memory:")
+    c.executescript("""CREATE TABLE valuation_scores (stock_id INT, date TEXT, composite_score REAL);
+        INSERT INTO valuation_scores VALUES (1,'2026-12-16',65),(1,'2026-12-18',20);""")
+    assert v5._valuation_pct(c, 1, "2026-12-17") == 65
+    assert v5._valuation_pct(c, 1, None) == 20
+    assert v5._valuation_pct(c, 2, None) is None
+    tier = v5.pct_to_tier(65)
+    assert tier == 1 and v5.pct_to_tier(v5.tier_to_pct(tier)) == 2  # 写回再读会抬一档,所以不能先读它
