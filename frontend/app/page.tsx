@@ -15,7 +15,7 @@ import { StrategyRecommendationCard } from "@/components/StrategyRecommendationC
 import { exportCsv } from "@/lib/csvExport";
 import { scoreTextClass } from "@/lib/scoreColors";
 import { useToast } from "@/lib/useToast";
-import { RefreshCw, Bot, FileText, Landmark, Rocket, Trophy, ChevronRight } from "lucide-react";
+import { RefreshCw, Bot, Landmark, Rocket, Trophy, ChevronRight } from "lucide-react";
 import { Skeleton, ErrorState } from "@/components/ui/data-ui";
 import { PageHeader, KpiStrip } from "@/components/PageShell";
 
@@ -451,12 +451,6 @@ export default function DashboardPage() {
                     className="text-[10px] text-muted-foreground hover:text-foreground px-2 py-1 rounded border hover:bg-accent transition-colors"
                   >
                     导出 CSV
-                  </button>
-                  <button
-                    onClick={() => window.open("/api/report/pdf", "_blank")}
-                    className="text-[10px] text-muted-foreground hover:text-foreground px-2 py-1 rounded border hover:bg-accent transition-colors flex items-center gap-1"
-                  >
-                    <FileText className="h-3 w-3" /> PDF
                   </button>
                 </div>
               </CardHeader>
