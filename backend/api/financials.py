@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api", tags=["financials"])
 
 
 @router.get("/stocks/{stock_id}/financials")
-async def get_financials(stock_id: int, years: int = 5, report_type: str = "annual"):
+def get_financials(stock_id: int, years: int = 5, report_type: str = "annual"):
     """获取股票财务报表"""
     rows = execute_sql(
         """SELECT * FROM financial_reports
@@ -26,7 +26,7 @@ async def get_financials(stock_id: int, years: int = 5, report_type: str = "annu
 
 
 @router.get("/stocks/{stock_id}/indicators")
-async def get_indicators(stock_id: int, days: int = 365):
+def get_indicators(stock_id: int, days: int = 365):
     """获取历史财务指标"""
     rows = execute_sql(
         """SELECT * FROM financial_indicators
@@ -39,7 +39,7 @@ async def get_indicators(stock_id: int, days: int = 365):
 
 
 @router.get("/stocks/{stock_id}/valuation")
-async def get_valuation(stock_id: int, limit: int = 30):
+def get_valuation(stock_id: int, limit: int = 30):
     """获取估值快照（PE/PB/市值，与财报指标分离）"""
     rows = execute_sql(
         """SELECT as_of_date, pe_ttm, pb, market_cap, dividend_yield, source
@@ -54,7 +54,7 @@ async def get_valuation(stock_id: int, limit: int = 30):
 
 
 @router.get("/stocks/{stock_id}/quotes")
-async def get_quotes(stock_id: int, days: int = 365):
+def get_quotes(stock_id: int, days: int = 365):
     """获取每日行情数据"""
     rows = execute_sql(
         """SELECT * FROM stock_daily_quotes

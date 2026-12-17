@@ -8,6 +8,7 @@ from datetime import date, datetime
 from typing import Optional
 
 from config import DB_PATH
+from db_util import connect_db
 from services.backtest_engine import run_backtest
 from services.portfolio_svc import get_portfolio
 from services.trade_pricing import apply_slippage, get_market_context, pricing_context_dict, resolve_trade_price
@@ -63,6 +64,8 @@ def compute_metrics(portfolio_id: int) -> dict:
             peak = v
         dd = (peak - v) / peak if peak > 0 else 0
         max_dd = max(max_dd, dd)
+    if peak > 0:  # 加上现在的总资产;不算的话,今天刚创新低时回撤会比累计亏损还小
+        max_dd = max(max_dd, (peak - final) / peak)
 
     created = pf.get("created_at") or date.today().isoformat()
     try:
@@ -70,7 +73,8 @@ def compute_metrics(portfolio_id: int) -> dict:
     except ValueError:
         days_running = len(history)
 
-    journal_stats = _journal_stats(pf.get("journal") or [])
+    # 用全部流水算的那份。pf["journal"] 只有最近 50 条,拿它配对会漏掉早的买入,已实现盈亏和详情页对不上
+    journal_stats = pf["journal_stats"]
 
     return {
         "portfolio_id": portfolio_id,
@@ -336,6 +340,16 @@ def estimate_trade_fees(code: str, action: str, shares: int) -> dict:
     }
 
 
+def _full_journal(portfolio_id: int) -> list[dict]:
+    """全部流水,新的在前(详情里的 journal 只有最近 50 条)"""
+    conn = connect_db(ro=True)
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM trade_journal WHERE portfolio_id=? ORDER BY id DESC", (portfolio_id,))]
+    finally:
+        conn.close()
+
+
 def export_portfolio_csv(portfolio_id: int) -> str:
     pf = get_portfolio(portfolio_id)
     if "error" in pf:
@@ -351,7 +365,7 @@ def export_portfolio_csv(portfolio_id: int) -> str:
         w.writerow(["", p.get("code"), p.get("name"), p.get("shares"), p.get("avg_cost"), p.get("price"), p.get("pnl_pct")])
     w.writerow([])
     w.writerow(["流水", "日期", "代码", "动作", "股数", "价格", "佣金", "税"])
-    for j in pf.get("journal") or []:
+    for j in _full_journal(portfolio_id):
         w.writerow(["", j.get("trade_date"), j.get("code"), j.get("action"), j.get("shares"), j.get("price"),
                     j.get("commission"), j.get("tax")])
     w.writerow([])

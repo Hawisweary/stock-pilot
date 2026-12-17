@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api", tags=["technical"])
 
 
 @router.get("/stocks/{stock_id}/technical")
-async def get_technical(stock_id: int, days: int = KLINE_DISPLAY_DAYS):
+def get_technical(stock_id: int, days: int = KLINE_DISPLAY_DAYS):
     stock = execute_sql("SELECT code, name FROM stocks WHERE id=?", (stock_id,))
     if not stock: raise HTTPException(status_code=404)
 
@@ -67,7 +67,7 @@ async def get_technical(stock_id: int, days: int = KLINE_DISPLAY_DAYS):
 
 
 @router.get("/stocks/{stock_id}/technical/cache")
-async def get_cached_technical_analysis(stock_id: int):
+def get_cached_technical_analysis(stock_id: int):
     """获取缓存的 AI 技术面分析（不触发 LLM）"""
     try:
         import sqlite3, json
@@ -121,7 +121,7 @@ async def get_cached_technical_analysis(stock_id: int):
 
 
 @router.get("/stocks/{stock_id}/technical/weekly")
-async def get_weekly_indicators(stock_id: int, weeks: int = 60):
+def get_weekly_indicators(stock_id: int, weeks: int = 60):
     """获取周线技术指标"""
     stock = execute_sql("SELECT code FROM stocks WHERE id=?", (stock_id,))
     if not stock: raise HTTPException(status_code=404)

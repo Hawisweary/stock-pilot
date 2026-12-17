@@ -60,7 +60,7 @@ async def analyze_capital(stock_id: int, ai: bool = False):
 
 
 @router.get("/{stock_id}/capital")
-async def get_capital(stock_id: int):
+def get_capital(stock_id: int):
     """获取资金面最新评分（读缓存）"""
     stock = execute_sql("SELECT code FROM stocks WHERE id=? AND is_active=1", (stock_id,))
     if not stock:
@@ -118,6 +118,6 @@ async def analyze_all_capital():
 
 
 @router.get("/capital/analyze-status")
-async def get_analyze_status():
+def get_analyze_status():
     """查询全量资金面分析状态"""
     return _analyze_all_status

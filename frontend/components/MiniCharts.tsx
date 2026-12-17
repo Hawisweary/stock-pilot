@@ -124,3 +124,30 @@ export function ForestPlot({ rows, limit = 5, threshold = 1.645 }: {
     </div>
   );
 }
+
+/** 盈亏条:从 0 往两边画,红赚绿亏;按数值从高到低排好再传进来 */
+export function PnlBars({ rows, onPick }: {
+  rows: { key: string; label: string; value: number }[];
+  onPick?: (key: string) => void;
+}) {
+  const lo = Math.min(0, ...rows.map((r) => r.value));
+  const hi = Math.max(0, ...rows.map((r) => r.value));
+  const span = hi - lo || 1;
+  const zero = (-lo / span) * 100;
+  return (
+    <div>
+      {rows.map((r) => (
+        <button key={r.key} type="button" onClick={() => onPick?.(r.key)}
+          className="grid h-[27px] w-full grid-cols-[minmax(0,7.5rem)_1fr_3.75rem] items-center gap-2 rounded-md px-1 text-left text-[13px] transition-colors hover:bg-[var(--glass-sel)]">
+          <span className="truncate" title={r.label}>{r.label}</span>
+          <span className="relative h-2.5">
+            <i className="absolute inset-y-[-8px] w-px bg-foreground/15" style={{ left: `${zero}%` }} />
+            <i className={`absolute inset-y-0 min-w-[2px] ${r.value >= 0 ? "rounded-r-full bg-up" : "rounded-l-full bg-down"}`}
+              style={r.value >= 0 ? { left: `${zero}%`, width: `${(r.value / span) * 100}%` } : { right: `${100 - zero}%`, width: `${(-r.value / span) * 100}%` }} />
+          </span>
+          <span className={`num text-right ${r.value > 0 ? "text-up" : r.value < 0 ? "text-down" : ""}`}>{r.value > 0 ? "+" : ""}{r.value.toFixed(1)}%</span>
+        </button>
+      ))}
+    </div>
+  );
+}

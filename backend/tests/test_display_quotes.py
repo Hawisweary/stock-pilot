@@ -70,12 +70,12 @@ def test_kline_endpoints_switch(env, monkeypatch):
 
     monkeypatch.setattr(stocks, "DB_PATH", env[1])
     monkeypatch.setattr(realtime, "DB_PATH", env[1])
-    old = asyncio.run(stocks.stock_kline(7, period="daily", days=60))
+    old = stocks.stock_kline(7, period="daily", days=60)
     assert [b["close"] for b in old["kline"]] == [10, 10.5]                 # 默认照旧读 SQLite
     monkeypatch.setenv("AFR_DISPLAY_ENGINE", "arctic")
-    new = asyncio.run(stocks.stock_kline(7, period="daily", days=60))
+    new = stocks.stock_kline(7, period="daily", days=60)
     assert len(new["kline"]) == 11 and new["kline"][0]["close"] == 10.0 and "technical" in new
-    w = asyncio.run(stocks.stock_kline(7, period="weekly", days=60))
+    w = stocks.stock_kline(7, period="weekly", days=60)
     assert len(w["kline"]) == 3
     r = asyncio.run(realtime.get_realtime_kline(7, period="daily"))
     assert r["kline"][0]["date"] == "2026-11-02" and r["kline"][-1]["close"] == 10.5

@@ -23,38 +23,44 @@ _FRESHNESS_QUERIES: list[tuple[str, str, int, bool]] = [
 ]
 
 
+# 有记录的股票数。以前 COUNT(DISTINCT stock_id) 扫整张表(评分表一次 3 秒多),改成逐只股票看索引里有没有
+_COVERED_SQL = {
+    (t, c): f"SELECT COUNT(*) AS c FROM stocks s WHERE EXISTS (SELECT 1 FROM {t} x WHERE x.stock_id = s.id"
+            + (f" AND x.{c} IS NOT NULL)" if c else ")")
+    for t, c in (("stock_daily_quotes", None), ("financial_reports", None),
+                 ("comprehensive_scores", "composite_v5"), ("valuation_snapshots", "pe_ttm"))
+}
+
+
+def _covered(table: str, col: str | None = None) -> int:
+    return execute_sql(_COVERED_SQL[(table, col)])[0]["c"]
+
+
+@router.get("/home")
+def home_overview():
+    """概览页:组合平均走势、下次调仓、行情是否最新、卡住的单子。"""
+    from services.home_overview import get_home_overview
+
+    return get_home_overview()
+
+
 @router.get("/overview")
-async def dashboard_overview():
+def dashboard_overview():
     """Dashboard 概览数据"""
     # 股票数量
     stock_count = execute_sql("SELECT COUNT(*) as cnt FROM stocks WHERE is_active=1")
     total = stock_count[0]["cnt"] if stock_count else 0
 
-    # 数据逾期数量（最近3天没有行情数据，按每只股票最新行情日判断）
-    stale = execute_sql("""
-        SELECT COUNT(*) as cnt
-        FROM stocks s
-        WHERE s.is_active = 1
-        AND (
-            (SELECT MAX(trade_date) FROM stock_daily_quotes WHERE stock_id = s.id) IS NULL
-            OR (SELECT MAX(trade_date) FROM stock_daily_quotes WHERE stock_id = s.id) < date('now', '-3 days')
-        )
-    """)
-    stale_count = stale[0]["cnt"] if stale else 0
-
-    # 逾期股票列表
-    stale_list = execute_sql("""
-        SELECT s.id, s.code, s.name,
-            (SELECT MAX(trade_date) FROM stock_daily_quotes WHERE stock_id = s.id) as last_date
-        FROM stocks s
-        WHERE s.is_active = 1
-        AND (
-            (SELECT MAX(trade_date) FROM stock_daily_quotes WHERE stock_id = s.id) IS NULL
-            OR (SELECT MAX(trade_date) FROM stock_daily_quotes WHERE stock_id = s.id) < date('now', '-3 days')
-        )
-        ORDER BY s.code
-    """)
-    stale_stock_list = [dict(r) for r in stale_list]
+    # 逾期 = 最近 3 天没有行情(按每只股票最新行情日判断);数量直接由列表得出,不再查第二遍
+    stale_stock_list = [dict(r) for r in execute_sql("""
+        SELECT * FROM (
+            SELECT s.id, s.code, s.name,
+                (SELECT MAX(trade_date) FROM stock_daily_quotes WHERE stock_id = s.id) as last_date
+            FROM stocks s WHERE s.is_active = 1
+        ) WHERE last_date IS NULL OR last_date < date('now', '-3 days')
+        ORDER BY code
+    """)]
+    stale_count = len(stale_stock_list)
 
     # 平均 V5 综合分
     avg = execute_sql("""
@@ -96,17 +102,17 @@ async def dashboard_overview():
         "top_3_stocks": top3_with_rank,
         "last_update": last_update,
         "data_quality": {
-            "daily_quotes": execute_sql("SELECT COUNT(DISTINCT stock_id) as c FROM stock_daily_quotes")[0]["c"],
-            "financial_cover": execute_sql("SELECT COUNT(DISTINCT stock_id) as c FROM financial_reports")[0]["c"],
-            "scoring_cover": execute_sql("SELECT COUNT(DISTINCT stock_id) as c FROM comprehensive_scores WHERE composite_v5 IS NOT NULL")[0]["c"],
-            "valuation_cover": execute_sql("SELECT COUNT(DISTINCT stock_id) as c FROM valuation_snapshots WHERE pe_ttm IS NOT NULL")[0]["c"],
+            "daily_quotes": _covered("stock_daily_quotes"),
+            "financial_cover": _covered("financial_reports"),
+            "scoring_cover": _covered("comprehensive_scores", "composite_v5"),
+            "valuation_cover": _covered("valuation_snapshots", "pe_ttm"),
             "last_sync": last_update,
         }
     }
 
 
 @router.get("/ml-top")
-async def ml_top_experimental(
+def ml_top_experimental(
     limit: int = Query(10),
     horizon: int | None = Query(None, description="5/20/60 日 horizon"),
 ):
@@ -134,15 +140,15 @@ legacy_ml_router = APIRouter(prefix="/api/ml", tags=["legacy"])
 
 
 @legacy_ml_router.get("/top")
-async def ml_top_legacy(
+def ml_top_legacy(
     limit: int = Query(10),
     horizon: int | None = Query(None),
 ):
-    return await ml_top_experimental(limit=limit, horizon=horizon)
+    return ml_top_experimental(limit=limit, horizon=horizon)
 
 
 @router.get("/top-stocks")
-async def top_stocks(limit: int = 5):
+def top_stocks(limit: int = 5):
     """获取 Top N 股票"""
     rows = execute_sql("""
         SELECT stock_id, code, name,
@@ -163,7 +169,7 @@ async def top_stocks(limit: int = 5):
 
 
 @router.get("/health")
-async def data_health():
+def data_health():
     """数据健康度检查 — 各维度数据新鲜度"""
     import sqlite3
     from datetime import date, timedelta
@@ -212,7 +218,7 @@ async def data_health():
 
 
 @router.get("/score-sync-health")
-async def score_sync_health(target_date: str | None = None):
+def score_sync_health(target_date: str | None = None):
     """Comprehensive 维度同步健康 — 同步率、告警、最近补算 job。"""
     from services.score_sync_health import get_score_sync_health
 
@@ -220,7 +226,7 @@ async def score_sync_health(target_date: str | None = None):
 
 
 @router.get("/score-sync-trend")
-async def score_sync_trend(days: int = Query(7, ge=1, le=90)):
+def score_sync_trend(days: int = Query(7, ge=1, le=90)):
     """必需维度 sync_rate 趋势（按 target_date 聚合）。"""
     from services.score_sync_health import get_score_sync_trend
 
@@ -228,7 +234,7 @@ async def score_sync_trend(days: int = Query(7, ge=1, le=90)):
 
 
 @router.get("/briefing")
-async def daily_briefing():
+def daily_briefing():
     """每日早报：Top5 + 预警 + 概要"""
     import sqlite3, json
     from datetime import date
@@ -289,7 +295,7 @@ async def daily_briefing():
 
 
 @router.get("/alerts")
-async def stock_alerts():
+def stock_alerts():
     """自选提醒：所有触发条件的股票"""
     import sqlite3, json
     from datetime import date
@@ -354,7 +360,7 @@ async def stock_alerts():
 
 
 @router.get("/sector-rotation")
-async def sector_rotation():
+def sector_rotation():
     """行业轮动热力图 — 每行业平均综合分（每只股票最新分）"""
     import sqlite3
     from services.score_sql import per_stock_latest_join

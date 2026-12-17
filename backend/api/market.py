@@ -115,7 +115,7 @@ def _safe_float(v):
         return 0.0
 
 @router.get("/indices/kline")
-async def market_index_kline(
+def market_index_kline(
     code: str = "sh000001",
     period: str = "daily",
     days: int = 250,
@@ -128,7 +128,7 @@ async def market_index_kline(
 
 
 @router.get("/trade-calendar")
-async def trade_calendar(
+def trade_calendar(
     year: int = Query(..., description="年份，如 2026"),
     month: int = Query(..., ge=1, le=12, description="月份 1-12"),
 ):
@@ -167,7 +167,7 @@ async def sync_watchlist_quotes():
 
 
 @router.get("/indices")
-async def market_indices(force: bool = Query(False, description="跳过指数摘要缓存，强制拉取")):
+def market_indices(force: bool = Query(False, description="跳过指数摘要缓存，强制拉取")):
     """上证 / 沪深300 / 创业板指技术摘要（Ashare，约 90s 缓存）"""
     from services.market_index import fetch_market_index_snapshot, snapshot_to_api_payload
 
@@ -186,7 +186,7 @@ async def market_indices(force: bool = Query(False, description="跳过指数摘
 
 
 @router.get("/northbound")
-async def northbound_flow():
+def northbound_flow():
     """北向资金（AKShare/东财；当日为 0 时回退最近有效历史，5 分钟缓存）"""
     now = time.time()
     if now - _cache["northbound"]["time"] < 300 and _cache["northbound"]["data"]:
@@ -216,7 +216,7 @@ async def northbound_flow():
 
 
 @router.get("/capital-resonance")
-async def capital_resonance(date: str | None = Query(None, description="YYYY-MM-DD，不传则取本地最新一日")):
+def capital_resonance(date: str | None = Query(None, description="YYYY-MM-DD，不传则取本地最新一日")):
     """三方资金共振（Alpha因子v1）：L2大单+龙虎榜+沪深股通同日同向净买入(≥2路)的稀疏高确信信号。"""
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -243,7 +243,7 @@ async def capital_resonance(date: str | None = Query(None, description="YYYY-MM-
 
 
 @router.get("/hsgt-top10")
-async def hsgt_top10(date: str | None = Query(None, description="YYYY-MM-DD，不传则取本地最新一日")):
+def hsgt_top10(date: str | None = Query(None, description="YYYY-MM-DD，不传则取本地最新一日")):
     """沪深股通当日十大成交股（Tushare hsgt_top10，本地缓存表）。"""
     import sqlite3
     conn = sqlite3.connect(DB_PATH)
@@ -273,7 +273,7 @@ async def hsgt_top10(date: str | None = Query(None, description="YYYY-MM-DD，�
 
 
 @router.get("/breadth")
-async def market_breadth(days: int = Query(30, ge=1, le=250, description="创新高新低历史天数")):
+def market_breadth(days: int = Query(30, ge=1, le=250, description="创新高新低历史天数")):
     """市场广度：创20/60/120日新高新低个股数 + 沪深交易所市场总貌（AKShare）。"""
     import sqlite3
     conn = sqlite3.connect(DB_PATH)
@@ -333,7 +333,7 @@ def equity_risk_premium(force: bool = Query(False, description="忽略当天缓�
 
 
 @router.get("/vol-temperature")
-async def vol_temperature(days: int = Query(260, ge=20, le=1500, description="历史序列天数")):
+def vol_temperature(days: int = Query(260, ge=20, le=1500, description="历史序列天数")):
     """波动率温度:ETF 期权 30 天平值隐含波动率、一年分位、20 日已实现波动、VRP、期限斜率(D28 第 4 条)。
 
     只作风险状态和仓位参考,不是涨跌信号。
@@ -371,7 +371,7 @@ def _fetch_sw_boards_with_fallback(trade_date: str, max_back: int = 5) -> tuple[
 
 
 @router.get("/boards")
-async def industry_boards(force: bool = Query(False, description="跳过板块缓存，强制拉取")):
+def industry_boards(force: bool = Query(False, description="跳过板块缓存，强制拉取")):
     """申万一级行业板块涨跌幅排行（Tushare Pro 官方数据为主，westock-data 兜底，
     盘中30秒缓存，收盘后缓存到下次开盘）"""
     now = time.time()
@@ -463,7 +463,7 @@ async def industry_boards(force: bool = Query(False, description="跳过板块�
 
 
 @router.get("/limit-stats")
-async def limit_stats(force: bool = Query(False, description="跳过涨跌停短缓存")):
+def limit_stats(force: bool = Query(False, description="跳过涨跌停短缓存")):
     """涨跌停统计（基于腾讯实时行情，盘中45s缓存，收盘后缓存到下次开盘）"""
     from services.data_sources import is_at_limit_down, is_at_limit_up, tencent_quote
     from services.market_data_cache import TTL_LIMIT_STATS_SEC, cached_limit_stats
@@ -533,7 +533,7 @@ async def limit_stats(force: bool = Query(False, description="跳过涨跌停短
 
 
 @router.get("/fundamentals/{stock_id}")
-async def stock_fundamentals(stock_id: int):
+def stock_fundamentals(stock_id: int):
     """基本面摘要（EPS/毛利率/净利率）"""
     # 优先从 factor_scores 的 score_detail_json 读
     conn = sqlite3.connect(DB_PATH)

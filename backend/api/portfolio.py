@@ -71,14 +71,14 @@ def _raise_if_error(result: dict) -> dict:
 
 
 @router.get("/pricing-context")
-async def get_pricing_context():
+def get_pricing_context():
     from services.trade_pricing import pricing_context_dict
 
     return pricing_context_dict()
 
 
 @router.get("/pending-health")
-async def pending_health(max_age_days: int = 3):
+def pending_health(max_age_days: int = 3):
     """模拟盘积压哨兵:调仓单超期未执行的数量与明细。stale_count>0 = 补执行卡住。"""
     from services.portfolio_svc import stale_pending_orders
 
@@ -86,7 +86,7 @@ async def pending_health(max_age_days: int = 3):
 
 
 @router.get("/quote-preview")
-async def quote_preview(code: str, action: str = "buy"):
+def quote_preview(code: str, action: str = "buy"):
     from services.portfolio_analytics import estimate_trade_fees
     from services.trading_rules import validate_shares
 
@@ -96,7 +96,7 @@ async def quote_preview(code: str, action: str = "buy"):
 
 
 @router.get("/portfolios")
-async def list_portfolios(x_portfolio_owner: Optional[str] = Header(default=None)):
+def list_portfolios(x_portfolio_owner: Optional[str] = Header(default=None)):
     from services.portfolio_svc import get_portfolios
 
     rows = get_portfolios()
@@ -106,7 +106,7 @@ async def list_portfolios(x_portfolio_owner: Optional[str] = Header(default=None
 
 
 @router.get("/pnl-summary")
-async def pnl_summary():
+def pnl_summary():
     """所有组合盈亏摘要：去重持仓总览 + 各策略累计/今日盈亏。"""
     from services.portfolio_svc import get_pnl_summary
 
@@ -162,7 +162,7 @@ async def turtle_exits_all():
 
 
 @router.get("/portfolios/{portfolio_id}/turtle-exits-preview")
-async def turtle_exits_preview(portfolio_id: int):
+def turtle_exits_preview(portfolio_id: int):
     """检查海龟出场信号（不卖出）。"""
     from services.portfolio_svc import preview_turtle_exits
 
@@ -212,14 +212,14 @@ async def create_portfolio(
 
 
 @router.get("/portfolios/{portfolio_id}")
-async def view_portfolio(portfolio_id: int):
+def view_portfolio(portfolio_id: int):
     from services.portfolio_svc import get_portfolio
 
     return _raise_if_error(get_portfolio(portfolio_id))
 
 
 @router.get("/portfolios/{portfolio_id}/attribution")
-async def portfolio_attribution(portfolio_id: int):
+def portfolio_attribution(portfolio_id: int):
     """组合级收益归因:每只持过的股(现持仓未实现+已平仓已实现)对初始资金的贡献(百分点)。"""
     from services.portfolio_performance import compute_attribution
 
@@ -239,7 +239,7 @@ async def portfolio_risk(portfolio_id: int, stress: bool = True):
 
 
 @router.get("/portfolios/{portfolio_id}/position-perf")
-async def portfolio_position_perf(portfolio_id: int, code: str):
+def portfolio_position_perf(portfolio_id: int, code: str):
     """单只现持仓的持有期分析:归一曲线 + 沪深300 同期 + 关键点 + vs 300/等权池 超额。"""
     from services.portfolio_performance import compute_position_perf
 
@@ -247,7 +247,7 @@ async def portfolio_position_perf(portfolio_id: int, code: str):
 
 
 @router.get("/portfolios/{portfolio_id}/nav-series")
-async def portfolio_nav_series(portfolio_id: int, days: int = 90):
+def portfolio_nav_series(portfolio_id: int, days: int = 90):
     """B-2：组合历史净值曲线（归一化 100 起点）+ CSI300 基准对照。
     Response: { dates[], nav[], benchmark[], base_value }
     """
@@ -304,14 +304,14 @@ async def portfolio_nav_series(portfolio_id: int, days: int = 90):
 
 
 @router.get("/portfolios/{portfolio_id}/metrics")
-async def portfolio_metrics(portfolio_id: int):
+def portfolio_metrics(portfolio_id: int):
     from services.portfolio_analytics import compute_metrics
 
     return _raise_if_error(compute_metrics(portfolio_id))
 
 
 @router.get("/portfolios/{portfolio_id}/export")
-async def export_portfolio(portfolio_id: int):
+def export_portfolio(portfolio_id: int):
     from services.portfolio_analytics import export_portfolio_csv
 
     try:
@@ -326,7 +326,7 @@ async def export_portfolio(portfolio_id: int):
 
 
 @router.get("/portfolios/{portfolio_id}/estimate-fees")
-async def estimate_fees(portfolio_id: int, code: str, action: str, shares: int):
+def estimate_fees(portfolio_id: int, code: str, action: str, shares: int):
     from services.portfolio_analytics import estimate_trade_fees
     from services.trading_rules import validate_shares
 
@@ -464,7 +464,7 @@ async def import_holdings(portfolio_id: int, req: BuildRequest):
 
 
 @router.get("/portfolios/{portfolio_id}/rebalance-preview")
-async def get_rebalance_preview(portfolio_id: int):
+def get_rebalance_preview(portfolio_id: int):
     """预告下次自动调仓的买卖计划（不执行交易）"""
     from services.portfolio_svc import rebalance_preview
     return _raise_if_error(rebalance_preview(portfolio_id))
@@ -478,7 +478,7 @@ async def skip_rebalance(portfolio_id: int, skip: bool = True):
 
 
 @router.get("/portfolios/{portfolio_id}/score-alerts")
-async def get_score_alerts(portfolio_id: int, threshold: float = 40.0):
+def get_score_alerts(portfolio_id: int, threshold: float = 40.0):
     """触发式调仓：返回评分低于阈值或被强否决的持仓。"""
     from services.portfolio_svc import score_alerts
     return _raise_if_error(score_alerts(portfolio_id, threshold=threshold))

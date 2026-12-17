@@ -9,9 +9,13 @@
 
 ## 0. 界面 v3(2026-12 起):玻璃 + 按问题分类
 
-- **导航**:`lib/nav.ts` 一份配置,6 类(今日 / 市场 / 选股 / 研究 / 组合 / 系统)。侧栏、⌘K、页头面包屑都读它;加新页先在这里登记(标签、一句话问题、搜索关键词)。
-- **外观**:固定流动壁纸(`.afr-wall`)+ 玻璃面板(`.afr-glass` / `.afr-glass-strong`);shadcn `Card` 自动变薄玻璃。token 在 `globals.css` 末尾:`--glass*`、`--hair`、`--wall-*`。
-- **页面骨架**(`components/PageShell.tsx`):`PageHeader`(问题一句话)→ `KpiStrip`(最多 4 格)→ 主图放 `Panel` → 细节用 `SegTabs` 分页。小组件拼贴只用在「今日 · 概览」。
+- **导航**:`lib/nav.ts` 一份配置,6 类(今日 / 市场 / 选股 / 研究 / 组合 / 系统)。侧栏、⌘K、功能地图都读它;加新页先在这里登记(标签、一句话问题、搜索关键词)。
+- **外观(2026-12-16 Harry 选定样稿 A)**:很淡的冷色渐变底(`--wall`)+ 玻璃面板(`.afr-glass` / `.afr-glass-strong`);shadcn `Card` 自动变薄玻璃。面板、卡片、侧栏圆角统一用 `rounded-panel`(16px),按钮和输入框用 `rounded-lg`。不要彩色背景。
+- **侧栏全部展开**:17 页一次看全,不折叠;页头不再写面包屑。
+- **先说结论**:页面 / 详情的标题直接写结果(“反转Top10 亏了 30.3%”),要处理的事紧跟其后,再往下才是图和表。同一个数一页只出现一次。
+- **界面文字**:用大白话,不露内部名(`dual_ma`、`composite_v5`);汉字之间用全角逗号。
+- **两条收益线对比**用 `components/LineCompare.tsx`(线名写在线尾);多个盈亏排名用 `MiniCharts` 的 `PnlBars`(从 0 往两边)。
+- **页面骨架**(`components/PageShell.tsx`):`PageHeader`(问题一句话)→ `KpiStrip`(最多 4 格)→ 主图放 `Panel` → 细节用 `SegTabs` 分页。概览页也不拼小组件。
 - **口径标签**:示意 / 快照数据用 `SourceTag` 标出来。
 - **分页记在网址 #**:`lib/useHashTab.ts`,链接可以直达某个分页(如 `/data#quality`、`/global#xasset`)。并页时旧网址留一个跳转页。
 - **小图**(`components/MiniCharts.tsx`):`Histogram`(分布)、`HBars`(横条排名,可点选、可每行定色)、`ForestPlot`(t 值森林图,研究结论用)。长清单(上百项)不铺卡片:先给图,清单按类折叠。

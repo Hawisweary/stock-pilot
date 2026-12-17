@@ -113,7 +113,7 @@ export function GlobalSearch({ flags }: { flags?: Partial<Record<FeatureFlag, bo
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent showCloseButton={false} className="afr-glass-strong gap-0 overflow-hidden rounded-[20px] border-0 p-0 sm:max-w-lg">
+      <DialogContent showCloseButton={false} className="afr-glass-strong gap-0 overflow-hidden rounded-panel border-0 p-0 sm:max-w-lg">
         <div className="flex items-center gap-2 border-b border-[var(--hair)] px-4 py-3">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
           <input

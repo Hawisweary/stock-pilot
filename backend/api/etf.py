@@ -10,7 +10,7 @@ _SORT_COLS = {"amount": "q.amount", "pct_chg": "q.pct_chg", "close": "q.close",
 
 
 @router.get("/list")
-async def etf_list(
+def etf_list(
     q: str | None = Query(None, description="按代码/名称模糊搜索"),
     sort: str = Query("amount", description="排序字段: amount|pct_chg|close"),
     category: str | None = Query(None, description="一级分类: 宽基|行业|主题|风格策略|QDII|其他"),
@@ -70,7 +70,7 @@ async def etf_list(
 
 
 @router.get("/{code}")
-async def etf_detail(code: str):
+def etf_detail(code: str):
     """单只 ETF 详情：信息卡(fund_basic) + 行情(本地) + 净值/折溢价(fund_nav) + 前十大持仓(fund_portfolio)。
     各区块独立容错：某个 Tushare 接口挂了不影响其余。"""
     from datetime import date, timedelta

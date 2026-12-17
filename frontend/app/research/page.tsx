@@ -73,7 +73,7 @@ export default function ResearchPage() {
 
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
             {rows.map((f) => (
-              <article key={f.id} id={`f-${f.id}`} className="afr-glass scroll-mt-24 rounded-[18px] p-4">
+              <article key={f.id} id={`f-${f.id}`} className="afr-glass scroll-mt-24 rounded-panel p-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${PILL[f.verdict]}`}>{f.verdict}</span>
                   <SourceTag>{f.area}</SourceTag>

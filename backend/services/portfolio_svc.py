@@ -839,7 +839,8 @@ def get_portfolio(portfolio_id: int, rt_cache: dict[str, dict] | None = None) ->
     if pf["total_value"] > 0:
         for p in positions:
             p["weight_pct"] = round(p["market_value"] / pf["total_value"] * 100, 2)
-    pf["journal"] = journal
+    pf["journal"] = journal  # 只有最近 50 条,给页面列表用;算统计要用 journal_stats
+    pf["journal_stats"] = journal_stats
     pf["history"] = history
     pf["settings"] = _portfolio_settings(pf)
     return pf

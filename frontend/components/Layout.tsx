@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import { BarChart3, ChevronRight, Menu, Moon, Search, Sun, X } from "lucide-react";
+import { BarChart3, Menu, Moon, Search, Sun, X } from "lucide-react";
 import { useTheme } from "@/components/ThemeProvider";
 import { GlobalSearch, openGlobalSearch } from "@/components/GlobalSearch";
 import { AssistantWidget } from "@/components/AssistantWidget";
@@ -18,23 +18,12 @@ const DEFAULT_FLAGS: FeatureFlags = {
   factor_ic: process.env.NEXT_PUBLIC_AFR_ENABLE_FACTOR_LAB !== "false",
 };
 
-/** 流动壁纸:四团模糊色块,玻璃面板透出它(界面 v3) */
-function Wallpaper() {
-  return (
-    <div className="afr-wall" aria-hidden="true">
-      <i /><i /><i /><i />
-    </div>
-  );
-}
-
 export function Layout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { theme, toggle } = useTheme();
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FLAGS);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const current = findNav(pathname);
-  // 当前分类常开;其他分类点标题展开 / 收起
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     fetch("/api/system/features")
@@ -81,7 +70,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       <button
         onClick={openGlobalSearch}
-        className="mx-2 mb-2 flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-[var(--glass-sel)]"
+        className="mx-2 mb-1 flex items-center gap-2 rounded-lg border border-[var(--hair)] px-3 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-[var(--glass-sel)]"
       >
         <Search className="h-3.5 w-3.5" />
         <span className="flex-1 text-left">搜股票、页面、概念</span>
@@ -89,52 +78,33 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </button>
 
       <nav className="flex-1 overflow-y-auto px-2 pb-2" aria-label="主导航">
-        {sections.map((s) => {
-          const Icon = s.icon;
-          const isCur = current?.section.id === s.id;
-          const open = isCur || !!expanded[s.id];
-          return (
-            <div key={s.id} className="mb-0.5">
-              <button
-                onClick={() => setExpanded((e) => ({ ...e, [s.id]: !open }))}
-                aria-expanded={open}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors hover:bg-[var(--glass-sel)] ${isCur ? "text-foreground" : "text-muted-foreground"}`}
-              >
-                <Icon className="h-4 w-4 text-primary" />
-                <span className="flex-1 text-left">{s.label}</span>
-                <ChevronRight className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-300 ${open ? "rotate-90" : ""}`} />
-              </button>
-              <div className={`grid transition-[grid-template-rows] duration-300 ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
-                <div className="overflow-hidden">
-                  {s.pages.map((p) => {
-                    const active = current?.page.href === p.href;
-                    return (
-                      <Link
-                        key={p.href}
-                        href={p.href}
-                        tabIndex={open ? 0 : -1}
-                        aria-current={active ? "page" : undefined}
-                        className={`my-0.5 flex items-center rounded-xl py-1.5 pl-[38px] pr-3 text-[13px] transition-colors ${
-                          active
-                            ? "bg-[var(--glass-strong)] font-medium text-foreground shadow-[0_1px_4px_rgba(40,50,90,.10)]"
-                            : "text-muted-foreground hover:bg-[var(--glass-sel)] hover:text-foreground"
-                        }`}
-                      >
-                        {p.label}
-                      </Link>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          );
-        })}
+        {/* 全部展开:17 页一眼看全,不用点开分类去找 */}
+        {sections.map((s) => (
+          <div key={s.id} className="mb-1.5">
+            <h2 className="px-3 pb-0.5 pt-1.5 text-xs text-muted-foreground">{s.label}</h2>
+            {s.pages.map((p) => {
+              const active = current?.page.href === p.href;
+              return (
+                <Link
+                  key={p.href}
+                  href={p.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`block rounded-lg px-3 py-1 text-sm transition-colors ${
+                    active ? "bg-[var(--glass-strong)] font-semibold text-primary" : "text-foreground/85 hover:bg-[var(--glass-sel)] hover:text-foreground"
+                  }`}
+                >
+                  {p.label}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
       <div className="border-t border-[var(--hair)] px-2 py-2">
         <button
           onClick={toggle}
-          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-[var(--glass-sel)]"
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-[var(--glass-sel)]"
         >
           {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           <span className="flex-1 text-left">{theme === "dark" ? "浅色模式" : "深色模式"}</span>
@@ -155,10 +125,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen">
-      <Wallpaper />
-
       {/* 桌面:浮在壁纸上的玻璃侧栏 */}
-      <aside className="afr-glass fixed bottom-3 left-3 top-3 z-40 hidden w-56 rounded-[20px] md:block">
+      <aside className="afr-glass fixed bottom-3 left-3 top-3 z-40 hidden w-52 rounded-panel md:block">
         {sidebarContent}
       </aside>
 
@@ -177,15 +145,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {drawerOpen && (
         <>
-          <div className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px] md:hidden" onClick={() => setDrawerOpen(false)} />
-          <aside className="afr-glass-strong fixed bottom-2 left-2 top-2 z-50 w-64 rounded-[20px] md:hidden">
+          <div className="fixed inset-0 z-40 bg-black/30 md:hidden" onClick={() => setDrawerOpen(false)} />
+          <aside className="afr-glass-strong fixed bottom-2 left-2 top-2 z-50 w-64 rounded-panel md:hidden">
             {sidebarContent}
           </aside>
         </>
       )}
 
       <GlobalSearch flags={flags} />
-      <main className="p-4 pt-[72px] md:ml-[248px] md:p-8 md:pl-6">{children}</main>
+      <main className="p-4 pt-[72px] md:ml-[232px] md:px-8 md:py-7 md:pl-5">{children}</main>
       <AssistantWidget />
     </div>
   );

@@ -164,3 +164,35 @@ def test_estimate_trade_fees_buy(patch_db):
     result = analytics.estimate_trade_fees("000001", "buy", 100)
     assert "commission" in result
     assert result["commission"] >= 0
+
+
+def test_realized_pnl_same_in_detail_and_metrics_beyond_50_trades(patch_db):
+    """流水超过 50 条时,指标和详情的已实现盈亏要一致(以前指标只看最近 50 条)"""
+    analytics, svc = patch_db
+    pid = svc.create_portfolio("long", initial_cash=100_000)["id"]
+    import config
+    conn = sqlite3.connect(config.DB_PATH)
+    for i in range(40):
+        d = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
+        for act, px in (("BUY", 10.0), ("SELL", 11.0)):
+            conn.execute(
+                "INSERT INTO trade_journal (portfolio_id, stock_id, code, name, action, shares, price, commission, tax, trade_date) "
+                "VALUES (?,1,'000001','x',?,100,?,0,0,?)", (pid, act, px, d))
+    conn.commit()
+    conn.close()
+    m, pf = analytics.compute_metrics(pid), svc.get_portfolio(pid)
+    assert m["closed_trades"] == 40
+    assert m["realized_pnl"] == pf["realized_pnl"]
+    assert len(pf["journal"]) == 50
+    assert analytics.export_portfolio_csv(pid).count("000001") >= 80
+
+
+def test_max_drawdown_counts_current_value(portfolio_with_history):
+    """最高 10.8 万、现在 8 万:回撤 25.9%,不能只看到昨天的净值记录"""
+    import config
+    pid, analytics, _ = portfolio_with_history
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.execute("UPDATE portfolios SET cash=80000 WHERE id=?", (pid,))
+    conn.commit()
+    conn.close()
+    assert analytics.compute_metrics(pid)["max_drawdown_pct"] == pytest.approx(25.93, abs=0.01)

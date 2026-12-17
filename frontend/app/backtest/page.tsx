@@ -40,7 +40,7 @@ const REVERSAL = "reversal";
 
 export default function BacktestPage() {
   return (
-    <Suspense fallback={<div className="h-64 animate-pulse rounded-[20px] bg-muted" />}>
+    <Suspense fallback={<div className="h-64 animate-pulse rounded-panel bg-muted" />}>
       <BacktestInner />
     </Suspense>
   );

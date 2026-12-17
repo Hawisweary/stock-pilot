@@ -5,7 +5,7 @@
 import { usePathname } from "next/navigation";
 import { findNav } from "@/lib/nav";
 
-/** 页头:分类 › 页面、标题、这页回答什么、数据日期。标题和问题默认取导航配置。 */
+/** 页头:标题、这页回答什么、数据日期。在哪个分类由侧栏高亮表示,这里不重复。标题和问题默认取导航配置。 */
 export function PageHeader({ title, question, asof, asofLabel = "数据截至", actions, className = "" }: {
   title?: string;
   question?: string;
@@ -17,16 +17,13 @@ export function PageHeader({ title, question, asof, asofLabel = "数据截至", 
 }) {
   const nav = findNav(usePathname());
   return (
-    <header className={`mb-5 flex flex-wrap items-end gap-x-6 gap-y-2 ${className}`}>
+    <header className={`mb-4 flex flex-wrap items-end gap-x-6 gap-y-2 ${className}`}>
       <div className="min-w-0 flex-1">
-        <div className="text-xs text-muted-foreground">
-          {nav ? `${nav.section.label} › ${nav.page.label}` : ""}
-          {asof ? ` · ${asofLabel} ${asof}` : ""}
-        </div>
-        <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-tight text-balance">{title ?? nav?.page.label}</h1>
-        {(question ?? nav?.page.question) && (
-          <p className="mt-1 max-w-[64ch] text-sm text-muted-foreground">{question ?? nav?.page.question}</p>
-        )}
+        <h1 className="text-[25px] font-semibold leading-snug tracking-[-0.01em] text-balance">{title ?? nav?.page.label}</h1>
+        <p className="mt-0.5 max-w-[72ch] text-sm text-muted-foreground">
+          {question ?? nav?.page.question}
+          {asof && <span className="whitespace-nowrap"> {asofLabel} {asof}</span>}
+        </p>
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </header>
@@ -38,7 +35,7 @@ export type Kpi = { label: string; value: React.ReactNode; sub?: React.ReactNode
 /** 关键数字条:最多 4 格,一条玻璃,不做成 4 张卡片 */
 export function KpiStrip({ items }: { items: Kpi[] }) {
   return (
-    <div className="afr-glass mb-4 grid grid-cols-2 overflow-hidden rounded-[18px] md:grid-cols-4">
+    <div className="afr-glass mb-4 grid grid-cols-2 overflow-hidden rounded-panel md:grid-cols-4">
       {items.slice(0, 4).map((k, i) => (
         <div key={i} className="px-4 py-3 shadow-[-1px_0_0_var(--hair)]">
           <div className="text-xs text-muted-foreground">{k.label}</div>
@@ -64,10 +61,10 @@ export function Panel({ title, source, actions, children, className = "" }: {
   className?: string;
 }) {
   return (
-    <section className={`afr-glass mb-4 rounded-[20px] px-4 py-4 md:px-5 ${className}`}>
+    <section className={`afr-glass mb-4 rounded-panel px-4 py-4 md:px-5 ${className}`}>
       {(title || source || actions) && (
         <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          {title && <h3 className="text-sm font-semibold">{title}</h3>}
+          {title && <h2 className="text-[15px] font-semibold">{title}</h2>}
           {source && <span className="ml-auto text-xs text-muted-foreground">{source}</span>}
           {actions}
         </div>
@@ -85,7 +82,7 @@ export function SegTabs<T extends string>({ tabs, value, onChange, className = "
   className?: string;
 }) {
   return (
-    <div role="tablist" className={`afr-glass mb-3 inline-flex flex-wrap gap-0.5 rounded-[22px] p-1 ${className}`}>
+    <div role="tablist" className={`afr-glass mb-3 inline-flex flex-wrap gap-0.5 rounded-[20px] p-1 ${className}`}>
       {tabs.map((t) => (
         <button
           key={t.id}
@@ -93,7 +90,7 @@ export function SegTabs<T extends string>({ tabs, value, onChange, className = "
           aria-selected={t.id === value}
           onClick={() => onChange(t.id)}
           className={`min-h-[32px] rounded-full px-4 text-[13px] transition-colors ${
-            t.id === value ? "bg-[var(--glass-strong)] text-foreground shadow-[0_1px_6px_rgba(40,50,90,.14)]" : "text-muted-foreground hover:text-foreground"
+            t.id === value ? "bg-[var(--glass-strong)] text-foreground font-medium shadow-[0_1px_4px_rgba(40,50,90,.12)]" : "text-muted-foreground hover:text-foreground"
           }`}
         >
           {t.label}

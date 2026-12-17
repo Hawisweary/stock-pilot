@@ -14,7 +14,7 @@ export function BacktestProgress({ active, hint }: { active: boolean; hint: stri
   }, [active]);
   if (!active) return null;
   return (
-    <div role="status" className="afr-glass mb-4 flex items-center gap-3 rounded-[18px] px-4 py-3 text-sm">
+    <div role="status" className="afr-glass mb-4 flex items-center gap-3 rounded-panel px-4 py-3 text-sm">
       <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
       <span>运行中,已用 <span className="font-mono tabular-nums">{sec}</span> 秒</span>
       <span className="text-xs text-muted-foreground">{hint}</span>

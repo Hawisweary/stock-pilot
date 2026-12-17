@@ -185,7 +185,16 @@ export default function StockDetailPage() {
   if (state === 'loading') return <div className="p-8"><StockDetailSkeleton /></div>;
   if (state === 'error' || !stockData) return <div className="p-8 text-center text-muted-foreground">股票未找到: {code}</div>;
 
-  const price = stockData.close ?? stockData.price;
+  // 分时比库里的日线新就用分时的最新价,和下面的图一致;并写明是哪天的价
+  const ymd = (d?: string | null) => (d ?? "").replace(/-/g, "").slice(0, 8);
+  const lastBar = intradayBars[intradayBars.length - 1];
+  const dailyDate = stockData.kline?.length ? stockData.kline[stockData.kline.length - 1].date : "";
+  const useIntraday = lastBar?.price != null && ymd(intradayTradeDate) >= ymd(dailyDate);
+  const price = useIntraday ? lastBar.price : stockData.close ?? stockData.price;
+  const prevClose = useIntraday ? intradayPrevClose : stockData.kline?.[stockData.kline.length - 2]?.close;
+  const chg = price != null && prevClose ? (Number(price) / prevClose - 1) * 100 : null;
+  const d8 = ymd(useIntraday ? intradayTradeDate : dailyDate);
+  const priceAsof = d8 ? `${Number(d8.slice(4, 6))} 月 ${Number(d8.slice(6, 8))} 日${useIntraday && lastBar.time ? ` ${String(lastBar.time).slice(0, 2)}:${String(lastBar.time).slice(-2)}` : "收盘"}` : "";
   const priceStr = price != null ? `¥${Number(price).toFixed(2)}` : "--";
 
   return (
@@ -218,6 +227,8 @@ export default function StockDetailPage() {
             <div className="flex flex-wrap gap-x-5 gap-y-1 mt-2">
               <div>
                 <span className="text-2xl font-bold font-mono tabular-nums">{priceStr}</span>
+                {chg != null && <span className={`ml-2 font-mono text-sm tabular-nums ${chg > 0 ? "text-up" : chg < 0 ? "text-down" : ""}`}>{chg > 0 ? "+" : ""}{chg.toFixed(2)}%</span>}
+                {priceAsof && <span className="ml-2 text-xs text-muted-foreground">{priceAsof}</span>}
               </div>
               {stockData.pe_ttm != null && (
                 <div className="text-sm">

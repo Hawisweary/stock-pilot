@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api", tags=["stocks"])
 
 
 @router.get("/stocks")
-async def list_stocks(market: str = "ALL"):
+def list_stocks(market: str = "ALL"):
     """列出所有跟踪股票（含行业）。market=ALL 返回全部活跃股票。"""
     market = market.upper().strip()
     allowed_with_all = _ALLOWED_MARKETS | {"ALL", "SH", "SZ"}
@@ -251,7 +251,7 @@ async def batch_add_stocks(request: Request, body: BatchStockIn):
 # ---- 搜索和分组（必须在 {stock_id} 前面，否则路由冲突） ----
 
 @router.get("/stocks/search/by-name")
-async def search_stock_by_name(q: str = ""):
+def search_stock_by_name(q: str = ""):
     """按名称搜索A股（使用缓存的全量股票列表）"""
     if len(q.strip()) < 1:
         return {"results": [], "count": 0}
@@ -268,7 +268,7 @@ async def search_stock_by_name(q: str = ""):
 
 
 @router.get("/stocks/grouped/by-industry")
-async def stocks_grouped_by_industry():
+def stocks_grouped_by_industry():
     """按行业分组"""
     rows = execute_sql("""
         SELECT s.id, s.code, s.name, s.industry,
@@ -298,7 +298,7 @@ async def stocks_grouped_by_industry():
 # ---- 单股票 CRUD ----
 
 @router.get("/stocks/{stock_id}")
-async def get_stock_detail(stock_id: int):
+def get_stock_detail(stock_id: int):
     """获取股票详情，包含最新评分和指标"""
     stock = execute_sql("SELECT * FROM stocks WHERE id=?", (stock_id,))
     if not stock:
@@ -654,7 +654,7 @@ def get_moneyflow_detail(stock_id: int, days: int = 10):
 
 
 @router.get("/stocks/valuation/{stock_id}")
-async def stock_valuation(stock_id: int):
+def stock_valuation(stock_id: int):
     """个股估值详情"""
     import sqlite3
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
@@ -682,7 +682,7 @@ async def analyze_all_valuation():
 
 
 @router.get("/stocks/{stock_id}/kline")
-async def stock_kline(stock_id: int, period: str = "weekly", days: int = KLINE_DISPLAY_DAYS,
+def stock_kline(stock_id: int, period: str = "weekly", days: int = KLINE_DISPLAY_DAYS,
                       adjust: str = "qfq"):
     """周K/月K 从日线聚合；days 为交易日窗口，日/周/月统一截断。
     AFR_DISPLAY_ENGINE=arctic 时从 ArcticDB 取(adjust:qfq 前复权 / none 原始价 / hfq 后复权);默认照旧读 SQLite"""
@@ -741,6 +741,6 @@ async def stock_kline(stock_id: int, period: str = "weekly", days: int = KLINE_D
     }
 
 @router.get("/data/fetch-logs-summary")
-async def fetch_logs_summary():
+def fetch_logs_summary():
     """数据抓取日志摘要"""
     return {"summary": {}, "total": 0, "recent": []}

@@ -2,6 +2,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
+import { ScoreAlertCard } from "@/components/ScoreAlertCard";
 import { PageHeader, KpiStrip, Panel, SourceTag } from "@/components/PageShell";
 import { Histogram, HBars } from "@/components/MiniCharts";
 
@@ -182,6 +183,8 @@ export default function HeatmapPage() {
               )}
             </div>
           </Panel>
+
+          <ScoreAlertCard />
         </>
       )}
     </div>

@@ -33,7 +33,7 @@ export default function MapPage() {
           const pages = sec.pages.filter((p) => !hits || hits.has(p.href));
           if (hits && !pages.length) return null;
           return (
-            <section key={sec.id} className="afr-glass rounded-[20px] p-4">
+            <section key={sec.id} className="afr-glass rounded-panel p-4">
               <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold">
                 <Icon className="h-4 w-4 text-primary" aria-hidden="true" /> {sec.label}
               </h2>

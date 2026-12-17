@@ -124,7 +124,7 @@ async def get_realtime_quotes(market: str | None = Query(None, description="A/SH
 
 
 @router.get("/intraday/{stock_id}")
-async def get_intraday(stock_id: int):
+def get_intraday(stock_id: int):
     """当天分时图数据（单只，腾讯 minute API）"""
     conn = sqlite3.connect(DB_PATH)
     row = conn.execute("SELECT code FROM stocks WHERE id=?", (stock_id,)).fetchone()

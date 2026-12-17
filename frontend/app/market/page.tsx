@@ -23,6 +23,7 @@ import { MarketRegimeTimelineCard } from "@/components/MarketRegimeTimelineCard"
 import { MarketRegimeCard } from "@/components/MarketRegimeCard";
 import { RegimeLayersCompareCard } from "@/components/RegimeLayersCompareCard";
 import { RegimeValidationCard } from "@/components/RegimeValidationCard";
+import { StrategyRecommendationCard } from "@/components/StrategyRecommendationCard";
 import { StrategyRegimeMatrixCard } from "@/components/StrategyRegimeMatrixCard";
 import { MarketBreadthCard } from "@/components/MarketBreadthCard";
 import { VolTemperatureCard } from "@/components/VolTemperatureCard";
@@ -136,6 +137,7 @@ export default function MarketPage() {
               <MarketRegimeCard />
               <RegimeLayersCompareCard />
             </div>
+            <StrategyRecommendationCard />
             <StrategyRegimeMatrixCard />
             <RegimeValidationCard />
           </>
