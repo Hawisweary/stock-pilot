@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(globals().get("__file__", "scripts/x")).resolve().parents[1]))
 
+IMPUTED = ("revenue_yoy_q", "cfo_np", "debt_ratio", "quality_tier")  # 和 ml_impute.impute_v5_tables 一致
 IND_IDX = "CREATE INDEX temp.ix_{t} ON {t}({c})"
 
 
@@ -61,13 +62,22 @@ def shadow(conn, table: str, where: str = "", index: str = "", unique: str = "")
 
 
 def score_all(conn, qm, v5, ids: list[int], day: str) -> dict[int, dict]:
-    """按当前 TEMP 财报算 stock_v5_metrics → V5 分,写进 TEMP 表,返回 {stock_id: 结果}。"""
+    """按当前 TEMP 财报算 stock_v5_metrics → V5 分,写进 TEMP 表,返回 {stock_id: 结果}。
+
+    算不出的指标照线上做法填(每日任务在打分前跑 impute_v5:先沿用该股上一次的值):取库里该股最新一行。"""
+    from services.ml_impute import is_valid
+
     cols = ("revenue_yoy_q", "profit_yoy_q", "growth_qoq_delta", "cfo_np", "accrual_ratio", "cfo_yoy",
             "debt_ratio", "debt_vs_industry", "quality_tier", "growth_tier")
     out = {}
     for sid in ids:
         m = qm.compute_stock_v5_metrics(sid, day)
         if m:
+            m["_raw_none"] = [k for k in ("quality_tier", "growth_tier") if m.get(k) is None]
+            last = conn.execute("SELECT * FROM main.stock_v5_metrics WHERE stock_id=? ORDER BY calc_date DESC LIMIT 1", (sid,)).fetchone()
+            for k in IMPUTED:
+                if last and not is_valid(m.get(k)):
+                    m[k] = last[k]
             conn.execute("DELETE FROM temp.stock_v5_metrics WHERE stock_id=?", (sid,))
             conn.execute(f"INSERT INTO temp.stock_v5_metrics (stock_id, calc_date, {', '.join(cols)}) "
                          f"VALUES ({', '.join('?' * (len(cols) + 2))})", (sid, day, *[m.get(c) for c in cols]))
@@ -103,6 +113,7 @@ def picks(conn, pf) -> dict[str, str]:
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--before-v5-fix", action="store_true", help="多算一组:不含 20261218 两处 V5 修复")
     ap.add_argument("--portfolios", default="5,7,11,15,16,17,30,32")
     a = ap.parse_args(argv)
 
@@ -126,8 +137,28 @@ def main(argv=None) -> None:
     pfs = [p for p in pfs if p]
 
     print(f"评分日 {day},重算 {len(ids)} 只")
+    online = {r[0]: r[1] for r in conn.execute("SELECT stock_id, composite_v5 FROM temp.comprehensive_scores")}
+    online_m = {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT stock_id, quality_tier, growth_tier FROM main.stock_v5_metrics WHERE calc_date=?", (day,))}
+    stages = [("线上存的分", {p["id"]: picks(conn, p) for p in pfs})]
+    if a.before_v5_fix:
+        from services import capital_tier_v5 as cap
+        from v5_fix_preview import old_lhb_net, old_single_quarter
+
+        keep = cap._lhb_net_20d, qm._growth_series, qm._metric_single_quarter
+        cap._lhb_net_20d, qm._growth_series, qm._metric_single_quarter = old_lhb_net, (lambda series, _all: series), old_single_quarter
+        pre = score_all(conn, qm, v5, ids, day)
+        cap._lhb_net_20d, qm._growth_series, qm._metric_single_quarter = keep
+        stages.append(("现在重算,不含 V5 修复", {p["id"]: picks(conn, p) for p in pfs}))
+        df = [abs(pre[i]["composite"] - online[i]) for i in ids if online.get(i) is not None and pre[i]["composite"] is not None]
+        print(f"现在重算(不含 V5 修复)和线上存的分:差 0.01 以上 {sum(x >= 0.01 for x in df)} 只,差 5 分以上 {sum(x >= 5 for x in df)} 只")
+        for n, k in enumerate(("quality_tier", "growth_tier")):
+            print(f"   {k} 和线上存的不一样:{sum(i in online_m and pre[i]['metrics'].get(k) != online_m[i][n] for i in ids)} 只")
     old = score_all(conn, qm, v5, ids, day)
+    if a.before_v5_fix:
+        print(f"V5 修复本身:综合分变 {sum(abs(old[i]['composite'] - pre[i]['composite']) >= 0.01 for i in ids if None not in (old[i]['composite'], pre[i]['composite']))} 只")
     old_picks = {p["id"]: picks(conn, p) for p in pfs}
+    stages.append(("不补财报", old_picks))
 
     rows = fs.build_rows(conn, fs.recent_periods(8), as_of=date.today())
     print("── 要写的财报 ──")
@@ -136,6 +167,7 @@ def main(argv=None) -> None:
     fs.write_rows(conn, rows)  # 只写进 TEMP 表
     new = score_all(conn, qm, v5, ids, day)
     new_picks = {p["id"]: picks(conn, p) for p in pfs}
+    stages.append(("补财报", new_picks))
 
     print("── 档位 / 综合分 ──")
     for key, name in (("quality_tier", "质量"), ("growth_tier", "基本面")):
@@ -143,7 +175,7 @@ def main(argv=None) -> None:
                     if None not in (new[i]["metrics"].get(key), old[i]["metrics"].get(key)))
         ch = sum(v for k, v in d.items() if k)
         print(f"{name}档位:变了 {ch} 只 / 可比 {sum(d.values())} 只;变化档数 {dict(sorted(d.items()))};"
-              f"没数 {sum(old[i]['metrics'].get(key) is None for i in ids)} → {sum(new[i]['metrics'].get(key) is None for i in ids)} 只")
+              f"算不出、沿用上次值的 {sum(key in old[i]['metrics'].get('_raw_none', [key]) for i in ids)} → {sum(key in new[i]['metrics'].get('_raw_none', [key]) for i in ids)} 只")
     both = [i for i in ids if old[i]["composite"] is not None and new[i]["composite"] is not None]
     d = {i: new[i]["composite"] - old[i]["composite"] for i in both}
     print(f"综合分:变了 {sum(abs(x) >= 0.01 for x in d.values())} 只,变化绝对值中位数 {statistics.median(abs(x) for x in d.values()):.1f},"
@@ -161,7 +193,12 @@ def main(argv=None) -> None:
             "SELECT s.code, s.name FROM portfolio_positions pp JOIN stocks s ON s.id=pp.stock_id WHERE pp.portfolio_id=? AND pp.shares>0", (p["id"],))}
         ls = lambda src, keep: "、".join(f"{c}{src[c]}" for c in src if c not in keep) or "无"
         cnt = lambda src, keep: sum(c not in keep for c in src)
-        print(f"{p['id']} {p['name']}:持仓 {len(held)} 只 | 不补财报 卖 {cnt(held, o)} 买 {cnt(o, held)} | 补财报 卖 {cnt(held, n)} 买 {cnt(n, held)} | 两次选股差 {cnt(o, n)} 只(选 {len(o)} → {len(n)})")
+        print(f"{p['id']} {p['name']}:持仓 {len(held)} 只")
+        prev = None
+        for name, pk in stages:
+            x = pk[p["id"]]
+            print(f"   [{name}] 选 {len(x)} 卖 {cnt(held, x)} 买 {cnt(x, held)}" + (f",比上一行换 {cnt(prev, x)} 只" if prev is not None else ""))
+            prev = x
         print(f"   补财报后卖出:{ls(held, n)}")
         print(f"   补财报后买入:{ls(n, held)}")
         print(f"   因财报不再入选:{ls(o, n)}")
