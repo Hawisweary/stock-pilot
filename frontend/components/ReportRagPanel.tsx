@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Panel } from "@/components/PageShell";
 import { Button } from "@/components/ui/button";
 import { api, RagDocument } from "@/lib/api";
 import { useToast } from "@/lib/useToast";
@@ -54,42 +54,22 @@ export function ReportRagPanel({ stockId }: { stockId: number }) {
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">财报 PDF 问答</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3 text-xs">
-        <div className="flex items-center gap-2 flex-wrap">
-          <label className="cursor-pointer rounded border px-2 py-1 hover:bg-muted">
-            上传 PDF
-            <input type="file" accept=".pdf" className="hidden" onChange={onUpload} disabled={loading} />
-          </label>
-          <span className="text-muted-foreground">{docs.length} 份文档</span>
-        </div>
-        {docs.length > 0 && (
-          <ul className="text-[10px] text-muted-foreground space-y-0.5 max-h-16 overflow-y-auto">
-            {docs.map((d) => (
-              <li key={d.id}>
-                {d.title} · {d.chunk_count} 块
-              </li>
-            ))}
-          </ul>
-        )}
-        <textarea
-          className="w-full min-h-[60px] rounded border bg-background p-2 text-xs"
-          placeholder="例如：公司主营业务与竞争优势？未来资本开支计划？"
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-        />
-        <Button size="sm" onClick={onAsk} disabled={loading || !question.trim()}>
-          {loading ? "分析中…" : "提问"}
-        </Button>
-        {answer && (
-          <div className="rounded bg-muted/50 p-2 text-xs whitespace-pre-wrap leading-relaxed">
-            {answer}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <Panel title="问财报" sub={docs.length ? `已有 ${docs.length} 份 PDF，问题只从这些文件里找答案` : "先传一份财报 PDF，再提问"}
+      actions={
+        <label className="ml-auto cursor-pointer rounded-lg border border-border px-3 py-1.5 text-[13px] hover:bg-[var(--glass-sel)]">
+          上传 PDF<input type="file" accept=".pdf" className="sr-only" onChange={onUpload} disabled={loading} />
+        </label>
+      }>
+      {docs.length > 0 && <ul className="mb-3 max-h-24 overflow-y-auto text-[13px] text-muted-foreground">{docs.map((d) => <li key={d.id}>{d.title}</li>)}</ul>}
+      <textarea
+        aria-label="问题"
+        className="min-h-[84px] w-full rounded-lg border border-border bg-[var(--glass)] p-3 text-sm"
+        placeholder="例如：主营业务有什么优势？以后打算投多少钱扩产？"
+        value={question}
+        onChange={(e) => setQuestion(e.target.value)}
+      />
+      <Button size="sm" className="mt-2" onClick={onAsk} disabled={loading || !question.trim()}>{loading ? "分析中…" : "提问"}</Button>
+      {answer && <div className="mt-4 whitespace-pre-wrap border-l-2 border-primary pl-4 text-sm leading-relaxed">{answer}</div>}
+    </Panel>
   );
 }

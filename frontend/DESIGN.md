@@ -10,12 +10,19 @@
 ## 0. 界面 v3(2026-12 起):玻璃 + 按问题分类
 
 - **导航**:`lib/nav.ts` 一份配置,6 类(今日 / 市场 / 选股 / 研究 / 组合 / 系统)。侧栏、⌘K、功能地图都读它;加新页先在这里登记(标签、一句话问题、搜索关键词)。
-- **外观(2026-12-16 Harry 选定样稿 A)**:很淡的冷色渐变底(`--wall`)+ 玻璃面板(`.afr-glass` / `.afr-glass-strong`);shadcn `Card` 自动变薄玻璃。面板、卡片、侧栏圆角统一用 `rounded-panel`(16px),按钮和输入框用 `rounded-lg`。不要彩色背景。
+- **外观(2026-12-16 Harry 选定样稿 A)**:很淡的冷色渐变底(`--wall`),圆角统一 `rounded-panel`(16px),按钮和输入框 `rounded-lg`。不要彩色背景。
+- **少用框(2026-12-17 Harry 定:"太多这种卡片了")**:
+  - 玻璃(`.afr-glass` / `<Panel glass>`)只给侧栏、切换按钮、搜索框,和**每页最多一个**要动手操作的主面板(个股走势图、回测参数)。
+  - 其余内容用 `Panel`(默认不带框)直接放在底上,靠留白和一条细线(`border-border`)分开。不要再写卡片套卡片,不要新用 shadcn `Card`。
+  - **一种信息一种样子,全站同一个意思**(`components/Shapes.tsx`):一行行情 `Ticker`;多个盈亏一起看 `HeatGrid`;持仓占比 `HoldingsBar`;接下来的事 `Timeline`;在两头之间的位置 `Scale`;-2 到 +2 的档位 `Dots`;在全部股票里的位置 `PositionHist`;分布兼筛选 `ScoreBands`;同行 `PeerScatter`;单季财报 `QuarterBars`。
+  - 要处理的事:`TodoBar`,淡黄底(`bg-amber-500/[0.16]`)。**淡黄底只用在这里**。
+  - 页内分页 `SegTabs`(文字加下划线);同一张图换范围 / 口径用 `Switch`(胶囊)。分页下面再分,用 `Switch`。
+  - 主内容 + 窄栏用 `Split`,中间一条竖线。
 - **侧栏全部展开**:17 页一次看全,不折叠;页头不再写面包屑。
 - **先说结论**:页面 / 详情的标题直接写结果(“反转Top10 亏了 30.3%”),要处理的事紧跟其后,再往下才是图和表。同一个数一页只出现一次。
 - **界面文字**:用大白话,不露内部名(`dual_ma`、`composite_v5`);汉字之间用全角逗号。
-- **两条收益线对比**用 `components/LineCompare.tsx`(线名写在线尾);多个盈亏排名用 `MiniCharts` 的 `PnlBars`(从 0 往两边)。
-- **页面骨架**(`components/PageShell.tsx`):`PageHeader`(问题一句话)→ `KpiStrip`(最多 4 格)→ 主图放 `Panel` → 细节用 `SegTabs` 分页。概览页也不拼小组件。
+- **两条收益线对比**用 `components/LineCompare.tsx`(线名写在线尾;中间填色,红 = 领先,绿 = 落后,换色位置由 `lib/leadFill.ts` 算);多个盈亏排名用 `MiniCharts` 的 `PnlBars`(从 0 往两边)。
+- **页面骨架**(`components/PageShell.tsx`):`PageHeader`(结论)→ `KpiStrip`(最多 4 个数,不装框)→ 主图 → 细节用 `SegTabs` 分页。
 - **口径标签**:示意 / 快照数据用 `SourceTag` 标出来。
 - **分页记在网址 #**:`lib/useHashTab.ts`,链接可以直达某个分页(如 `/data#quality`、`/global#xasset`)。并页时旧网址留一个跳转页。
 - **小图**(`components/MiniCharts.tsx`):`Histogram`(分布)、`HBars`(横条排名,可点选、可每行定色)、`ForestPlot`(t 值森林图,研究结论用)。长清单(上百项)不铺卡片:先给图,清单按类折叠。

@@ -1,24 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api, DeepPeersResponse } from "@/lib/api";
+import type { DeepPeersResponse } from "@/lib/api";
 import { Panel } from "@/components/PageShell";
 
 type P = { code?: string; name?: string; market_cap?: number | null; pe_ttm?: number | null; pb?: number | null; roe?: number | null; composite_v5?: number | null; is_current?: boolean };
 const n = (v: number | null | undefined, d = 1) => (v != null ? Number(v).toFixed(d) : "—");
 
 /** 同行对比:这只放第一行,下面是市值相近的同行,按 V5 从高到低 */
-export function PeerDeepPanel({ stockId }: { stockId: number }) {
-  const [data, setData] = useState<DeepPeersResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    if (!stockId) return;
-    setLoading(true);
-    api.getDeepPeers(stockId).then(setData).catch(() => setData(null)).finally(() => setLoading(false));
-  }, [stockId]);
-
-  if (loading) return <Panel title="同行对比"><p className="text-sm text-muted-foreground">加载中…</p></Panel>;
+export function PeerDeepPanel({ data }: { data: DeepPeersResponse | null }) {
   if (!data || data.error || !data.peers.length) {
     return <Panel title="同行对比"><p className="text-sm text-muted-foreground">{data?.error || "没有找到可以比的同行"}</p></Panel>;
   }

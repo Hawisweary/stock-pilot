@@ -6,5 +6,5 @@ import { useRouter } from "next/navigation";
 export default function Moved() {
   const router = useRouter();
   useEffect(() => { router.replace("/global#xasset"); }, [router]);
-  return <div className="p-8 text-sm text-muted-foreground">这一页已并入新位置,正在跳转…</div>;
+  return <div className="p-8 text-sm text-muted-foreground">这一页已并入新位置，正在跳转…</div>;
 }

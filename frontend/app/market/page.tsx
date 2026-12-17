@@ -62,7 +62,7 @@ export default function MarketPage() {
   const [k, setK] = useState<Kpis>({});
 
   useEffect(() => {
-    fetch("/api/market/erp").then((r) => r.json()).then((d) => d?.cn && setK((s) => ({ ...s, erp: d.cn }))).catch(() => {});
+    fetch("/api/market/erp").then((r) => r.json()).then((d) => typeof d?.cn?.erp_pct === "number" && setK((s) => ({ ...s, erp: d.cn }))).catch(() => {});
     fetch("/api/market/limit-stats").then((r) => r.json()).then((d) => typeof d?.limit_up === "number" && setK((s) => ({ ...s, limit: d }))).catch(() => {});
     fetch("/api/market/indices").then((r) => r.json()).then((d) => d?.environment && setK((s) => ({ ...s, env: d }))).catch(() => {});
   }, [refreshKey]);

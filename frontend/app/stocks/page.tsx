@@ -1,6 +1,6 @@
 "use client";
 
-import { PageHeader, SegTabs } from "@/components/PageShell";
+import { PageHeader, Switch } from "@/components/PageShell";
 import { useEffect, useState, useRef, useCallback, Suspense } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { StockList, type Band, type Quote } from "@/components/StockList";
@@ -378,12 +378,12 @@ function StocksPage() {
   const high = stocks.filter((r) => (r.composite_v5 ?? -1) >= 60).length;
 
   return (
-    <div>
+    <div className="max-w-[1320px]">
       <PageHeader
         title={loading || !stocks.length ? undefined : `${stocks.length.toLocaleString()} 只股票里，${high} 只评分到 60 分`}
         question={`点名字看一只股票的走势、财报和评分。${v5CalcDate ? `评分算到 ${v5CalcDate}，价格是实时的。` : ""}`}
         actions={<>
-          <SegTabs className="!mb-0" tabs={[{ id: "list", label: "全部股票" }, { id: "grouped", label: "我的分组" }]} value={viewMode} onChange={(v) => { setViewMode(v); syncUrl(BAND_URL[band], v); }} />
+          <Switch label="看哪一种" options={[{ id: "list", label: "全部股票" }, { id: "grouped", label: "我的分组" }]} value={viewMode} onChange={(v) => { setViewMode(v); syncUrl(BAND_URL[band], v); }} />
           <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
             <DialogTrigger className="inline-flex h-10 items-center gap-1 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90">
               <Plus className="h-4 w-4" /> 添加股票
@@ -498,7 +498,7 @@ function StocksPage() {
       />
 
       {loading ? (
-        <div className="afr-glass h-[480px] animate-pulse rounded-panel" aria-label="加载中" />
+        <div className="h-[480px] animate-pulse rounded-xl bg-[var(--hair)]" aria-label="加载中" />
       ) : viewMode === "list" ? (
         <StockList
           rows={stocks}

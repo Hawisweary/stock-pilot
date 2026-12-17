@@ -405,8 +405,8 @@ export default function UsDetailPage() {
           )}
 
           <p className="text-[11px] text-muted-foreground leading-relaxed">
-            方法:取发布满 {Math.round(acc.horizon_days / 30)} 个月的历史目标价/评级,与复权后真实价对照(消除拆股)。
-            目标价看<b>高估/低估</b>,评级看<b>方向对不对</b>;牛股里"上涨概率"会普遍虚高,真正的信号是<b>多空价差</b>(看涨组比看空组多涨多少)。逐股口径,不可跨股比较。
+            方法：取发布满 {Math.round(acc.horizon_days / 30)} 个月的历史目标价/评级，与复权后真实价对照(消除拆股)。
+            目标价看<b>高估/低估</b>,评级看<b>方向对不对</b>;牛股里"上涨概率"会普遍虚高，真正的信号是<b>多空价差</b>(看涨组比看空组多涨多少)。逐股口径，不可跨股比较。
           </p>
         </div>
       )}
@@ -617,7 +617,7 @@ export default function UsDetailPage() {
                   <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">{d.description}</p>
                 </details>
               )}
-              <div className="text-[10px] text-muted-foreground/70 pt-1">AI 生成,仅供参考,不构成投资建议</div>
+              <div className="text-[10px] text-muted-foreground/70 pt-1">AI 生成，仅供参考，不构成投资建议</div>
             </div>
           ) : (
             <p className="text-xs text-muted-foreground leading-relaxed">{d.description}</p>

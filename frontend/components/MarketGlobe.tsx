@@ -231,7 +231,7 @@ export function MarketGlobe({ items, asOf }: { items: GlobalItem[]; asOf?: strin
           className="h-[380px] w-full touch-none select-none sm:h-[440px]"
           style={{ cursor: "grab" }}
           role="img"
-          aria-label="可拖动的地球,标出主要股市当天涨跌"
+          aria-label="可拖动的地球，标出主要股市当天涨跌"
         />
         <div className="pointer-events-none absolute bottom-1 left-1 text-[11px] text-muted-foreground">
           拖动旋转 · 点市场看详情 · 外圈光晕 / 蓝点 = 正在交易({openCount} 个)
@@ -276,7 +276,7 @@ export function MarketGlobe({ items, asOf }: { items: GlobalItem[]; asOf?: strin
             );
           })}
           <div className="px-2.5 pt-1 text-[10px] text-muted-foreground">
-            涨跌截至 {asOf ?? "—"} · 开收盘按当地时钟估算,不含节假日
+            涨跌截至 {asOf ?? "—"} · 开收盘按当地时钟估算，不含节假日
           </div>
         </div>
       </div>

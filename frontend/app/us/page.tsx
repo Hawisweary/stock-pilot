@@ -41,7 +41,7 @@ export default function UsPage() {
       (d.groups ?? []).forEach((gr: { items: GlobalItem[] }) => gr.items.forEach((it) => { m[it.ticker] = it; }));
       setG(m); setAsOf(d.as_of ?? null);
     }).catch(() => {});
-    fetch("/api/market/erp").then((r) => r.json()).then((d) => d?.us && setErp(d.us)).catch(() => {});
+    fetch("/api/market/erp").then((r) => r.json()).then((d) => typeof d?.us?.erp_pct === "number" && setErp(d.us)).catch(() => {});
   }, []);
 
   const spx = g["^GSPC"], tnx = g["^TNX"], dxy = g["DX-Y.NYB"];

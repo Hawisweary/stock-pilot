@@ -11,11 +11,11 @@ export function OverfitPanel({ data, title = "这是本事还是运气(过拟合
   const plateau = data.plateau?.score;
   const pc = (v: number) => `${(v * 100).toFixed(0)}%`;
   const rows: { q: string; a: string; bar: string; bad: boolean; hint: string }[] = [
-    { q: "扣掉“试了很多组”的运气后,最好那组夏普真大于 0 的概率", a: dsr == null ? "数据不够" : pc(dsr), bar: "95% 以上才算", bad: dsr != null && dsr < 0.95,
+    { q: "扣掉“试了很多组”的运气后，最好那组夏普真大于 0 的概率", a: dsr == null ? "数据不够" : pc(dsr), bar: "95% 以上才算", bad: dsr != null && dsr < 0.95,
       hint: "DSR(Deflated Sharpe):最优组夏普超过同样多次无效试验里期望最大夏普的概率" },
-    { q: "挑出来的最好一组,换段数据掉到后一半的概率", a: pbo == null ? "数据不够" : pc(pbo), bar: "50% 以下", bad: pbo != null && pbo > 0.5,
+    { q: "挑出来的最好一组，换段数据掉到后一半的概率", a: pbo == null ? "数据不够" : pc(pbo), bar: "50% 以下", bad: pbo != null && pbo > 0.5,
       hint: "PBO(回测过拟合概率),组合对称交叉验证" },
-    { q: "旁边的参数是不是也好", a: plateau == null ? "最好一组也亏,不算" : plateau.toFixed(2), bar: "接近 1 最好,0.5 以下是孤峰", bad: plateau != null && plateau < 0.5,
+    { q: "旁边的参数是不是也好", a: plateau == null ? "最好一组也亏，不算" : plateau.toFixed(2), bar: "接近 1 最好,0.5 以下是孤峰", bad: plateau != null && plateau < 0.5,
       hint: "相邻格子的平均夏普 ÷ 最优夏普" },
   ];
   return (

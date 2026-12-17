@@ -56,7 +56,7 @@ export function XassetBoard() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold">跨资产信号</h2>
-          <p className="text-xs text-muted-foreground">期货、运价、海外商品、加密、波动率和地缘风险。只读版:每天第一次打开时从公开接口拉取,之后读缓存。</p>
+          <p className="text-xs text-muted-foreground">期货、运价、海外商品、加密、波动率和地缘风险。只读版：每天第一次打开时从公开接口拉取，之后读缓存。</p>
         </div>
         <button onClick={() => load(true)} disabled={loading}
           className="text-xs flex items-center gap-1 px-2 py-1 rounded border border-border hover:bg-muted disabled:opacity-50">
@@ -64,12 +64,12 @@ export function XassetBoard() {
         </button>
       </div>
       {err && <div className="text-sm text-red-500">{err}</div>}
-      {loading && !data && <div className="text-sm text-muted-foreground">第一次加载要并发拉取 36 个序列,约 10 秒…</div>}
+      {loading && !data && <div className="text-sm text-muted-foreground">第一次加载要并发拉取 36 个序列，约 10 秒…</div>}
 
       {data && (
         <>
           <Card>
-            <CardHeader className="pb-2"><CardTitle className="text-sm">研究里样本外通过的信号(只展示,不择时)</CardTitle></CardHeader>
+            <CardHeader className="pb-2"><CardTitle className="text-sm">研究里样本外通过的信号(只展示，不择时)</CardTitle></CardHeader>
             <CardContent className="grid md:grid-cols-3 gap-3">
               {data.signals.map((s) => (
                 <div key={s.x} className="rounded border border-border p-2 space-y-1">

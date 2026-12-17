@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, MoreHorizontal, Search } from "lucide-react";
-import { Panel, SegTabs } from "@/components/PageShell";
+import { Panel } from "@/components/PageShell";
+import { ScoreBands } from "@/components/ScoreBands";
 import { signed, tone } from "@/components/backtest/fmt";
 
 export type Quote = { price: number; change_pct: number; pe_ttm?: number; market_cap?: number };
@@ -81,6 +82,7 @@ export function StockList({ rows, quotes, band, onBand, busyId, actions }: {
 
   return (
     <>
+      <ScoreBands scores={base.map((r) => r.composite_v5).filter((v): v is number => v != null)} counts={counts} band={band} onBand={onBand} />
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <label className="afr-glass flex h-10 w-full items-center gap-2 rounded-full px-4 sm:w-72">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -90,12 +92,7 @@ export function StockList({ rows, quotes, band, onBand, busyId, actions }: {
           <option value="">全部行业</option>
           {industries.map((i) => <option key={i}>{i}</option>)}
         </select>
-        <SegTabs
-          className="!mb-0"
-          value={band}
-          onChange={onBand}
-          tabs={([["all", "全部"], ["high", "60 分以上"], ["mid", "40–60 分"], ["low", "40 分以下"], ["veto", "要回避"]] as const).map(([id, label]) => ({ id, label: `${label} ${counts[id].toLocaleString()}` }))}
-        />
+        <span className="ml-auto text-[13px] text-muted-foreground">{shown.length.toLocaleString()} 只</span>
       </div>
 
       <Panel>

@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { TrendingUp } from "lucide-react";
+import { Panel } from "@/components/PageShell";
 
 interface Forecast {
   year: string;
@@ -30,41 +29,22 @@ export function ConsensusEpsCard({ code }: Props) {
 
   const maxEps = Math.max(...forecasts.map(f => Math.abs(f.eps)));
 
+  const first = forecasts[0], last = forecasts[forecasts.length - 1];
+  const cagr = forecasts.length > 1 && first.eps > 0 && last.eps > 0 ? (Math.pow(last.eps / first.eps, 1 / (forecasts.length - 1)) - 1) * 100 : null;
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-2">
-          <TrendingUp className="h-4 w-4" /> 分析师一致预期 EPS
-          <span className="text-xs font-normal text-muted-foreground ml-1">
-            {meta?.source ?? "东方财富"}{meta?.analyst_count ? ` · ${meta.analyst_count} 位分析师` : ""}
-          </span>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="pt-0 space-y-2">
-        {forecasts.map((f, i) => {
-          const barW = maxEps > 0 ? (Math.abs(f.eps) / maxEps) * 100 : 0;
-          const isPos = f.eps >= 0;
-          return (
-            <div key={i} className="space-y-0.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-muted-foreground">{f.year}E</span>
-                <span className={`font-medium tabular-nums ${isPos ? "text-foreground" : "text-red-600"}`}>
-                  {f.eps.toFixed(4)} 元
-                </span>
-              </div>
-              <div className="h-1.5 bg-muted rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full ${isPos ? "bg-primary" : "bg-red-500"}`}
-                  style={{ width: `${barW}%` }}
-                />
-              </div>
-            </div>
-          );
-        })}
-        <p className="text-[10px] text-muted-foreground pt-1">
-          E = 分析师预测值，非实际披露数据
-        </p>
-      </CardContent>
-    </Card>
+    <Panel
+      title={cagr != null ? `分析师预计每股收益每年${cagr >= 0 ? "增长" : "下降"} ${Math.abs(cagr).toFixed(0)}%` : "分析师预计的每股收益"}
+      sub={`${meta?.source ?? "东方财富"}${meta?.analyst_count ? `，${meta.analyst_count} 位分析师` : ""}。是预测，不是公司公布的数`}
+    >
+      <div className="flex h-[150px] items-end gap-5">
+        {forecasts.map((f) => (
+          <div key={f.year} className="flex h-full max-w-[110px] flex-1 flex-col justify-end text-center text-[13px]">
+            <span className="num font-medium">{f.eps.toFixed(2)}</span>
+            <i className={`mt-1 rounded-t-md border border-b-0 border-dashed ${f.eps >= 0 ? "border-primary/60 bg-primary/20" : "border-down bg-down/20"}`} style={{ height: `${maxEps > 0 ? (Math.abs(f.eps) / maxEps) * 100 : 0}px` }} />
+            <span className="border-t border-border pt-1 text-xs text-muted-foreground">{f.year}</span>
+          </div>
+        ))}
+      </div>
+    </Panel>
   );
 }

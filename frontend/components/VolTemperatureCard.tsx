@@ -113,8 +113,8 @@ export function VolTemperatureCard() {
           </ResponsiveContainer>
         </div>
         <p className="text-[10px] text-muted-foreground leading-relaxed">
-          橙线 30 天平值隐含波动率,灰线标的 20 日已实现波动;VRP 为正表示期权比实际波动贵。
-          用于判断风险高低和仓位,不是涨跌信号:隐含波动率对未来波动有预测力,对方向基本没有。
+          橙线 30 天平值隐含波动率，灰线标的 20 日已实现波动;VRP 为正表示期权比实际波动贵。
+          用于判断风险高低和仓位，不是涨跌信号：隐含波动率对未来波动有预测力，对方向基本没有。
         </p>
       </CardContent>
     </Card>

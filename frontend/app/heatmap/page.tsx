@@ -122,11 +122,11 @@ export default function HeatmapPage() {
         <p className="text-sm text-muted-foreground">暂无 V5 数据，请先在数据页同步 V5 或重算评分。</p>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-12 lg:grid-cols-2">
             <Panel title={`${dimName} · 分数分布`} source={<SourceTag>{vals.length} 只</SourceTag>} className="!mb-0">
               <Histogram values={vals} markers={[{ at: 70, label: "70 分" }]} height={220} />
             </Panel>
-            <Panel title="各行业平均分" source="点一个行业,看下面每只股票" className="!mb-0">
+            <Panel title="各行业平均分" source="点一个行业，看下面每只股票" className="!mb-0">
               <div className="max-h-[252px] overflow-y-auto pr-1">
                 <HBars rows={indAvg} max={100} onPick={setPicked} picked={curInd}
                   tone={(v) => heatColor(v)} />

@@ -44,13 +44,13 @@ function AdjustFig() {
           <line x1="71" y1="40" x2="71" y2="75" stroke={RED} strokeWidth="1" strokeDasharray="2 2" />
           <text x="74" y="60" fontSize="9" fill={RED}>拆股断崖</text>
         </svg>
-        <div className="text-[11px] text-center text-muted-foreground">不复权:有断崖(假摔)</div>
+        <div className="text-[11px] text-center text-muted-foreground">不复权：有断崖(假摔)</div>
       </div>
       <div className="rounded-lg border p-2">
         <svg viewBox="0 0 160 90" className="w-full">
           <polyline points="10,72 40,62 70,50 95,44 120,36 150,26" fill="none" stroke={UP} strokeWidth="2" />
         </svg>
-        <div className="text-[11px] text-center text-muted-foreground">前复权:平滑连续</div>
+        <div className="text-[11px] text-center text-muted-foreground">前复权：平滑连续</div>
       </div>
     </div>
   );

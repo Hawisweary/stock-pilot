@@ -93,7 +93,7 @@ export function GroupManager({ onSelectGroup }: { onSelectGroup?: (g: Group) => 
         <button type="submit" disabled={!newName.trim()} className="h-10 shrink-0 rounded-lg border border-border px-4 text-sm hover:bg-[var(--glass-sel)] disabled:opacity-40">新建分组</button>
       </form>
 
-      {loading ? <div className="afr-glass h-40 animate-pulse rounded-panel" aria-label="加载中" /> : groups.length === 0 ? (
+      {loading ? <div className="h-40 animate-pulse rounded-xl bg-[var(--hair)]" aria-label="加载中" /> : groups.length === 0 ? (
         <Panel><p className="py-6 text-center text-sm text-muted-foreground">还没有分组。在上面起个名字新建一个，把想一起看的股票放进去。</p></Panel>
       ) : groups.map((g) => {
         const scores = g.stocks.map(scoreOf).filter((v): v is number => v != null);

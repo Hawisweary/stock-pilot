@@ -404,7 +404,7 @@ function FactorsLabInner({ mode }: { mode: "factors" | "ml" }) {
               <span className="font-mono text-foreground">{factor.factor_id as string}</span>
               <span className="font-medium text-foreground ml-1">{factor.name as string}</span>
               <span className="ml-1">({factor.category as string})</span>
-              {factor.category === "合成" && <span className="ml-1 text-amber-700 dark:text-amber-500">研究用,未经准入</span>}
+              {factor.category === "合成" && <span className="ml-1 text-amber-700 dark:text-amber-500">研究用，未经准入</span>}
               {" "}— {factorDescription(factor)}
             </div>
           )}
@@ -618,8 +618,8 @@ function FactorsLabInner({ mode }: { mode: "factors" | "ml" }) {
           <CardHeader><CardTitle className="text-sm">遗传规划因子挖掘</CardTitle></CardHeader>
           <CardContent className="text-xs space-y-3">
             <p className="text-muted-foreground">
-              随机搜索时序表达式模板。按时间切段:前段挑选(按 Rank IC 的 NW t 排名),后 30% 检验;前几名只看检验段结果。
-              全部候选(含落选)记入运行明细;结果研究用,未经准入。
+              随机搜索时序表达式模板。按时间切段：前段挑选(按 Rank IC 的 NW t 排名),后 30% 检验；前几名只看检验段结果。
+              全部候选(含落选)记入运行明细；结果研究用，未经准入。
             </p>
             {gpReport && (() => {
               const sel = gpReport.select as { start: string; end: string; days: number } | undefined;
@@ -630,7 +630,7 @@ function FactorsLabInner({ mode }: { mode: "factors" | "ml" }) {
                   {sel && tst && <p>挑选段 {sel.start} ~ {sel.end}({sel.days} 天)· 检验段 {tst.start} ~ {tst.end}({tst.days} 天)</p>}
                   {sb && (
                     <p className="text-muted-foreground">
-                      本轮试了 {sb.n_trials} 个公式:全无效时最好那个的 t 期望约 {sb.expected_max_t_null},第一名挑选段 t 扣掉后剩 {sb.t_minus_expected_max}
+                      本轮试了 {sb.n_trials} 个公式：全无效时最好那个的 t 期望约 {sb.expected_max_t_null},第一名挑选段 t 扣掉后剩 {sb.t_minus_expected_max}
                       · DSR(参考){sb.dsr_ref} · 多重检验门槛 t ≥ {String(gpReport.bonferroni_t ?? "-")}
                     </p>
                   )}
@@ -668,7 +668,7 @@ function FactorsLabInner({ mode }: { mode: "factors" | "ml" }) {
                               const h = w.history as { rows?: number; start?: string; end?: string; error?: string } | undefined;
                               if (!h) return w.test_significant ? "未补" : "只有最新一天(检验段不显著不补)";
                               if (h.error) return `补历史失败:${h.error}`;
-                              return `${h.rows} 行,${h.start}~${h.end}(检验段起,样本外)`;
+                              return `${h.rows} 行,${h.start}~${h.end}(检验段起，样本外)`;
                             })()}
                           </td>
                         </>
@@ -844,7 +844,7 @@ function FactorsLabInner({ mode }: { mode: "factors" | "ml" }) {
           <CardContent className="text-xs space-y-3">
             {icReview && !icReview.pending ? (
               <div className="rounded border p-2 bg-muted/30">
-                <p className="inline-flex items-center gap-1">IC 稳定性复核(只作提醒,不挡合成)：
+                <p className="inline-flex items-center gap-1">IC 稳定性复核(只作提醒，不挡合成)：
                   {icReview.ic_stable_ready
                     ? <span className="inline-flex items-center gap-1 text-primary"><CheckCircle2 className="h-3.5 w-3.5" />稳定</span>
                     : <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-500"><AlertTriangle className="h-3.5 w-3.5" />未达标</span>}
@@ -862,7 +862,7 @@ function FactorsLabInner({ mode }: { mode: "factors" | "ml" }) {
             ) : (
               <p>IC 稳定性复核后台计算中(约几分钟)…</p>
             )}
-            <p className="text-muted-foreground">等权 / IC_IR / 滚动最优各生成一个合成因子(需 AFR_FACTOR_MERGE_ENABLED=true)。每晚不再自动跑,要用时在这里手动运行;结果是研究用、未经准入(IC_IR 权重在样本内定的)</p>
+            <p className="text-muted-foreground">等权 / IC_IR / 滚动最优各生成一个合成因子(需 AFR_FACTOR_MERGE_ENABLED=true)。每晚不再自动跑，要用时在这里手动运行；结果是研究用、未经准入(IC_IR 权重在样本内定的)</p>
             <button onClick={runPresetMerge} disabled={merging}
               className="bg-primary text-primary-foreground px-3 py-1 rounded text-sm disabled:opacity-50">
               {merging ? "合成中…" : "运行预设合成"}
@@ -875,7 +875,7 @@ function FactorsLabInner({ mode }: { mode: "factors" | "ml" }) {
                     {r.error ? `${r.preset}: ${r.error}` : `${r.preset} → ${r.factor_id} (${r.merged_count} 只)`}
                     {r.oos?.test && (
                       <span className="block text-muted-foreground">
-                        权重用 {r.oos.fit_end} 之前的数据定;检验段({r.oos.test_start} 起)IC_IR 合成 IC {String(r.oos.test.ic_ir.mean_ic)} / NW t {String(r.oos.test.ic_ir.nw_t ?? "-")}(有效样本 {r.oos.test.ic_ir.n_eff})vs 等权 IC {String(r.oos.test.equal.mean_ic)} / NW t {String(r.oos.test.equal.nw_t ?? "-")}
+                        权重用 {r.oos.fit_end} 之前的数据定；检验段({r.oos.test_start} 起)IC_IR 合成 IC {String(r.oos.test.ic_ir.mean_ic)} / NW t {String(r.oos.test.ic_ir.nw_t ?? "-")}(有效样本 {r.oos.test.ic_ir.n_eff})vs 等权 IC {String(r.oos.test.equal.mean_ic)} / NW t {String(r.oos.test.equal.nw_t ?? "-")}
                       </span>
                     )}
                   </li>

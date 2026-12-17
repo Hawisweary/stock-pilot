@@ -205,7 +205,7 @@ export default function EtfDetailPage() {
                   <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">{p.overview}</p>
                 </details>
               )}
-              <div className="text-[10px] text-muted-foreground/70 pt-1">AI 生成,仅供参考,不构成投资建议</div>
+              <div className="text-[10px] text-muted-foreground/70 pt-1">AI 生成，仅供参考，不构成投资建议</div>
             </div>
           ) : (
             <p className="text-xs text-muted-foreground leading-relaxed">{p.overview}</p>

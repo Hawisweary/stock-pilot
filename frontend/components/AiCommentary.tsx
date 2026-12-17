@@ -1,9 +1,6 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { AiAnalysis } from "@/lib/api";
-import { Sparkles, ThumbsUp, AlertTriangle, TrendingUp, Shield, FileText, BarChart3 } from "lucide-react";
 
 interface StructuredSummary {
   overall: string;
@@ -36,13 +33,6 @@ export function AiCommentary({ analysis, loading }: Props) {
   );
   if (!analysis) return null;
 
-  const ratingColor: Record<string, string> = {
-    "优秀": "bg-green-100 text-green-700", "良好": "bg-blue-100 text-blue-700",
-    "一般": "bg-yellow-100 text-yellow-700", "需关注": "bg-red-100 text-red-700",
-    "推荐": "bg-green-100 text-green-700", "中性": "bg-yellow-100 text-yellow-700",
-    "谨慎": "bg-red-100 text-red-700",
-  };
-
   // U3-5: 检测结构化 JSON 摘要
   const structured = analysis.summary ? detectAnalysisFormat(analysis.summary) : null;
 
@@ -51,92 +41,36 @@ export function AiCommentary({ analysis, loading }: Props) {
   const risk = (analysis as any).risk || {};
   const financials = (analysis as any).financials || {};
 
+  const blocks: [string, [string, string | undefined][]][] = [
+    ["管理层", [["战略", mda.strategy], ["语气", mda.tone], ["资本配置", mda.capital_allocation]]],
+    ["风险", [["最大风险", risk.top_risk], ["竞争", risk.competition], ["财务", risk.financial]]],
+    ["财务", [["利润率", financials.margin_trend], ["现金流", financials.cashflow_quality], ["资产负债", financials.balance_sheet_health]]],
+  ];
+  const good = structured?.highlights?.length ? structured.highlights : analysis.strengths;
+  const bad = structured?.risks?.length ? structured.risks : analysis.weaknesses;
+  const list = (title: string, items: string[]) => items.length > 0 && (
+    <div>
+      <h3 className="mb-1 text-[13px] font-medium">{title}</h3>
+      <ul className="list-disc space-y-1 pl-4 text-[13px] text-muted-foreground marker:text-border">{items.map((x, i) => <li key={i}>{x}</li>)}</ul>
+    </div>
+  );
   return (
-    <div className="space-y-3">
-      {/* 源 + 评级 */}
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span>{analysis.source === "llm" ? "🤖 DeepSeek AI" : "📋 规则引擎"} · {analysis.generated_at}</span>
-        <Badge className={ratingColor[analysis.overall_rating] || "bg-gray-100"}>{analysis.overall_rating}</Badge>
-      </div>
-
-      {/* 总结 — 结构化路径 or 纯文本 */}
-      {structured ? (
-        <div className="space-y-2">
-          <p className="text-sm leading-relaxed">{structured.overall}</p>
-          {(structured.highlights ?? []).length > 0 && (
-            <div>
-              <p className="text-xs font-medium text-green-700 mb-0.5">亮点</p>
-              <ul className="space-y-0.5">{(structured.highlights ?? []).map((h, i) => <li key={i} className="text-xs text-muted-foreground">• {h}</li>)}</ul>
-            </div>
-          )}
-          {(structured.risks ?? []).length > 0 && (
-            <div>
-              <p className="text-xs font-medium text-red-700 mb-0.5">风险</p>
-              <ul className="space-y-0.5">{(structured.risks ?? []).map((r, i) => <li key={i} className="text-xs text-muted-foreground">• {r}</li>)}</ul>
-            </div>
-          )}
-          {structured.valuation && (
-            <p className="text-xs text-muted-foreground"><TrendingUp className="h-3 w-3 inline mr-1"/>{structured.valuation}</p>
-          )}
-        </div>
-      ) : (
-        analysis.summary && <p className="text-sm leading-relaxed">{analysis.summary}</p>
-      )}
-
-      {/* 三块分析 */}
-      <div className="grid grid-cols-3 gap-2">
-        {mda.strategy && (
-          <Card className="border-purple-100">
-            <CardHeader className="p-2 pb-0"><CardTitle className="text-xs flex items-center gap-1"><FileText className="h-3 w-3" />管理层</CardTitle></CardHeader>
-            <CardContent className="p-2 text-xs space-y-1">
-              <p><span className="text-muted-foreground">战略:</span> {mda.strategy}</p>
-              {mda.tone && <p><span className="text-muted-foreground">语气:</span> {mda.tone}</p>}
-              {mda.capital_allocation && <p><span className="text-muted-foreground">资本配置:</span> {mda.capital_allocation}</p>}
-            </CardContent>
-          </Card>
-        )}
-        {risk.top_risk && (
-          <Card className="border-red-100">
-            <CardHeader className="p-2 pb-0"><CardTitle className="text-xs flex items-center gap-1"><Shield className="h-3 w-3" />风险</CardTitle></CardHeader>
-            <CardContent className="p-2 text-xs space-y-1">
-              <p className="text-red-700 font-medium">最大风险: {risk.top_risk}</p>
-              {risk.competition && <p><span className="text-muted-foreground">竞争:</span> {risk.competition}</p>}
-              {risk.financial && <p><span className="text-muted-foreground">财务:</span> {risk.financial}</p>}
-            </CardContent>
-          </Card>
-        )}
-        {financials.margin_trend && (
-          <Card className="border-blue-100">
-            <CardHeader className="p-2 pb-0"><CardTitle className="text-xs flex items-center gap-1"><BarChart3 className="h-3 w-3" />财务</CardTitle></CardHeader>
-            <CardContent className="p-2 text-xs space-y-1">
-              <p><span className="text-muted-foreground">利润率:</span> {financials.margin_trend}</p>
-              {financials.cashflow_quality && <p><span className="text-muted-foreground">现金流:</span> {financials.cashflow_quality}</p>}
-              {financials.balance_sheet_health && <p><span className="text-muted-foreground">资产负债:</span> {financials.balance_sheet_health}</p>}
-            </CardContent>
-          </Card>
-        )}
-      </div>
-
-      {/* 优势/风险 (经典视图) */}
-      <div className="grid grid-cols-2 gap-3">
-        {analysis.strengths.length > 0 && (
-          <div>
-            <h4 className="flex items-center gap-1 text-xs font-medium text-green-700 mb-1"><ThumbsUp className="h-3 w-3"/> 优势</h4>
-            <ul className="space-y-0.5">{analysis.strengths.map((s,i)=><li key={i} className="text-xs text-muted-foreground">• {s}</li>)}</ul>
-          </div>
-        )}
-        {analysis.weaknesses.length > 0 && (
-          <div>
-            <h4 className="flex items-center gap-1 text-xs font-medium text-red-700 mb-1"><AlertTriangle className="h-3 w-3"/> 风险</h4>
-            <ul className="space-y-0.5">{analysis.weaknesses.map((w,i)=><li key={i} className="text-xs text-muted-foreground">• {w}</li>)}</ul>
-          </div>
-        )}
-      </div>
-
-      {/* 估值观点 */}
-      {analysis.valuation_view && (
-        <div className="text-xs text-muted-foreground"><TrendingUp className="h-3 w-3 inline mr-1"/>{analysis.valuation_view}</div>
-      )}
+    <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">
+        总评 <b className="text-sm font-semibold text-foreground">{analysis.overall_rating}</b>，{analysis.source === "llm" ? "AI" : "按规则"}写于 {analysis.generated_at?.slice(0, 10)}
+      </p>
+      {(structured?.overall ?? analysis.summary) && <p className="max-w-[68ch] text-sm leading-relaxed">{structured?.overall ?? analysis.summary}</p>}
+      <div className="grid gap-5 sm:grid-cols-2">{list("好的地方", good)}{list("要小心的地方", bad)}</div>
+      {blocks.map(([name, rows]) => {
+        const have = rows.filter(([, v]) => v);
+        return have.length > 0 && (
+          <dl key={name} className="border-t border-[var(--hair)] pt-3 text-[13px]">
+            <div className="mb-1 font-medium">{name}</div>
+            {have.map(([k, v]) => <div key={k} className="grid grid-cols-[5em_1fr] py-0.5"><dt className="text-muted-foreground">{k}</dt><dd>{v}</dd></div>)}
+          </dl>
+        );
+      })}
+      {(structured?.valuation ?? analysis.valuation_view) && <p className="text-[13px] text-muted-foreground">估值：{structured?.valuation ?? analysis.valuation_view}</p>}
     </div>
   );
 }

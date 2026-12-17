@@ -32,7 +32,7 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
     market_cap_band: 保留市值在 [self/(1+band), self*(1+band)] 内的同行，默认 ±50%
     """
     stock = execute_sql(
-        "SELECT id, code, name, industry, industry_sw FROM stocks WHERE id=?",
+        "SELECT id, code, name, industry, industry_sw, industry_sw2 FROM stocks WHERE id=?",
         (stock_id,),
     )
     if not stock:
@@ -45,7 +45,7 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
 
     peers_raw = execute_sql(
         """
-        SELECT s.id, s.code, s.name FROM stocks s
+        SELECT s.id, s.code, s.name, s.industry_sw2 FROM stocks s
         WHERE s.is_active=1 AND s.id!=?
           AND (s.industry_sw=? OR s.industry=?)
         ORDER BY s.code
@@ -109,6 +109,7 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
                 "code": p["code"],
                 "name": p["name"],
                 "is_current": False,
+                "industry_sw2": p.get("industry_sw2"),
                 **m,
             }
         )
@@ -126,6 +127,12 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
         sized = [m for m in all_peers if m.get("market_cap")]
         peer_rows = sorted(sized, key=lambda m: abs(math.log(float(m["market_cap"]) / float(self_cap))))[:NEAREST_PEERS]
         basis = "nearest"
+
+    # 散点图用:同一个二级行业的全部股票(二级太少就用一级),不按市值筛
+    sw2 = (s.get("industry_sw2") or "").strip()
+    same2 = [m for m in all_peers if sw2 and (m.get("industry_sw2") or "").strip() == sw2]
+    field_rows = same2 if len(same2) >= NEAREST_PEERS else all_peers
+    keep = ("code", "name", "pe_ttm", "composite_v5", "market_cap")
 
     self_row = {
         "code": s["code"],
@@ -177,6 +184,10 @@ def build_deep_peer_analysis(stock_id: int, market_cap_band: float = 0.5) -> dic
         "peer_count": len(peer_rows),
         "market_cap_band": market_cap_band,
         "peer_basis": basis,
+        "field": {
+            "industry": sw2 if field_rows is same2 else sw,
+            "rows": [{k: m.get(k) for k in keep} for m in field_rows],
+        },
         "self": self_row,
         "peers": peer_rows,
         "percentiles": percentiles,

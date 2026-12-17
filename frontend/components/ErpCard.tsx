@@ -83,7 +83,7 @@ export function ErpCard() {
         </div>
         {s.stale_months != null && s.stale_months > 2 && (
           <div className="text-amber-700 dark:text-amber-500">
-            数据滞后 {s.stale_months} 个月(盈利到 {s.earnings_end}),只能看历史位置,不代表现在
+            数据滞后 {s.stale_months} 个月(盈利到 {s.earnings_end}),只能看历史位置，不代表现在
           </div>
         )}
         <div className="h-40">

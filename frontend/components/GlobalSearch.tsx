@@ -130,7 +130,7 @@ export function GlobalSearch({ flags }: { flags?: Partial<Record<FeatureFlag, bo
         </div>
         <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
           {results.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">没有匹配,试试代码、股票名或“回测”“VaR”</p>
+            <p className="py-6 text-center text-sm text-muted-foreground">没有匹配，试试代码、股票名或“回测”“VaR”</p>
           ) : (
             results.map((r, i) => (
               <div

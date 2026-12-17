@@ -19,7 +19,7 @@ interface Props {
   onImported?: (codes: string[]) => void;
 }
 
-const TEMPLATE_CSV = "代码,市场\n000333,SZ\n600519,SH\n";
+const TEMPLATE_CSV = "代码，市场\n000333,SZ\n600519,SH\n";
 const CODE_RE = /^\d{6}$/;
 
 function parseMarket(raw: string): string {
@@ -162,7 +162,7 @@ export function CsvImportDialog({ open, onClose, existingCodes = new Set(), onIm
             >
               <Upload className="h-8 w-8 mx-auto text-muted-foreground" />
               <p className="text-sm text-muted-foreground">拖拽 CSV 文件到此处，或点击选择</p>
-              <p className="text-xs text-muted-foreground">格式：代码,市场（市场可省略，自动推断）</p>
+              <p className="text-xs text-muted-foreground">格式：代码，市场（市场可省略，自动推断）</p>
               <input
                 ref={fileRef}
                 type="file"

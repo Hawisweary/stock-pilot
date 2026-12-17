@@ -114,7 +114,7 @@ export default function EtfPage() {
                 { label: "成交额合计", value: fmtAmount(amt), sub: asOf ?? "" },
               ]}
             />
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-x-12 lg:grid-cols-2">
               <Panel title="各类别 · 当天平均涨跌" source="点类别筛选下面的表" className="!mb-0">
                 <HBars
                   rows={[...catRows].sort((a, b) => b.chg - a.chg).map((r) => ({ key: r.c, label: r.c, value: r.chg, sub: `${r.n} 只` }))}

@@ -519,6 +519,8 @@ export interface DeepPeersResponse {
   peer_count: number;
   market_cap_band?: number;
   peer_basis?: "band" | "nearest";
+  /** 同一个细分行业的全部股票,散点图用 */
+  field?: { industry: string; rows: { code: string; name: string; pe_ttm: number | null; composite_v5: number | null; market_cap: number | null }[] };
   self: Record<string, unknown>;
   peers: Record<string, unknown>[];
   percentiles: Record<string, number | null>;

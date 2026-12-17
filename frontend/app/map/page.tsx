@@ -20,34 +20,30 @@ export default function MapPage() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder={`想查什么?比如 VaR、龙虎榜、ERP、质量因子……(共 ${NAV.length} 类 ${total} 页)`}
+          placeholder={`想查什么？比如 VaR、龙虎榜、ERP、质量因子……（共 ${NAV.length} 类 ${total} 页）`}
           className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           aria-label="按概念找页面"
         />
         {hits && <span className="text-xs text-muted-foreground">{hits.size} 页</span>}
       </label>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-x-12 gap-y-9 md:grid-cols-2 xl:grid-cols-3">
         {NAV.map((sec) => {
           const Icon = sec.icon;
           const pages = sec.pages.filter((p) => !hits || hits.has(p.href));
           if (hits && !pages.length) return null;
           return (
-            <section key={sec.id} className="afr-glass rounded-panel p-4">
-              <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+            <section key={sec.id} className="border-t border-border pt-3">
+              <h2 className="mb-1 flex items-center gap-2 text-base font-semibold">
                 <Icon className="h-4 w-4 text-primary" aria-hidden="true" /> {sec.label}
               </h2>
               <ul className="space-y-1">
                 {pages.map((p) => (
                   <li key={p.href}>
-                    <Link href={p.href} className="block rounded-xl px-2.5 py-2 transition-colors hover:bg-[var(--glass-strong)]">
-                      <div className="text-sm font-medium">{p.label}</div>
+                    <Link href={p.href} className="group block py-2">
+                      <div className="text-sm font-medium group-hover:text-primary">{p.label}</div>
                       <div className="mt-0.5 text-xs text-muted-foreground">{p.question}</div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {p.keywords.split(/\s+/).filter(Boolean).slice(0, 8).map((k) => (
-                          <span key={k} className="rounded-full bg-[var(--hair)] px-1.5 py-px text-[10px] text-muted-foreground">{k}</span>
-                        ))}
-                      </div>
+                      {hits && <div className="mt-0.5 text-xs text-muted-foreground">{p.keywords.split(/\s+/).filter(Boolean).slice(0, 8).join("、")}</div>}
                     </Link>
                   </li>
                 ))}

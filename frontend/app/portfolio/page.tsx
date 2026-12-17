@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useMemo, useRef, Suspense, Fragment } from "react";
 import { useSearchParams } from "next/navigation";
-import { Bell, AlertTriangle, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { KpiStrip, PageHeader, Panel, SegTabs } from "@/components/PageShell";
 import { LineCompare } from "@/components/LineCompare";
+import { HoldingsBar } from "@/components/Shapes";
 import { signed, tone } from "@/components/backtest/fmt";
 import { useHashTab } from "@/lib/useHashTab";
 import { BetaDualChart } from "@/components/BetaDualChart";
@@ -408,7 +409,7 @@ function PortfolioInner() {
     } catch (e) { toast.error(e instanceof Error ? e.message : "删除失败"); }
   };
 
-  const positions = selected?.positions || [];
+  const positions = [...(selected?.positions || [])].sort((a, b) => (b.weight_pct ?? 0) - (a.weight_pct ?? 0));
   const showTurtleTools =
     buildStrategy === "turtle" ||
     selected?.settings?.default_strategy === "turtle" ||
@@ -427,6 +428,9 @@ function PortfolioInner() {
     const b0 = pts.length ? close.get(pts[0].date) : undefined;
     return { a: pts, b: b0 ? pts.map((x) => ({ date: x.date, value: (close.get(x.date)! / b0 - 1) * 100 })) : [] };
   }, [navSeries, hs300, selected]);
+  const endA = chart?.a.at(-1)?.value, endB = chart?.b.at(-1)?.value;
+  const gap = endA != null && endB != null ? endA - endB : null;
+  const bothDown = endA != null && endB != null && endA < 0 && endB < 0;
   const journal = (selected?.journal || []).filter((j) =>
     journalFilter === "all" ? true : j.action === journalFilter
   );
@@ -436,40 +440,41 @@ function PortfolioInner() {
 
   return (
     <div className="max-w-[1320px]">
-      <PageHeader actions={
-        creating ? (
-          <form className="flex items-center gap-2 text-[13px]" onSubmit={(e) => { e.preventDefault(); create(); setCreating(false); }}>
-            <label className="text-muted-foreground">初始资金 <input type="number" min={10000} step={10000} value={createCash} onChange={(e) => setCreateCash(+e.target.value)} autoFocus className="ml-1 w-28 rounded-lg border border-border bg-transparent px-2 py-1 font-mono" /></label>
-            <button className="rounded-lg bg-primary px-3.5 py-1.5 font-medium text-primary-foreground hover:bg-primary/90">建立</button>
-            <button type="button" onClick={() => setCreating(false)} className="px-1.5 text-muted-foreground hover:text-foreground">取消</button>
-          </form>
-        ) : <button onClick={() => setCreating(true)} className="afr-glass rounded-lg px-3.5 py-1.5 text-[13px] font-medium hover:text-primary">新建组合</button>
-      } />
-
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[15.5rem_minmax(0,1fr)]">
-        {/* 手机上用下拉,桌面用左侧列表 */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 lg:grid-cols-[14.5rem_minmax(0,1fr)]">
+        {/* 手机上用下拉,桌面用左侧列表;条长 = 赚亏多少 */}
         <select aria-label="选组合" value={selected?.id ?? ""} onChange={(e) => select(Number(e.target.value))} className="afr-glass w-full rounded-lg px-3 py-2.5 text-sm lg:hidden">
           {ranked.map((p) => <option key={p.id} value={p.id}>{p.name} {signed(p.ret)}</option>)}
         </select>
-        <nav aria-label="组合列表" className="afr-glass hidden self-start rounded-panel p-2 lg:block">
-          {ranked.map((p) => (
-            <button key={p.id} onClick={() => select(p.id)} aria-current={selected?.id === p.id}
-              className={`flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm transition-colors ${selected?.id === p.id ? "bg-[var(--glass-strong)] font-semibold text-primary" : "hover:bg-[var(--glass-sel)]"}`}>
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className={`num text-[13px] font-normal ${tone(p.ret)}`}>{signed(p.ret)}</span>
-            </button>
-          ))}
-          {pfs.length === 0 && <div className="space-y-2 p-2">{[...Array(8)].map((_, i) => <Skeleton key={i} className="h-5" />)}</div>}
+        <nav aria-label="组合列表" className="hidden self-start lg:block">
+          <h2 className="mb-2 text-[13px] text-muted-foreground">{pfs.length || ""} 个模拟组合，赚得多的在上面</h2>
+          {ranked.map((p) => {
+            const on = selected?.id === p.id;
+            return (
+              <button key={p.id} type="button" onClick={() => select(p.id)} aria-current={on ? "true" : undefined}
+                className={`relative flex w-full items-center gap-2 border-b border-[var(--hair)] py-[7px] pl-3 pr-2 text-left text-sm transition-colors ${on ? "font-semibold text-primary" : "hover:text-primary"}`}>
+                {on && <i className="absolute inset-y-1 left-0 w-[3px] rounded-full bg-primary" />}
+                <i className={`absolute inset-y-[3px] right-0 rounded-l-[4px] ${p.ret >= 0 ? "bg-up/15" : "bg-down/15"}`} style={{ width: `${Math.min(62, (Math.abs(p.ret) / Math.max(1, ...ranked.map((x) => Math.abs(x.ret)))) * 62)}%` }} />
+                <span className="relative min-w-0 flex-1 truncate">{p.name}</span>
+                <span className={`num relative text-[13px] font-normal ${tone(p.ret)}`}>{signed(p.ret)}</span>
+              </button>
+            );
+          })}
+          {pfs.length === 0 && <div className="space-y-2">{[...Array(8)].map((_, i) => <Skeleton key={i} className="h-6" />)}</div>}
+          {creating ? (
+            <form className="mt-3 space-y-2 text-[13px]" onSubmit={(e) => { e.preventDefault(); create(); setCreating(false); }}>
+              <label className="block text-muted-foreground">初始资金<input type="number" min={10000} step={10000} value={createCash} onChange={(e) => setCreateCash(+e.target.value)} autoFocus className="num mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground" /></label>
+              <button className="rounded-lg bg-primary px-3.5 py-1.5 font-medium text-primary-foreground hover:bg-primary/90">建立</button>
+              <button type="button" onClick={() => setCreating(false)} className="ml-1 px-2 text-muted-foreground hover:text-foreground">取消</button>
+            </form>
+          ) : <button type="button" onClick={() => setCreating(true)} className="mt-3 pl-3 text-[13px] text-primary hover:underline">新建组合</button>}
         </nav>
 
         {!selected ? <Skeleton className="h-[520px] w-full" /> : (
-        <div className="min-w-0">
-          <h2 className="mb-3 text-lg font-semibold leading-snug">
-            {selected.name}{acctPct == null ? "" : acctPct >= 0 ? ` 赚了 ${acctPct.toFixed(1)}%` : ` 亏了 ${Math.abs(acctPct).toFixed(1)}%`}
-            <span className="ml-2 text-[13px] font-normal text-muted-foreground">
-              {selected.created_at?.slice(0, 10)} 建立{metrics ? ` · 跑了 ${metrics.days_running} 天` : ""} · {strategies.find((x) => x.id === selected.settings?.default_strategy)?.label ?? "手动"}
-            </span>
-          </h2>
+        <div className="min-w-0 lg:border-l lg:border-border lg:pl-8">
+          <PageHeader
+            title={`${selected.name}${acctPct == null ? "" : acctPct >= 0 ? ` 赚了 ${acctPct.toFixed(1)}%` : ` 亏了 ${Math.abs(acctPct).toFixed(1)}%`}`}
+            question={[`${selected.created_at?.slice(0, 10)} 建立`, metrics && `跑了 ${metrics.days_running} 天`, `策略：${strategies.find((x) => x.id === selected.settings?.default_strategy)?.label ?? "手动"}`].filter(Boolean).join("，")}
+          />
 
           <KpiStrip items={[
             { label: "总资产", value: yuanFull(selected.total_value), sub: `现金 ${yuanFull(selected.cash)} · 起始 ${yuanFull(selected.initial_cash)}` },
@@ -481,9 +486,9 @@ function PortfolioInner() {
           ]} />
 
           {rebalancePreview?.due && (
-            <section aria-label="下次调仓" className="afr-glass mb-4 rounded-panel px-5 py-2.5 text-sm">
+            <section aria-label="下次调仓" className="mb-7 rounded-xl bg-amber-500/[0.16] px-4 py-2.5 text-sm">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <i className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+                <b className="font-semibold">{rebalancePreview.skip_next_rebalance ? "不调仓" : "要调仓"}</b>
                 <span className="min-w-0 flex-1">
                   {rebalancePreview.skip_next_rebalance ? "这次调仓已取消，到期后顺延一轮"
                     : <>{rebalancePreview.days_left === 0 ? "今天" : "明天"}收盘后定调仓计划，{rebalancePreview.execute_date ?? "下一个交易日"} 开盘成交：{
@@ -501,11 +506,11 @@ function PortfolioInner() {
                     } catch { toast.error("操作失败"); }
                     finally { setSkipBusy(false); }
                   }}
-                  className="shrink-0 rounded-lg border border-border px-3 py-1 text-[13px] hover:bg-[var(--glass-sel)] disabled:opacity-50"
+                  className="shrink-0 rounded-lg border border-amber-800/40 px-3 py-1 text-[13px] hover:bg-amber-500/20 disabled:opacity-50 dark:border-amber-400/40"
                 >{rebalancePreview.skip_next_rebalance ? "恢复调仓" : "取消这次"}</button>
               </div>
               {!rebalancePreview.skip_next_rebalance && rebalancePreview.preview_buy.length + rebalancePreview.preview_sell.length > 0 && (
-                <details className="mt-1 pl-5 text-[13px]">
+                <details className="mt-1 text-[13px]">
                   <summary className="cursor-pointer select-none text-muted-foreground hover:text-foreground">看是哪几只</summary>
                   <div className="grid gap-x-8 gap-y-2 pt-1.5 sm:grid-cols-2">
                     {([["买入", "text-up", rebalancePreview.preview_buy.map((x) => ({ ...x, n: x.est_shares }))], ["卖出", "text-down", rebalancePreview.preview_sell.map((x) => ({ ...x, n: x.shares }))]] as const).map(([label, cls, rows]) => rows.length > 0 && (
@@ -523,7 +528,8 @@ function PortfolioInner() {
               )}
             </section>
           )}
-          <Panel title="和大盘比" source={chart?.b.length ? "从建立那天起的累计收益" : "累计收益"}>
+          <Panel title={gap == null ? "累计收益" : `比大盘${bothDown ? (gap >= 0 ? "少亏" : "多亏") : gap >= 0 ? "多赚" : "少赚"} ${Math.abs(gap).toFixed(1)} 个百分点`}
+            sub={gap == null ? undefined : "从建立那天算起。红色是跑赢沪深 300 的时候，绿色是跑输"}>
             {!navSeries ? <Skeleton className="h-[300px] w-full" />
               : chart && chart.a.length > 1 ? <LineCompare a={chart.a} b={chart.b} aName="组合" bName="沪深 300" height={300} />
               : <p className="py-16 text-center text-sm text-muted-foreground">净值记录还不够画图，每天收盘后记一笔</p>}
@@ -534,18 +540,15 @@ function PortfolioInner() {
           {tab === "holdings" && (
             <>
               {scoreAlerts.length > 0 && (
-                <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
-                  <div className="text-xs font-medium text-amber-800 dark:text-amber-400 flex items-center gap-1">
-                    <AlertTriangle className="h-3.5 w-3.5" /> 触发式调仓信号（{scoreAlerts.length} 只）
-                  </div>
+                <div className="mb-7 rounded-xl bg-amber-500/[0.16] px-4 py-2.5 text-sm">
+                  <b className="font-semibold">{scoreAlerts.length} 只持仓评分掉下来了，可以换掉</b>
                   {scoreAlerts.map((a) => (
-                    <div key={a.code} className="flex items-center justify-between text-xs gap-2">
+                    <div key={a.code} className="flex items-center justify-between gap-2 py-1 text-[13px]">
                       <span>
-                        <span className="font-mono font-bold">{a.code}</span>
-                        <span className="ml-1 text-muted-foreground">{a.name}</span>
+                        {a.name} <span className="num text-xs text-muted-foreground">{a.code}</span>
                         <span className="ml-2">
                           {a.trigger === "exclude"
-                            ? <span className="text-destructive font-medium">强否决</span>
+                            ? <span className="text-destructive font-medium">要回避</span>
                             : <span className="text-amber-700 dark:text-amber-500">{a.score_label ?? "V5"} {a.composite_v5?.toFixed(1) ?? "—"}</span>}
                         </span>
                       </span>
@@ -568,17 +571,19 @@ function PortfolioInner() {
                             setReplacingCode(null);
                           }
                         }}
-                        className="text-[10px] px-2 py-0.5 rounded border border-amber-500/40 text-amber-700 dark:text-amber-500 hover:bg-amber-500/10 disabled:opacity-50 whitespace-nowrap"
+                        className="whitespace-nowrap rounded-lg border border-amber-800/40 px-2.5 py-1 hover:bg-amber-500/20 disabled:opacity-50 dark:border-amber-400/40"
                       >
-                        {replacingCode === a.code ? "替换中…" : "一键替换"}
+                        {replacingCode === a.code ? "替换中…" : "换一只"}
                       </button>
                     </div>
                   ))}
                 </div>
               )}
-              <Panel title={`${positions.length} 只持仓`} source="点一行看这只从买入到现在的表现">
-                {positions.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">现在是空仓</p> : (
-                  <div className="overflow-x-auto">
+              <Panel title={positions.length ? `${positions.length} 只持仓，${positions.filter((p) => (p.pnl_pct ?? 0) > 0).length} 只在赚` : "持仓"} sub={positions.length ? "长条是每只占多少钱，红的在赚，绿的在亏，颜色越深赚亏越多" : undefined}>
+                {positions.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">现在是空仓</p> : (<>
+                  <HoldingsBar cashPct={selected.total_value ? (selected.cash / selected.total_value) * 100 : 0}
+                    rows={positions.map((p) => ({ key: p.code, label: p.name ?? p.code, weight: p.weight_pct ?? 0, pnl: p.pnl_pct ?? 0 }))} onPick={(c) => toggleHold(c, selected.id)} />
+                  <div className="mt-4 overflow-x-auto">
                     <table className="w-full min-w-[560px] text-[13px]">
                       <thead><tr className="border-b border-border text-right text-xs text-muted-foreground [&>th]:py-1.5 [&>th]:font-normal">
                         <th className="text-left">股票</th><th>股数</th><th>现价</th><th>成本</th>
@@ -597,12 +602,12 @@ function PortfolioInner() {
                             />
                             {expHold === p.code && (
                               <tr>
-                                <td colSpan={showTurtleTools ? 8 : 7} className="bg-muted/20 px-3 py-2">
+                                <td colSpan={showTurtleTools ? 8 : 7} className="px-3 py-2">
                                   {holdPerf[p.code]
                                     ? (holdPerf[p.code].error
-                                        ? <p className="text-[11px] text-muted-foreground">{holdPerf[p.code].error}</p>
+                                        ? <p className="text-[13px] text-muted-foreground">{holdPerf[p.code].error}</p>
                                         : <PositionPerfDetail p={holdPerf[p.code]} />)
-                                    : <div className="text-[11px] text-muted-foreground">加载中…</div>}
+                                    : <div className="text-[13px] text-muted-foreground">加载中…</div>}
                                 </td>
                               </tr>
                             )}
@@ -611,7 +616,7 @@ function PortfolioInner() {
                       </tbody>
                     </table>
                   </div>
-                )}
+                </>)}
               </Panel>
               {pending.length > 0 && (
                 <Panel title={`${pending.length} 笔等着成交`} source="收盘后生成，下一个交易日开盘成交">
@@ -620,12 +625,12 @@ function PortfolioInner() {
                       const buy = o.kind === "turtle_buy";
                       const sell = o.kind.endsWith("_sell");
                       return (
-                        <div key={i} className="border-b border-border/50 py-1 flex justify-between gap-2 font-mono tabular-nums">
+                        <div key={i} className="flex justify-between gap-2 border-b border-[var(--hair)] py-1.5 last:border-0">
                           <span className={buy ? "text-up shrink-0" : sell ? "text-down shrink-0" : "shrink-0"}>
                             {kindLabel(o.kind)}
                           </span>
-                          <span className="flex-1 text-muted-foreground truncate text-center">
-                            {o.code ? `${o.code}${o.name ? " " + o.name : ""}${o.shares ? " ×" + o.shares : ""}` : "全组合调仓"}
+                          <span className="flex-1 text-muted-foreground truncate">
+                            {o.code ? `${o.name ?? ""} ${o.code}${o.shares ? ` ${o.shares} 股` : ""}` : "全组合调仓"}
                           </span>
                           <span className="shrink-0 text-muted-foreground">{o.execute_date} 开盘</span>
                         </div>
@@ -712,7 +717,7 @@ function PortfolioInner() {
                         key={preset.id}
                         type="button"
                         onClick={() => applyPreset(preset, false)}
-                        className="text-[10px] px-2 py-1 rounded border hover:bg-muted"
+                        className="rounded-full border border-border px-3 py-1 text-[13px] hover:border-primary hover:text-primary"
                       >
                         {preset.label}
                       </button>
@@ -721,7 +726,7 @@ function PortfolioInner() {
                       <button
                         type="button"
                         onClick={() => applyPreset(PORTFOLIO_PRESETS.find((p) => p.id === "turtle")!, true)}
-                        className="text-[10px] px-2 py-1 rounded border border-primary text-primary hover:bg-primary/5"
+                        className="rounded-full border border-primary px-3 py-1 text-[13px] text-primary hover:bg-primary/5"
                       >
                         保存海龟预设
                       </button>
@@ -735,28 +740,28 @@ function PortfolioInner() {
                     strategies={strategies} combinations={combinations}
                     onPreview={runPreview} onBuild={buildTop} />
                   {preview && (
-                    <div className="border rounded p-2 text-[10px] bg-muted/50">
-                      <div className="font-medium mb-1">建仓预览</div>
+                    <div className="border-t border-border pt-3 text-[13px]">
+                      <h3 className="mb-1 font-medium">会买这些</h3>
                       {preview.preview.map((p) => (
                         <div key={p.code} className="flex justify-between gap-2">
-                          <span>{p.code} {p.name}</span>
+                          <span>{p.name} <span className="num text-xs text-muted-foreground">{p.code}</span></span>
                           <span className="text-right">{p.shares}股 · ¥{p.est_cost}{p.price_label ? <span className="text-muted-foreground ml-1">({p.quote_date})</span> : null}</span>
                         </div>
                       ))}
                     </div>
                   )}
                   {showTurtleTools && (
-                    <div className="border rounded p-2 text-[10px] bg-muted/30 space-y-2">
+                    <div className="space-y-2 border-t border-border pt-3 text-[13px]">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">海龟止损</span>
                         <span className="text-muted-foreground">
-                          lookback {buildLookback} · 每日收盘扫描 2N 止损，次日 9:30 开盘执行
+                          每天收盘后看有没有跌破止损价，跌破了第二天开盘卖
                         </span>
                         <button
                           type="button"
                           disabled={turtleBusy}
                           onClick={checkTurtleExits}
-                          className="border px-2 py-1 rounded bg-background disabled:opacity-50"
+                          className="rounded-lg border border-border px-3 py-1.5 hover:bg-[var(--glass-sel)] disabled:opacity-50"
                         >
                           {turtleBusy ? "检查中…" : "检查出场"}
                         </button>
@@ -765,7 +770,7 @@ function PortfolioInner() {
                             type="button"
                             disabled={turtleBusy}
                             onClick={executeTurtleExits}
-                            className="bg-amber-600 text-white px-2 py-1 rounded disabled:opacity-50"
+                            className="rounded-lg bg-amber-600 px-3 py-1.5 text-white disabled:opacity-50"
                           >
                             执行卖出 ({turtlePreview.signal_count})
                           </button>
@@ -774,13 +779,13 @@ function PortfolioInner() {
                       {turtlePreview && (
                         <div className="space-y-1">
                           {turtlePreview.signals.length === 0 ? (
-                            <p className="text-muted-foreground">监控 {turtlePreview.monitored} 只，暂无出场信号</p>
+                            <p className="text-muted-foreground">看了 {turtlePreview.monitored} 只，没有要卖的</p>
                           ) : (
                             turtlePreview.signals.map((s) => (
                               <div key={s.code} className="flex justify-between gap-2 text-amber-700 dark:text-amber-500">
                                 <span>{s.code} {s.name}</span>
                                 <span>
-                                  {s.exit_reason === "stop" ? "2N止损" : s.exit_reason} · 可卖 {s.sellable_shares}股
+                                  {s.exit_reason === "stop" ? "跌破止损价" : s.exit_reason} · 可卖 {s.sellable_shares}股
                                   {s.stop_price != null ? ` · 止损 ¥${s.stop_price}` : ""}
                                 </span>
                               </div>
@@ -798,27 +803,27 @@ function PortfolioInner() {
                   feePreview={feePreview} onBuy={() => doTrade("buy")} onSell={() => doTrade("sell")} />
               </Panel>
               <Panel title="调仓和风控规则">
-              <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid gap-4 text-[13px] text-muted-foreground sm:grid-cols-2 lg:grid-cols-3">
                 <label>定时调仓
                   <select
                     value={settingsForm.rebalance_schedule || "none"}
                     disabled={settingsForm.default_strategy === "turtle"}
                     onChange={(e) => setSettingsForm({ ...settingsForm, rebalance_schedule: e.target.value as PortfolioSettings["rebalance_schedule"] })}
-                    className="block w-full border rounded px-2 py-1 mt-1 disabled:opacity-60"
+                    className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground disabled:opacity-60"
                   >
                     <option value="none">关闭</option><option value="weekly">每周</option><option value="monthly">每月</option>
                   </select>
                   {settingsForm.default_strategy === "turtle" && (
-                    <span className="text-[10px] text-muted-foreground">海龟策略仅手动入场 + 日频止损，无定时调仓</span>
+                    <span className="text-xs text-muted-foreground">海龟策略手动买入、每天看止损，不定时调仓</span>
                   )}
                 </label>
-                <label>单票最大权重 %
+                <label>一只最多占 %
                   <input type="number" value={settingsForm.max_weight_pct ?? 30} onChange={(e) => setSettingsForm({ ...settingsForm, max_weight_pct: +e.target.value })}
-                    className="block w-full border rounded px-2 py-1 mt-1" />
+                    className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground" />
                 </label>
                 <label>最低现金保留 %
                   <input type="number" value={settingsForm.min_cash_pct ?? 5} onChange={(e) => setSettingsForm({ ...settingsForm, min_cash_pct: +e.target.value })}
-                    className="block w-full border rounded px-2 py-1 mt-1" />
+                    className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground" />
                 </label>
                 <label>默认策略
                   <select value={settingsForm.default_strategy || "composite"} onChange={(e) => {
@@ -832,7 +837,7 @@ function PortfolioInner() {
                       ...(defs.lookback != null ? { default_lookback: defs.lookback } : {}),
                     });
                   }}
-                    className="block w-full border rounded px-2 py-1 mt-1">
+                    className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground">
                     {strategies.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                   </select>
                   {strategyDescription(settingsForm.default_strategy || "composite", strategies) && (
@@ -849,7 +854,7 @@ function PortfolioInner() {
                         ...settingsForm,
                         default_combination_id: e.target.value ? Number(e.target.value) : undefined,
                       })}
-                      className="block w-full border rounded px-2 py-1 mt-1"
+                      className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground"
                     >
                       <option value="">请选择</option>
                       {combinations.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -857,32 +862,32 @@ function PortfolioInner() {
                   </label>
                 )}
                 {LOOKBACK_STRATEGIES.has(settingsForm.default_strategy || "") && (
-                  <label>lookback
+                  <label>看最近多少天
                     <input type="number" value={settingsForm.default_lookback ?? 20}
                       onChange={(e) => setSettingsForm({ ...settingsForm, default_lookback: +e.target.value })}
-                      className="block w-full border rounded px-2 py-1 mt-1" min={5} max={250} />
+                      className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground" min={5} max={250} />
                   </label>
                 )}
                 {settingsForm.default_strategy === "sector_rotation" && (
                   <>
-                    <label>行业窗口(日)
+                    <label>看行业最近多少天
                       <input type="number" value={settingsForm.default_sector_window ?? 5}
                         onChange={(e) => setSettingsForm({ ...settingsForm, default_sector_window: +e.target.value })}
-                        className="block w-full border rounded px-2 py-1 mt-1" min={2} max={20} />
+                        className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground" min={2} max={20} />
                     </label>
                     <label>每行业选股
                       <input type="number" value={settingsForm.default_per_sector ?? 2}
                         onChange={(e) => setSettingsForm({ ...settingsForm, default_per_sector: +e.target.value })}
-                        className="block w-full border rounded px-2 py-1 mt-1" min={1} max={5} />
+                        className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground" min={1} max={5} />
                     </label>
                   </>
                 )}
-                <label>默认 Top N<input type="number" value={settingsForm.default_top_n ?? 5} onChange={(e) => setSettingsForm({ ...settingsForm, default_top_n: +e.target.value })} className="block w-full border rounded px-2 py-1 mt-1" /></label>
-                <label>默认最低分<input type="number" value={settingsForm.default_min_score ?? 50} onChange={(e) => setSettingsForm({ ...settingsForm, default_min_score: +e.target.value })} className="block w-full border rounded px-2 py-1 mt-1" /></label>
-                <label>默认定权
+                <label>默认选几只<input type="number" value={settingsForm.default_top_n ?? 5} onChange={(e) => setSettingsForm({ ...settingsForm, default_top_n: +e.target.value })} className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground" /></label>
+                <label>默认最低分<input type="number" value={settingsForm.default_min_score ?? 50} onChange={(e) => setSettingsForm({ ...settingsForm, default_min_score: +e.target.value })} className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground" /></label>
+                <label>默认怎么分钱
                   <select value={settingsForm.default_pos_style || "equal"} onChange={(e) => setSettingsForm({ ...settingsForm, default_pos_style: e.target.value as "equal" | "weighted" })}
-                    className="block w-full border rounded px-2 py-1 mt-1">
-                    <option value="equal">等权</option><option value="weighted">按分加权</option>
+                    className="mt-1 block w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-foreground">
+                    <option value="equal">平均分</option><option value="weighted">分高多买</option>
                   </select>
                 </label>
                 {selected.settings?.last_rebalance_date && (
@@ -942,11 +947,11 @@ function BuildControls(props: {
     if (defs.lookback != null) setBuildLookback(defs.lookback);
   };
   return (
-    <div className="flex flex-wrap gap-2 items-end border-t pt-2">
-      <label className="text-xs">Top N<input type="number" value={buildN} onChange={(e) => setBuildN(+e.target.value)} className="block w-16 border rounded px-1 mt-1" min={1} max={50} /></label>
-      <label className="text-xs">最低分<input type="number" value={buildMin} onChange={(e) => setBuildMin(+e.target.value)} className="block w-16 border rounded px-1 mt-1" /></label>
-      <label className="text-xs">策略
-        <select value={buildStrategy} onChange={(e) => onStrategyChange(e.target.value)} className="block border rounded px-1 mt-1 text-xs">
+    <div className="flex flex-wrap items-end gap-3 pt-1">
+      <label className="text-[13px] text-muted-foreground">选几只<input type="number" value={buildN} onChange={(e) => setBuildN(+e.target.value)} className="mt-1 block w-20 rounded-lg border border-border bg-transparent px-2 py-1.5 text-foreground" min={1} max={50} /></label>
+      <label className="text-[13px] text-muted-foreground">最低分<input type="number" value={buildMin} onChange={(e) => setBuildMin(+e.target.value)} className="mt-1 block w-20 rounded-lg border border-border bg-transparent px-2 py-1.5 text-foreground" /></label>
+      <label className="text-[13px] text-muted-foreground">策略
+        <select value={buildStrategy} onChange={(e) => onStrategyChange(e.target.value)} className="mt-1 block rounded-lg border border-border bg-transparent px-2 py-1.5 text-foreground">
           {strategies.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select>
       </label>
@@ -954,35 +959,35 @@ function BuildControls(props: {
         <span className="basis-full text-xs text-muted-foreground">{strategyDescription(buildStrategy, strategies)}</span>
       )}
       {buildStrategy === "factor_combination" && (
-        <label className="text-xs">合成方案
-          <select value={buildComboId} onChange={(e) => setBuildComboId(e.target.value ? Number(e.target.value) : "")} className="block border rounded px-1 mt-1 text-xs max-w-[140px]">
+        <label className="text-[13px] text-muted-foreground">合成方案
+          <select value={buildComboId} onChange={(e) => setBuildComboId(e.target.value ? Number(e.target.value) : "")} className="mt-1 block rounded-lg border border-border bg-transparent px-2 py-1.5 text-foreground max-w-[140px]">
             <option value="">请选择</option>
             {combinations.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
       )}
       {LOOKBACK_STRATEGIES.has(buildStrategy) && (
-        <label className="text-xs">lookback
-          <input type="number" value={buildLookback} onChange={(e) => setBuildLookback(+e.target.value)} className="block w-16 border rounded px-1 mt-1" min={5} max={250} />
+        <label className="text-[13px] text-muted-foreground">看最近多少天
+          <input type="number" value={buildLookback} onChange={(e) => setBuildLookback(+e.target.value)} className="mt-1 block w-20 rounded-lg border border-border bg-transparent px-2 py-1.5 text-foreground" min={5} max={250} />
         </label>
       )}
       {buildStrategy === "sector_rotation" && (
         <>
-          <label className="text-xs">窗口
-            <input type="number" value={buildSectorWindow} onChange={(e) => setBuildSectorWindow(+e.target.value)} className="block w-12 border rounded px-1 mt-1" min={2} max={20} />
+          <label className="text-[13px] text-muted-foreground">看最近多少天
+            <input type="number" value={buildSectorWindow} onChange={(e) => setBuildSectorWindow(+e.target.value)} className="mt-1 block w-20 rounded-lg border border-border bg-transparent px-2 py-1.5 text-foreground" min={2} max={20} />
           </label>
-          <label className="text-xs">每行业
-            <input type="number" value={buildPerSector} onChange={(e) => setBuildPerSector(+e.target.value)} className="block w-12 border rounded px-1 mt-1" min={1} max={5} />
+          <label className="text-[13px] text-muted-foreground">每行业
+            <input type="number" value={buildPerSector} onChange={(e) => setBuildPerSector(+e.target.value)} className="mt-1 block w-20 rounded-lg border border-border bg-transparent px-2 py-1.5 text-foreground" min={1} max={5} />
           </label>
         </>
       )}
-      <label className="text-xs">权重
-        <select value={buildStyle} onChange={(e) => setBuildStyle(e.target.value as "equal" | "weighted")} className="block border rounded px-1 mt-1 text-xs">
-          <option value="equal">等权</option><option value="weighted">按分加权</option>
+      <label className="text-[13px] text-muted-foreground">怎么分钱
+        <select value={buildStyle} onChange={(e) => setBuildStyle(e.target.value as "equal" | "weighted")} className="mt-1 block rounded-lg border border-border bg-transparent px-2 py-1.5 text-foreground">
+          <option value="equal">平均分</option><option value="weighted">分高多买</option>
         </select>
       </label>
-      {onPreview && <button onClick={onPreview} className="border text-xs px-2 py-1.5 rounded">预览</button>}
-      {!hideBuild && onBuild && <button onClick={onBuild} className="bg-primary text-primary-foreground text-xs px-2 py-1.5 rounded hover:bg-primary/90 transition-colors">Top N 建仓</button>}
+      {onPreview && <button onClick={onPreview} className="rounded-lg border border-border px-3.5 py-1.5 text-[13px] hover:bg-[var(--glass-sel)]">预览</button>}
+      {!hideBuild && onBuild && <button onClick={onBuild} className="rounded-lg bg-primary px-3.5 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90">建仓</button>}
     </div>
   );
 }
@@ -997,26 +1002,26 @@ function TradePanel(props: {
 }) {
   const { searchQ, setSearchQ, searchHits, setSearchHits, tradeCode, setTradeCode, tradeShares, setTradeShares, feePreview, onBuy, onSell } = props;
   return (
-    <div className="space-y-2">
+    <div className="max-w-[520px] space-y-2">
       <div className="relative">
-        <input placeholder="搜索股票…" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} className="w-full border rounded px-2 py-1 text-sm" />
+        <input placeholder="搜索股票…" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} aria-label="搜索股票" className="w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-sm" />
         {searchHits.length > 0 && (
-          <div className="absolute z-10 bg-background border rounded shadow max-h-32 overflow-auto w-full">
+          <div className="absolute z-10 mt-1 max-h-48 w-full overflow-auto rounded-lg border border-border bg-popover shadow-md">
             {searchHits.map((h) => (
-              <button key={h.code} className="block w-full text-left px-2 py-1 text-xs hover:bg-muted"
+              <button key={h.code} className="block w-full px-2.5 py-1.5 text-left text-[13px] hover:bg-[var(--hair)]"
                 onClick={() => { setTradeCode(h.code); setSearchQ(h.name); setSearchHits([]); }}>{h.code} {h.name}</button>
             ))}
           </div>
         )}
       </div>
       <div className="flex gap-2 items-center">
-        <input placeholder="代码" value={tradeCode} onChange={(e) => setTradeCode(e.target.value)} className="min-w-0 flex-1 border rounded px-2 py-1 text-sm" />
-        <input type="number" value={tradeShares} onChange={(e) => setTradeShares(+e.target.value)} step={100} min={100} className="w-20 border rounded px-2 py-1 text-sm" />
-        <button onClick={onBuy} className="text-white px-2 py-1 text-sm rounded" style={{ background: "var(--up)" }}>买</button>
-        <button onClick={onSell} className="text-white px-2 py-1 text-sm rounded" style={{ background: "var(--down)" }}>卖</button>
+        <input placeholder="代码" value={tradeCode} onChange={(e) => setTradeCode(e.target.value)} aria-label="代码" className="min-w-0 flex-1 rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-sm" />
+        <input type="number" value={tradeShares} onChange={(e) => setTradeShares(+e.target.value)} step={100} min={100} aria-label="股数" className="w-24 rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-sm" />
+        <button onClick={onBuy} className="rounded-lg px-4 py-1.5 text-sm font-medium text-white" style={{ background: "var(--up)" }}>买</button>
+        <button onClick={onSell} className="rounded-lg px-4 py-1.5 text-sm font-medium text-white" style={{ background: "var(--down)" }}>卖</button>
       </div>
       {feePreview && tradeCode && (
-        <div className="text-[10px] text-muted-foreground space-y-0.5">
+        <div className="text-xs text-muted-foreground space-y-0.5">
           {feePreview.price_label && <p>{feePreview.price_label}{feePreview.quote_date ? ` · 行情日 ${feePreview.quote_date}` : ""}</p>}
           <p>预估：佣金 ¥{feePreview.commission.toFixed(2)} · 合计扣款 ¥{Math.abs(feePreview.cash_delta).toFixed(2)}</p>
           {feePreview.can_trade === false && feePreview.block_reason && (
@@ -1074,7 +1079,7 @@ function PerformanceTab({ pid }: { pid: number }) {
   };
 
   if (loading) return <div className="space-y-2">{[...Array(6)].map((_, i) => <Skeleton key={i} className="h-8" />)}</div>;
-  if (!attr || !attr.rows?.length) return <EmptyState title="暂无表现数据" hint="建仓后即可分析每只持仓的贡献与超额" />;
+  if (!attr || !attr.rows?.length) return <EmptyState title="还没有买卖过" hint="买入以后这里会列出每只帮了多少、拖了多少" />;
 
   const maxAbs = Math.max(...attr.rows.map((r) => Math.abs(r.contribution_pp)), 0.01);
   return (
@@ -1089,16 +1094,17 @@ function PerformanceTab({ pid }: { pid: number }) {
               <button onClick={() => toggle(r.code)} className="w-full flex items-center gap-2 rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-[var(--glass-sel)]">
                 <span className="w-28 shrink-0 truncate sm:w-40">{r.name} <span className="num text-xs text-muted-foreground">{r.code}</span></span>
                 <span className="w-10 shrink-0 text-xs text-muted-foreground">{r.still_held ? "" : "已卖"}</span>
-                <div className="flex-1 h-2.5 min-w-[40px]">
-                  <div className={`h-full rounded ${up ? "bg-up" : "bg-down"}`} style={{ width: `${w}%` }} />
-                </div>
+                <span className="relative h-2.5 min-w-[40px] flex-1">
+                  <i className="absolute inset-y-[-9px] left-1/2 w-px bg-border" />
+                  <i className={`absolute inset-y-0 ${up ? "left-1/2 rounded-r-full bg-up" : "right-1/2 rounded-l-full bg-down"}`} style={{ width: `${w / 2}%` }} />
+                </span>
                 <span className={`w-16 text-right font-mono tabular-nums shrink-0 ${up ? "text-up" : "text-down"}`}>{up ? "+" : ""}{r.contribution_pp.toFixed(2)}</span>
                 <span className="w-20 text-right font-mono tabular-nums text-muted-foreground shrink-0 hidden sm:block">{yuanFull(r.total_pnl)}</span>
               </button>
               {expanded === r.code && (
-                <div className="px-3 pb-3 pt-1 bg-muted/20">
-                  {p ? (p.error ? <p className="text-[11px] text-muted-foreground">{p.error}</p> : <PositionPerfDetail p={p} />)
-                     : <div className="text-[11px] text-muted-foreground py-2">加载中…</div>}
+                <div className="px-3 pb-3 pt-1">
+                  {p ? (p.error ? <p className="text-[13px] text-muted-foreground">{p.error}</p> : <PositionPerfDetail p={p} />)
+                     : <div className="text-[13px] text-muted-foreground py-2">加载中…</div>}
                 </div>
               )}
             </div>
@@ -1112,28 +1118,28 @@ function PerformanceTab({ pid }: { pid: number }) {
 function PositionPerfDetail({ p }: { p: PositionPerf }) {
   const cell = (label: string, val: string, tone?: "up" | "down") => (
     <div>
-      <div className="text-[9px] text-muted-foreground uppercase tracking-wide">{label}</div>
-      <div className={`text-xs font-mono tabular-nums ${tone === "up" ? "text-up" : tone === "down" ? "text-down" : ""}`}>{val}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className={`num text-sm ${tone === "up" ? "text-up" : tone === "down" ? "text-down" : ""}`}>{val}</div>
     </div>
   );
   const sr = p.stock_return_pct;
   return (
     <div className="space-y-2">
-      <div className="text-[10px] text-muted-foreground font-mono">
-        {p.buy_date} → {p.closed ? `${p.end_date}(已平仓)` : "至今"}
+      <div className="text-xs text-muted-foreground font-mono">
+        {p.buy_date} → {p.closed ? `${p.end_date}（已卖出）` : "至今"}
       </div>
-      <div className="grid grid-cols-4 gap-2">
-        {cell("持有天数", `${p.hold_days}天`)}
-        {cell("本票收益", `${sr >= 0 ? "+" : ""}${sr}%`, sr >= 0 ? "up" : "down")}
-        {cell("区间最高", `+${p.peak_pct}%`, "up")}
-        {cell("从峰值回撤", `${p.drawdown_from_peak_pct}%`, p.drawdown_from_peak_pct < 0 ? "down" : undefined)}
-        {p.excess_vs_csi300_pp != null && cell("超沪深300", `${p.excess_vs_csi300_pp >= 0 ? "+" : ""}${p.excess_vs_csi300_pp}pp`, p.excess_vs_csi300_pp >= 0 ? "up" : "down")}
-        {p.excess_vs_pool_pp != null && cell("超自选池", `${p.excess_vs_pool_pp >= 0 ? "+" : ""}${p.excess_vs_pool_pp}pp`, p.excess_vs_pool_pp >= 0 ? "up" : "down")}
-        {p.csi300_return_pct != null && cell("同期沪深300", `${p.csi300_return_pct >= 0 ? "+" : ""}${p.csi300_return_pct}%`)}
-        {p.pool_return_pct != null && cell("同期自选池", `${p.pool_return_pct >= 0 ? "+" : ""}${p.pool_return_pct}%`)}
+      <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+        {cell("持有天数", `${p.hold_days} 天`)}
+        {cell("这只赚亏", `${sr >= 0 ? "+" : ""}${sr}%`, sr >= 0 ? "up" : "down")}
+        {cell("最多时赚", `+${p.peak_pct}%`, "up")}
+        {cell("从最高点跌", `${p.drawdown_from_peak_pct}%`, p.drawdown_from_peak_pct < 0 ? "down" : undefined)}
+        {p.excess_vs_csi300_pp != null && cell("比沪深 300 多", `${p.excess_vs_csi300_pp >= 0 ? "+" : ""}${p.excess_vs_csi300_pp} 个百分点`, p.excess_vs_csi300_pp >= 0 ? "up" : "down")}
+        {p.excess_vs_pool_pp != null && cell("比自选股平均多", `${p.excess_vs_pool_pp >= 0 ? "+" : ""}${p.excess_vs_pool_pp} 个百分点`, p.excess_vs_pool_pp >= 0 ? "up" : "down")}
+        {p.csi300_return_pct != null && cell("同期沪深 300", `${p.csi300_return_pct >= 0 ? "+" : ""}${p.csi300_return_pct}%`)}
+        {p.pool_return_pct != null && cell("同期自选股平均", `${p.pool_return_pct >= 0 ? "+" : ""}${p.pool_return_pct}%`)}
       </div>
       {p.curve.length > 1 && (
-        <BetaDualChart title={`${p.name} vs 沪深300(从买入日算)`} strategyName={p.name} benchmarkName="沪深300"
+        <BetaDualChart title={`${p.name} 和沪深 300 比，从买入那天算起`} strategyName={p.name} benchmarkName="沪深300"
           strategy={p.curve.map((c) => ({ date: c.date, value: c.v / 100 }))}
           benchmark={p.csi300_curve.map((c) => ({ date: c.date, value: c.v / 100 }))} />
       )}

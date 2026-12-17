@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Panel } from "@/components/PageShell";
+import { Panel, Switch } from "@/components/PageShell";
 import { tone } from "@/components/backtest/fmt";
 
 interface L2Row {
@@ -62,12 +62,7 @@ export function MoneyFlowDetailCard({ stockId }: { stockId: number }) {
       title="谁在买，谁在卖"
       source={(use === "l2" ? a : b).trade_date}
       actions={l2.length > 0 && dc.length > 0 && (
-        <span className="flex gap-0.5">
-          {([["l2", "交易所"], ["dc", "东方财富"]] as const).map(([k, label]) => (
-            <button key={k} onClick={() => setTab(k)} aria-pressed={use === k}
-              className={`rounded-lg px-2.5 py-1 text-[13px] ${use === k ? "bg-[var(--glass-sel)] font-medium text-primary" : "text-muted-foreground hover:text-foreground"}`}>{label}</button>
-          ))}
-        </span>
+        <Switch label="数据来源" options={[{ id: "l2", label: "交易所" }, { id: "dc", label: "东方财富" }]} value={use} onChange={setTab} />
       )}
     >
       {rows.map(([name, v]) => (

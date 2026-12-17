@@ -5,7 +5,7 @@ import type { BacktestResult, ExecutionStats, MonteCarloStats } from "@/types/be
 import { BetaDualChart, type McBand } from "@/components/BetaDualChart";
 import { MonthlyHeatmap } from "@/components/MonthlyHeatmap";
 import { HBars } from "@/components/MiniCharts";
-import { KpiStrip, Panel, SegTabs } from "@/components/PageShell";
+import { KpiStrip, Panel, Switch } from "@/components/PageShell";
 import { signed, tone, yuan } from "./fmt";
 
 const SKIP_LABEL: Record<string, string> = {
@@ -40,14 +40,15 @@ export function ResultView({ result, name = "策略", compare, compareLabel }: {
   return (
     <>
       {r.total_return_pct != null && (
-        <p className="mb-3 max-w-[96ch] text-sm leading-relaxed">
-          {days} 个交易日{r.total_return_pct >= 0 ? "赚" : "亏"}了 <b className={tone(r.total_return_pct)}>{Math.abs(r.total_return_pct).toFixed(1)}%</b>
-          {r.excess_return_pct != null && <>,比{r.benchmark?.name ?? "基准"}{r.excess_return_pct >= 0 ? "多" : "少"} <b>{Math.abs(r.excess_return_pct).toFixed(1)}</b> 个百分点</>}
-          {dd != null && <>,中途最多从高点跌 <b>{dd.toFixed(1)}%</b></>}。
+        <div className="mb-5">
+          <h2 className="text-[22px] font-semibold leading-snug tracking-[-0.01em] text-balance">
+            {days} 个交易日{r.total_return_pct >= 0 ? "赚" : "亏"}了 <span className={tone(r.total_return_pct)}>{Math.abs(r.total_return_pct).toFixed(1)}%</span>
+            {r.excess_return_pct != null && <>，比{(r.benchmark?.name ?? "基准").replace(/[(（]\d+\s*只[)）]$/, "")}{r.excess_return_pct >= 0 ? "多" : "少"} {Math.abs(r.excess_return_pct).toFixed(1)} 个百分点</>}
+          </h2>
           {mc && mc.final_return_pct.p5 < 0 && mc.final_return_pct.p95 > 0 && (
-            <span className="text-muted-foreground"> 把同一段历史打乱顺序重排,结果从 {signed(mc.final_return_pct.p5, 0)} 到 {signed(mc.final_return_pct.p95, 0)} 都有,单看这一次不能下结论。</span>
+            <p className="mt-1 max-w-[72ch] text-sm text-muted-foreground">把同一段历史打乱顺序重排，结果从 {signed(mc.final_return_pct.p5, 0)} 到 {signed(mc.final_return_pct.p95, 0)} 都有，单看这一次不能下结论。</p>
           )}
-        </p>
+        </div>
       )}
       {scoreWarn.map((w) => <p key={w} className="mb-3 max-w-[80ch] text-xs text-amber-700 dark:text-amber-500">{w}</p>)}
       <KpiStrip items={[
@@ -64,7 +65,7 @@ export function ResultView({ result, name = "策略", compare, compareLabel }: {
         <BetaDualChart strategyName={name} strategy={r.daily_values} benchmark={r.benchmark_curve} benchmarkName={r.benchmark?.name ?? "基准"}
           compare={compare?.daily_values} compareLabel={compareLabel ?? "对比 B"} />
       )}
-      <SegTabs tabs={SUBS} value={sub} onChange={setSub} />
+      <Switch className="mb-5" label="看哪部分细节" options={SUBS} value={sub} onChange={setSub} />
       {sub === "month" && (
         <Panel title="每月收益">
           <MonthlyHeatmap monthly={r.monthly_returns} daily={r.daily_values} />
@@ -87,13 +88,13 @@ export function ResultView({ result, name = "策略", compare, compareLabel }: {
 
 /** 重排历史的最终收益范围:一条横轴标出 5% / 50% / 95% 和实际 */
 function LuckPanel({ mc }: { mc?: MonteCarloStats | null }) {
-  if (!mc) return <Panel title="运气成分"><p className="text-sm text-muted-foreground">这次回测没有做重排(天数太短,或是旧记录)。</p></Panel>;
+  if (!mc) return <Panel title="运气成分"><p className="text-sm text-muted-foreground">这次回测没有做重排(天数太短，或是旧记录)。</p></Panel>;
   const f = mc.final_return_pct;
   const lo = Math.min(f.p5, mc.actual_return_pct, 0);
   const hi = Math.max(f.p95, mc.actual_return_pct, 0);
   const X = (v: number) => 3 + ((v - lo) / Math.max(hi - lo, 1e-9)) * 94;
   return (
-    <Panel title="运气成分:同样的日收益换个顺序会怎样" source={`重排 ${mc.paths} 次 · ${mc.days} 天`}>
+    <Panel title="运气成分：同样的日收益换个顺序会怎样" source={`重排 ${mc.paths} 次 · ${mc.days} 天`}>
       <div className="relative mx-1 mb-2 mt-9 h-16">
         <div className="absolute inset-x-0 top-3 h-3 rounded-full bg-[var(--hair)]" />
         <div className="absolute top-3 h-3 rounded-full bg-primary/30" style={{ left: `${X(f.p5)}%`, width: `${X(f.p95) - X(f.p5)}%` }} />
@@ -108,7 +109,7 @@ function LuckPanel({ mc }: { mc?: MonteCarloStats | null }) {
       </div>
       <dl className="mt-4 grid gap-x-8 gap-y-1.5 text-sm sm:grid-cols-3">
         <Item k="实际结果排在" v={`第 ${(mc.actual_rank * 100).toFixed(0)} 百分位`} />
-        <Item k="回撤:一般 / 较差时" v={`${Math.abs(mc.max_drawdown_pct.p50).toFixed(0)}% / ${Math.abs(mc.max_drawdown_pct.p95).toFixed(0)}%`} />
+        <Item k="回撤：一般 / 较差时" v={`${Math.abs(mc.max_drawdown_pct.p50).toFixed(0)}% / ${Math.abs(mc.max_drawdown_pct.p95).toFixed(0)}%`} />
         <Item k={`亏掉 ${((1 - mc.ruin_level) * 100).toFixed(0)}% 以上的概率`} v={`${(mc.ruin_prob * 100).toFixed(1)}%`} warn={mc.ruin_prob > 0.05} />
       </dl>
       <p className="mt-3 text-xs text-muted-foreground">{mc.note}</p>
@@ -117,7 +118,7 @@ function LuckPanel({ mc }: { mc?: MonteCarloStats | null }) {
 }
 
 function CostPanel({ ex }: { ex?: ExecutionStats | null }) {
-  if (!ex) return <Panel title="成交与费用"><p className="text-sm text-muted-foreground">旧记录,没有成交明细。</p></Panel>;
+  if (!ex) return <Panel title="成交与费用"><p className="text-sm text-muted-foreground">旧记录，没有成交明细。</p></Panel>;
   const costs = [
     { key: "slip", label: "滑点", value: ex.costs.slippage },
     { key: "comm", label: "佣金和过户费", value: ex.costs.commission_transfer },

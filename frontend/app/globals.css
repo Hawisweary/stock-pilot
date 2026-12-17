@@ -171,6 +171,8 @@
   --glass-edge-dim: rgba(255, 255, 255, 0.8);
   --glass-shadow: 0 8px 28px rgba(40, 55, 95, 0.07);
   --hair: rgba(20, 30, 60, 0.09);
+  --switch-on: #fff;
+  --border: rgba(30, 45, 80, 0.14);
   /* 直接写 bg-card 的地方(表头、弹层等)接近不透明,玻璃卡片走 Card 组件 */
   --card: rgba(255, 255, 255, 0.86);
   --popover: rgba(255, 255, 255, 0.92);
@@ -184,6 +186,8 @@
   --glass-edge-dim: rgba(255, 255, 255, 0.07);
   --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
   --hair: rgba(255, 255, 255, 0.10);
+  --switch-on: rgba(255, 255, 255, 0.16);
+  --border: rgba(255, 255, 255, 0.14);
   --card: rgba(32, 35, 47, 0.88);
   --popover: rgba(36, 39, 52, 0.95);
 }
@@ -217,4 +221,10 @@
     border-radius: var(--radius-panel);
     box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-edge-dim), var(--glass-shadow);
   }
+}
+
+/* 色块图第一格补满整行(HeatGrid) */
+@layer components {
+  .afr-heat > :first-child { grid-column: span var(--w2); }
+  @media (min-width: 768px) { .afr-heat > :first-child { grid-column: span var(--w5); } }
 }

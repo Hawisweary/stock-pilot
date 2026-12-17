@@ -40,12 +40,12 @@ export function HistoryView({ labelOf }: { labelOf: (id: string) => string }) {
 
   if (err) return <ErrorState message="读取历史失败" onRetry={load} />;
   if (!runs) return <Skeleton className="h-64" />;
-  if (!runs.length) return <EmptyState title="还没有回测记录" hint="到「单次回测」跑一次,结果会自动存到这里" />;
+  if (!runs.length) return <EmptyState title="还没有回测记录" hint="到「单次回测」跑一次，结果会自动存到这里" />;
   const picked = runs.filter((r) => sel.has(r.id));
   const strat = (r: Run) => labelOf(String(r.params?.strategy ?? ""));
   return (
     <>
-      <Panel title={`最近 ${runs.length} 次`} source="点一行看当时的完整结果;勾两个以上可以比收益">
+      <Panel title={`最近 ${runs.length} 次`} source="点一行看当时的完整结果；勾两个以上可以比收益">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] text-sm">
             <thead><tr className="text-left text-xs text-muted-foreground">
@@ -89,7 +89,7 @@ export function HistoryView({ labelOf }: { labelOf: (id: string) => string }) {
           <details className="mb-4 text-xs text-muted-foreground">
             <summary className="cursor-pointer hover:text-foreground">参数和复现信息</summary>
             <p className="mt-1.5 break-all font-mono">{kv(detail.params)}</p>
-            <p className="mt-1 break-all font-mono">{kv(detail.meta) || "旧记录,没有复现信息"}</p>
+            <p className="mt-1 break-all font-mono">{kv(detail.meta) || "旧记录，没有复现信息"}</p>
           </details>
         </section>
       )}

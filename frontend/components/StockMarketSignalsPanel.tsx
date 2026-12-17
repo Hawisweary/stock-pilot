@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Panel } from "@/components/PageShell";
+import { Panel, Switch } from "@/components/PageShell";
 import {
   fetchBlockTrade,
   fetchDividends,
@@ -91,14 +91,7 @@ export function StockMarketSignalsPanel({ code }: { code: string }) {
 
   return (
     <Panel title="交易所公开数据">
-      <div className="mb-2 flex flex-wrap gap-1">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-pressed={tab === t.id}
-            className={`rounded-lg px-2.5 py-1 text-[13px] ${tab === t.id ? "bg-[var(--glass-sel)] font-medium text-primary" : "text-muted-foreground hover:text-foreground"}`}>
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Switch className="mb-2 !rounded-2xl" label="看哪一种" options={TABS} value={tab} onChange={setTab} />
       {body}
     </Panel>
   );

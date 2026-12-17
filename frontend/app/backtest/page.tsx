@@ -24,14 +24,14 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "history", label: "历史" },
 ];
 const ABOUT: Record<Tab, string> = {
-  single: "按一套参数跑一段历史:赚多少、比基准多多少、中途亏多深。已扣佣金、印花税和滑点,信号次日开盘成交,遵守 T+1。",
-  rolling: "同一套参数,每隔 20 个交易日换一个起点各跑一段,看是不是只在某一段历史里灵。",
-  scan: "持股数和最低分各试几个值,看结果是一片都好,还是只有一格碰巧好。最多 48 组。",
-  walkforward: "用前 60 个交易日挑参数,再拿后面没看过的 20 个交易日检验。",
-  history: "每次运行都会自动存下来,最近 30 次在这里。",
+  single: "按一套参数跑一段历史：赚多少、比基准多多少、中途亏多深。已扣佣金、印花税和滑点，信号次日开盘成交，遵守 T+1。",
+  rolling: "同一套参数，每隔 20 个交易日换一个起点各跑一段，看是不是只在某一段历史里灵。",
+  scan: "持股数和最低分各试几个值，看结果是一片都好，还是只有一格碰巧好。最多 48 组。",
+  walkforward: "用前 60 个交易日挑参数，再拿后面没看过的 20 个交易日检验。",
+  history: "每次运行都会自动存下来，最近 30 次在这里。",
 };
 const HINT: Record<Tab, string> = {
-  single: "全市场 250 天大约 20 秒", rolling: "大约 20 秒", scan: "每组参数约 1–3 秒", walkforward: "要先在训练段扫一遍参数,大约 20 秒", history: "",
+  single: "全市场 250 天大约 20 秒", rolling: "大约 20 秒", scan: "每组参数约 1–3 秒", walkforward: "要先在训练段扫一遍参数，大约 20 秒", history: "",
 };
 type Any = Record<string, unknown>;
 type Strat = { v: string; l: string; d?: string; topN?: number; minScore?: number; rebalance?: string };
@@ -144,18 +144,18 @@ function BacktestInner() {
   const issues = (health?.issues ?? []).filter((i) => i.level !== "info");
 
   return (
-    <div>
+    <div className="max-w-[1320px]">
       <PageHeader asof={health?.latest_quote_date} />
       {health && !health.backtest_ready && (
-        <p className="mb-4 flex items-center gap-2 rounded-[14px] bg-amber-500/10 px-4 py-2.5 text-sm text-amber-700 dark:text-amber-500">
-          <AlertTriangle className="h-4 w-4 shrink-0" />行情还不够跑回测(现有 {health.trade_days} 个交易日)。
+        <p className="mb-7 flex items-center gap-2 rounded-xl bg-amber-500/[0.16] px-4 py-2.5 text-sm">
+          <AlertTriangle className="h-4 w-4 shrink-0" />行情还不够跑回测，现在只有 {health.trade_days} 个交易日。
         </p>
       )}
       <SegTabs tabs={TABS} value={tab} onChange={setTab} />
       <p className="mb-4 max-w-[72ch] text-sm text-muted-foreground">{ABOUT[tab]}</p>
 
       {tab !== "history" && (
-        <Panel>
+        <Panel glass>
           {sp.get("from_screener") && (
             <p className="mb-3 text-xs text-primary">已从选股页带入:{labelOf(params.strategy || "")},最低 <span className="font-mono">{params.min_score}</span> 分</p>
           )}
@@ -186,7 +186,7 @@ function BacktestInner() {
                     <option value="daily">每天</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="none">只按策略信号</option>
                   </select>
                 </Field>
-                <Field label="股票池" hint="指数成分按每个调仓日当时的名单算,不用现在的成分回测过去">
+                <Field label="股票池" hint="指数成分按每个调仓日当时的名单算，不用现在的成分回测过去">
                   <select className={`${CTRL} text-foreground`} value={params.universe || "all"} onChange={(e) => {
                     const u = e.target.value as NonNullable<BacktestParams["universe"]>;
                     set({ universe: u, benchmark_mode: u === "all" && params.benchmark_mode === "index" ? "equal" : params.benchmark_mode });
@@ -199,7 +199,7 @@ function BacktestInner() {
             )}
             {tab === "scan" && (
               <>
-                <Field label="持股数(逗号分隔)" hint="取值越多,过拟合检验越可靠,至少要 10 组结果不同">
+                <Field label="持股数(逗号分隔)" hint="取值越多，过拟合检验越可靠，至少要 10 组结果不同">
                   <input className={`${CTRL} w-36 font-mono text-foreground`} value={grid.top_n} onChange={(e) => setGrid({ ...grid, top_n: e.target.value })} />
                 </Field>
                 <Field label={`${scoreLabel}(逗号分隔)`} hint={scoreHint}>
@@ -212,7 +212,7 @@ function BacktestInner() {
               {running === tab ? "运行中" : "运行"}
             </button>
             {tab === "single" && result && (
-              <button type="button" disabled={busy} onClick={runCompare} title="改好参数后点这里,新结果叠在当前结果上比"
+              <button type="button" disabled={busy} onClick={runCompare} title="改好参数后点这里，新结果叠在当前结果上比"
                 className="h-9 rounded-full border border-border px-4 text-sm hover:bg-[var(--hair)] disabled:opacity-50">叠加对比</button>
             )}
             {tab === "single" && compare && (
@@ -238,8 +238,8 @@ function BacktestInner() {
                 </Field>
                 {LOOKBACK_STRATEGIES.has(params.strategy || "") && <NumField label="回看天数" value={params.lookback ?? ""} onChange={(v) => set({ lookback: v })} />}
                 {params.strategy === "sector_rotation" && <NumField label="行业回看天数" value={params.sector_window ?? ""} onChange={(v) => set({ sector_window: v })} />}
-                <NumField label="初始资金(元)" hint="小资金买不起高价股整手,大资金受成交量限制" width="w-32" placeholder="100000" value={params.initial_cash ?? ""} onChange={(v) => set({ initial_cash: v })} />
-                <NumField label="成交量上限 %" hint="单只一天最多买到当日成交额的百分之几;空 = 不限" placeholder="不限" min="0" max="100" width="w-24"
+                <NumField label="初始资金(元)" hint="小资金买不起高价股整手，大资金受成交量限制" width="w-32" placeholder="100000" value={params.initial_cash ?? ""} onChange={(v) => set({ initial_cash: v })} />
+                <NumField label="成交量上限 %" hint="单只一天最多买到当日成交额的百分之几；空 = 不限" placeholder="不限" min="0" max="100" width="w-24"
                   value={params.volume_cap_pct != null ? Math.round(params.volume_cap_pct * 1e4) / 100 : ""} onChange={(v) => set({ volume_cap_pct: v ? v / 100 : undefined })} />
                 <NumField label="冲击系数" hint="额外滑点 = 系数 × 20 日波动率 × √(下单额 / 20 日均成交额);空 = 不计。系数没有校准过" placeholder="不计" step="0.1" min="0" max="5" width="w-24"
                   value={params.impact_k ?? ""} onChange={(v) => set({ impact_k: v || undefined })} />

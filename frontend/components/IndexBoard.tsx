@@ -4,7 +4,7 @@
 // 点哪个大图画哪个;切到“对比”把全部指数换算成从 100 起步画在一起。
 import { useEffect, useState } from "react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
-import { Panel, SegTabs, SourceTag } from "@/components/PageShell";
+import { Panel, Switch, SourceTag } from "@/components/PageShell";
 
 export type IndexPoint = { date: string; close: number };
 export type IndexDef = { code: string; name: string };
@@ -73,7 +73,7 @@ export function IndexBoard({ items, load, defaultIndex = 0, source, regimeNote, 
 
   return (
     <>
-      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+      <div className="mb-7 grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-3 xl:grid-cols-6">
         {items.map((it, i) => {
           const s = series[it.code];
           const last = s?.[s.length - 1], prev = s?.[s.length - 2];
@@ -84,9 +84,9 @@ export function IndexBoard({ items, load, defaultIndex = 0, source, regimeNote, 
               key={it.code}
               onClick={() => { setSel(i); setMode("one"); }}
               aria-pressed={on}
-              className={`afr-glass rounded-2xl px-3 pb-2 pt-2.5 text-left transition-shadow ${on ? "!bg-[var(--glass-strong)] ring-[1.5px] ring-primary" : ""}`}
+              className={`border-t-2 pb-1 pt-2 text-left transition-colors ${on ? "border-primary" : "border-border hover:border-muted-foreground"}`}
             >
-              <div className="truncate text-xs text-muted-foreground">{it.name}</div>
+              <div className={`truncate text-xs ${on ? "font-medium text-primary" : "text-muted-foreground"}`}>{it.name}</div>
               <div className="font-mono text-[17px] font-semibold tabular-nums">{last ? fmt(last.close) : s === null ? "—" : "…"}</div>
               <div className={`font-mono text-xs tabular-nums ${chg == null ? "text-muted-foreground" : (chg >= 0) === !greenUp ? "text-up" : "text-down"}`}>
                 {chg == null ? (s === null ? "取数失败" : " ") : `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`}
@@ -104,9 +104,9 @@ export function IndexBoard({ items, load, defaultIndex = 0, source, regimeNote, 
         title={mode === "cmp" ? "全部指数 · 都从 100 起步" : `${cur.name} · 近一年${curS?.length ? ` · 截至 ${curS[curS.length - 1].date}` : ""}`}
         source={<>{mode === "cmp" ? "看谁强谁弱" : regimeNote} {source && <SourceTag>{source}</SourceTag>}</>}
         actions={
-          <SegTabs
-            className="!mb-0"
-            tabs={[{ id: "one", label: "单个" }, { id: "cmp", label: "对比" }]}
+          <Switch
+            label="看一个还是对比"
+            options={[{ id: "one", label: "单个" }, { id: "cmp", label: "对比" }]}
             value={mode}
             onChange={setMode}
           />

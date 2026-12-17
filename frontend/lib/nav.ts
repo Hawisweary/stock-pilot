@@ -29,24 +29,24 @@ export const NAV: NavSection[] = [
   {
     id: "market", label: "市场", icon: Globe2, pages: [
       { href: "/market", label: "A 股", question: "A 股整体贵不贵、处在什么状态、钱去了哪里。", keywords: "大盘 指数 上证 深证 沪深300 估值 ERP 股债性价比 宽度 涨停 跌停 龙虎榜 北向 资金流 行业 概念 宏观" },
-      { href: "/us", label: "美股", match: ["/us-etf"], question: "美股几大指数走到哪、利率和美元怎么样;个股和 ETF 列表。", keywords: "美股 标普 纳斯达克 道琼斯 罗素 VIX SPY QQQ 美股ETF 美债 美元 美股ERP" },
-      { href: "/global", label: "全球与跨资产", match: ["/xasset"], question: "全球各地股市今天怎么样;商品、航运、波动率里哪些对 A 股有验证过的影响。", keywords: "全球 地球 港股 日经 韩国 印度 欧洲 汇率 利率 跨资产 原油 黄金 BDI VIX 铜 航运 加密 GPR 地缘" },
+      { href: "/us", label: "美股", match: ["/us-etf"], question: "美股几大指数走到哪、利率和美元怎么样；个股和 ETF 列表。", keywords: "美股 标普 纳斯达克 道琼斯 罗素 VIX SPY QQQ 美股ETF 美债 美元 美股ERP" },
+      { href: "/global", label: "全球与跨资产", match: ["/xasset"], question: "全球各地股市今天怎么样；商品、航运、波动率里哪些对 A 股有验证过的影响。", keywords: "全球 地球 港股 日经 韩国 印度 欧洲 汇率 利率 跨资产 原油 黄金 BDI VIX 铜 航运 加密 GPR 地缘" },
       { href: "/etf", label: "A 股 ETF", question: "A 股 ETF 池子里哪些分高、近期怎么走。", keywords: "ETF 场内基金 宽基 红利" },
     ],
   },
   {
     id: "pick", label: "选股", icon: ListFilter, pages: [
-      { href: "/stocks", label: "股票", question: "自选股池:每只的评分和走势;点进去看 K 线、财务和资金。", keywords: "个股 股票列表 K线 财务 资金 评分", match: ["/stocks"] },
-      { href: "/screener", label: "筛选器", question: "按 V5 十维评分设条件,筛出一批股票,可以直接拿去回测。", keywords: "筛选 条件选股 选股器" },
+      { href: "/stocks", label: "股票", question: "自选股池：每只的评分和走势；点进去看 K 线、财务和资金。", keywords: "个股 股票列表 K线 财务 资金 评分", match: ["/stocks"] },
+      { href: "/screener", label: "筛选器", question: "按 V5 十维评分设条件，筛出一批股票，可以直接拿去回测。", keywords: "筛选 条件选股 选股器" },
       { href: "/heatmap", label: "V5 评分", question: "全市场 V5 评分怎么分布、哪些行业分高。", keywords: "V5 评分 热力图 维度 分布 行业" },
     ],
   },
   {
     id: "research", label: "研究", icon: FlaskConical, pages: [
-      { href: "/research", label: "研究结论", question: "做过的研究哪些站得住、哪些没过,现在各用在哪。", keywords: "研究 结论 样本外 验证 t值 森林图 跨资产 XLE 黄金 BDI VIX 质量因子 大师规则 神奇公式 ERP 择时 动量 过拟合 DSR PBO" },
+      { href: "/research", label: "研究结论", question: "做过的研究哪些站得住、哪些没过，现在各用在哪。", keywords: "研究 结论 样本外 验证 t值 森林图 跨资产 XLE 黄金 BDI VIX 质量因子 大师规则 神奇公式 ERP 择时 动量 过拟合 DSR PBO" },
       { href: "/factors", label: "因子", question: "因子有没有用:IC、衰减、单调性、彼此相关。", keywords: "因子 IC 衰减 单调 相关 多空 表达式 遗传规划 F023 F031", match: ["/ic"], flag: "factor_lab" },
-      { href: "/backtest", label: "回测", question: "一个策略在历史上表现如何,结论稳不稳。", keywords: "回测 滚动 walk-forward 参数扫描 过拟合 蒙特卡洛 双均线", flag: "backtest" },
-      { href: "/qlib", label: "模型与策略", question: "ML 模型给的股票排序,以及它在验证段有没有用(没放行的只展示,不进选股)。", keywords: "qlib 机器学习 ML 模型 策略", flag: "factor_lab" },
+      { href: "/backtest", label: "回测", question: "一个策略在历史上表现如何，结论稳不稳。", keywords: "回测 滚动 walk-forward 参数扫描 过拟合 蒙特卡洛 双均线", flag: "backtest" },
+      { href: "/qlib", label: "模型与策略", question: "ML 模型给的股票排序，以及它在验证段有没有用(没放行的只展示，不进选股)。", keywords: "qlib 机器学习 ML 模型 策略", flag: "factor_lab" },
     ],
   },
   {
@@ -56,9 +56,9 @@ export const NAV: NavSection[] = [
   },
   {
     id: "system", label: "系统", icon: Database, pages: [
-      { href: "/data", label: "数据健康", question: "数据是不是最新、哪些股票没抓到、质量有没有问题;手动更新也在这里。", keywords: "数据 更新 同步 抓取 增量 全量 重算 质量 看板 停更 缺失 逾期", match: ["/data-quality"] },
-      { href: "/learn", label: "学习", question: "从零学:概念、怎么看数据、策略、怎么用本软件、风控(仅供学习,不构成投资建议)。", keywords: "学习 教程 新手 概念" },
-      { href: "/map", label: "功能地图", question: "每一类、每一页回答什么问题;想查一个东西不知道在哪,从这里找。", keywords: "地图 导航 目录 在哪 找 帮助 功能" },
+      { href: "/data", label: "数据健康", question: "数据是不是最新、哪些股票没抓到、质量有没有问题；手动更新也在这里。", keywords: "数据 更新 同步 抓取 增量 全量 重算 质量 看板 停更 缺失 逾期", match: ["/data-quality"] },
+      { href: "/learn", label: "学习", question: "从零学：概念、怎么看数据、策略、怎么用本软件、风控(仅供学习，不构成投资建议)。", keywords: "学习 教程 新手 概念" },
+      { href: "/map", label: "功能地图", question: "每一类、每一页回答什么问题；想查一个东西不知道在哪，从这里找。", keywords: "地图 导航 目录 在哪 找 帮助 功能" },
     ],
   },
 ];

@@ -1,13 +1,14 @@
 "use client";
 
-import { useMemo } from "react";
-import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useId, useMemo } from "react";
+import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useLeadStops } from "@/lib/leadFill";
 
 type Pt = { date: string; value: number };
 type Row = { date: string; a: number; b?: number };
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
 
-/** 两条累计收益线:主角用主色,对照用灰。线名直接写在线尾,不用另看图例;悬停看当天数值。 */
+/** 两条累计收益线:主角用主色,对照用灰,中间填色(红 = 主角领先,绿 = 落后)。线名写在线尾;悬停看当天数值。 */
 export function LineCompare({ a, b = [], aName, bName, height = 340 }: {
   a: Pt[]; b?: Pt[]; aName: string; bName?: string; height?: number;
 }) {
@@ -15,6 +16,8 @@ export function LineCompare({ a, b = [], aName, bName, height = 340 }: {
     const m = new Map(b.map((p) => [p.date, p.value]));
     return a.map((p) => ({ date: p.date, a: p.value, b: m.get(p.date) }));
   }, [a, b]);
+  const gid = useId().replace(/:/g, "");
+  const stops = useLeadStops(rows);
   if (rows.length < 2) return null;
   const last = rows.length - 1;
   const lastB = rows[last].b;
@@ -35,8 +38,10 @@ export function LineCompare({ a, b = [], aName, bName, height = 340 }: {
   const tick = { fontSize: 12, fill: "var(--muted-foreground)" };
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <LineChart data={rows} margin={{ top: 8, right: 112, left: 0, bottom: 0 }}>
-        <XAxis dataKey="date" tick={tick} minTickGap={64} axisLine={false} tickLine={false} tickFormatter={(d: string) => d.slice(5).replace("-", "/")} />
+      <ComposedChart data={rows} margin={{ top: 8, right: 112, left: 0, bottom: 0 }}>
+        {stops && <defs><linearGradient id={gid} x1="0" x2="1" y1="0" y2="0">{stops.map((s, i) => <stop key={i} offset={s.at} stopColor={s.c} />)}</linearGradient></defs>}
+        <CartesianGrid vertical={false} stroke="var(--hair)" />
+        <XAxis dataKey="date" tick={tick} minTickGap={64} axisLine={false} tickLine={false} tickFormatter={(d: string) => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日`} />
         <YAxis tick={tick} width={46} axisLine={false} tickLine={false} tickFormatter={(v: number) => `${v}%`} />
         <ReferenceLine y={0} stroke="var(--muted-foreground)" strokeOpacity={0.45} />
         <Tooltip
@@ -53,11 +58,12 @@ export function LineCompare({ a, b = [], aName, bName, height = 340 }: {
             );
           }}
         />
+        {stops && <Area dataKey={(r: Row) => [r.b!, r.a]} type="linear" stroke="none" fill={`url(#${gid})`} fillOpacity={0.14} isAnimationActive={false} activeDot={false} />}
         {bName && <Line dataKey="b" stroke="var(--muted-foreground)" strokeOpacity={0.75} strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls
           label={endLabel(bName, lastB, "var(--muted-foreground)", near ? (aUp ? 8 : -8) : 0)} />}
         <Line dataKey="a" stroke="var(--primary)" strokeWidth={2.25} dot={false} isAnimationActive={false}
           label={endLabel(aName, rows[last].a, "var(--primary)", near ? (aUp ? -8 : 8) : 0, true)} />
-      </LineChart>
+      </ComposedChart>
     </ResponsiveContainer>
   );
 }

@@ -1,14 +1,12 @@
 "use client";
 
-// 今日 › 概览:先一句话结论,再要处理的事,然后组合和大盘。一次看完,细节各自有页面。
+// 今日 › 概览:一行行情 → 一句话结论 → 要处理的事 → 组合和大盘比 → 各组合 / 接下来 / 贵不贵。都不装框。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { PageHeader, Panel } from "@/components/PageShell";
+import { PageHeader, Panel, Split, Switch, TodoBar } from "@/components/PageShell";
 import { ErrorState, Skeleton } from "@/components/ui/data-ui";
 import { LineCompare } from "@/components/LineCompare";
-import { PnlBars } from "@/components/MiniCharts";
-import { signed, tone } from "@/components/backtest/fmt";
+import { cnDate as cn, HeatGrid, Scale, Ticker, Timeline } from "@/components/Shapes";
 
 type Home = {
   today: string;
@@ -23,9 +21,8 @@ type Indices = { calendar_date: string; as_of_trade_date: string; indices: Index
 type Erp = { erp_pct: number; pct_10y: number; date: string };
 type Earn = { code: string; name: string; report_label: string; disclosure_date: string; days_until: number };
 
-const RANGES = [{ id: 60, label: "近 3 月" }, { id: 0, label: "全部" }] as const;
+const RANGES = [{ id: 60, label: "近 3 月" }, { id: 0, label: "全部" }];
 const EARN_WITHIN = 30;
-const cn = (d: string) => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日`;
 const get = <T,>(path: string): Promise<T> => fetch(`/api${path}`).then((r) => { if (!r.ok) throw new Error(`${path} ${r.status}`); return r.json(); });
 
 function marketPhrase(v: number) {
@@ -41,7 +38,6 @@ function portfolioPhrase(pfs: Pf[]) {
 }
 
 export default function HomePage() {
-  const router = useRouter();
   const [home, setHome] = useState<Home | null>(null);
   const [pfs, setPfs] = useState<Pf[] | null>(null);
   const [mkt, setMkt] = useState<Indices | null>(null);
@@ -60,7 +56,7 @@ export default function HomePage() {
     ];
     Promise.all(main).catch(() => setFailed(true));
     get<Indices>("/market/indices").then(setMkt).catch(() => {});
-    get<{ cn?: Erp }>("/market/erp").then((d) => d.cn && setErp(d.cn)).catch(() => {});
+    get<{ cn?: Erp }>("/market/erp").then((d) => typeof d.cn?.pct_10y === "number" && setErp(d.cn)).catch(() => {});
     get<{ events?: Earn[] }>("/calendar/upcoming?limit=8").then((d) => setEarn(d.events ?? [])).catch(() => {});
     get<{ kline?: { date: string; close: number }[] }>("/market/indices/kline?code=sh000300&period=daily&days=250").then((d) => setHs300(d.kline ?? [])).catch(() => {});
   }, []);
@@ -111,90 +107,59 @@ export default function HomePage() {
     return rows.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
   }, [home, earn]);
 
-  const more = (href: string, label: string) => <Link href={href} className="ml-auto text-[13px] text-primary hover:underline">{label}</Link>;
+  const gap = chart?.a.length && chart.b.length ? chart.a[chart.a.length - 1].value - chart.b[chart.b.length - 1].value : null;
+  const ahead = chart?.a.length && gap != null && gap >= 0;
+  const bothDown = !!chart?.b.length && chart.a[chart.a.length - 1].value < 0 && chart.b[chart.b.length - 1].value < 0;
+  const chartTitle = gap == null ? "组合和大盘比"
+    : `组合比大盘${bothDown ? (ahead ? "少亏" : "多亏") : ahead ? "多赚" : "少赚"} ${Math.abs(gap).toFixed(1)} 个百分点`;
+  const cheap = erp ? Math.round(erp.pct_10y * 100) : 0;
 
   return (
     <div className="max-w-[1320px]">
+      {mkt && <Ticker items={mkt.indices.slice(0, 5).map((i) => ({ key: i.code, name: i.name, last: i.last, chg: i.change_pct_today }))} />}
       {title ? (
         <PageHeader
           title={title}
           question={[
             home && cn(home.today),
-            idx300?.change_pct_today != null && `沪深 300 ${signed(idx300.change_pct_today, 2)}`,
             total != null && `${pfs!.length} 个组合合计${total >= 0 ? "赚" : "亏"} ${(Math.abs(total) / 1e4).toFixed(1)} 万元`,
           ].filter(Boolean).join(" · ")}
         />
       ) : (
-        <div className="mb-4 space-y-2"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-4 w-1/3" /></div>
+        <div className="mb-4 space-y-2"><Skeleton className="h-9 w-2/3" /><Skeleton className="h-4 w-1/3" /></div>
       )}
 
       {failed && <div className="mb-4"><ErrorState message="组合数据没加载出来" onRetry={load} /></div>}
+      <TodoBar items={todos} />
 
-      {todos.length > 0 && (
-        <section aria-label="要处理的事" className="afr-glass mb-4 rounded-panel px-5 py-1">
-          {todos.map((t, i) => (
-            <div key={i} className="flex min-h-11 items-center gap-3 border-t border-[var(--hair)] py-1.5 text-sm first:border-0">
-              <i className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
-              <span className="min-w-0 flex-1">{t.text}</span>
-              <Link href={t.href} className="shrink-0 rounded-lg bg-primary px-3.5 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90">{t.act}</Link>
-            </div>
-          ))}
-        </section>
-      )}
+      <Panel
+        title={chartTitle}
+        sub={chart?.from ? `所有组合等权平均，从 ${cn(chart.from)}算起。红色是跑赢大盘的时候，绿色是跑输` : "所有组合等权平均的累计收益"}
+        actions={<Switch className="ml-auto" label="时间范围" options={RANGES} value={range} onChange={setRange} />}
+      >
+        {!chart ? <Skeleton className="h-[320px] w-full" />
+          : chart.a.length ? <LineCompare a={chart.a} b={chart.b} aName="我的组合" bName="沪深 300" height={320} />
+          : <p className="py-24 text-center text-sm text-muted-foreground">还没有组合净值记录</p>}
+      </Panel>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[1.62fr_1fr]">
-        <Panel className="!mb-0 min-w-0" title="组合和大盘比" actions={
-          <span className="ml-auto flex gap-1" role="group" aria-label="时间范围">
-            {RANGES.map((r) => (
-              <button key={r.id} type="button" aria-pressed={range === r.id} onClick={() => setRange(r.id)}
-                className={`rounded-lg px-2.5 py-1 text-[13px] transition-colors ${range === r.id ? "bg-[var(--glass-strong)] font-medium text-primary" : "text-muted-foreground hover:text-foreground"}`}>{r.label}</button>
-            ))}
-          </span>
-        }>
-          <p className="-mt-2 mb-2 text-[13px] text-muted-foreground">
-            所有组合等权平均的累计收益{chart?.from ? `，从 ${cn(chart.from)}算起` : ""}
-          </p>
-          {!chart ? <Skeleton className="h-[340px] w-full" />
-            : chart.a.length ? <LineCompare a={chart.a} b={chart.b} aName="组合" bName="沪深 300" />
-            : <p className="py-24 text-center text-sm text-muted-foreground">还没有组合净值记录</p>}
+      <Split className="border-t border-border pt-6" side={<>
+        <Panel title="接下来" actions={<Link href="/calendar" className="ml-auto text-[13px] text-primary hover:underline">看日历</Link>}>
+          {!home ? <Skeleton className="h-16 w-full" /> : upcoming.length
+            ? <Timeline items={upcoming.map((u) => ({ when: u.date === home.today ? "今天" : cn(u.date), text: u.text, href: u.href, now: u.date === home.today }))} />
+            : <p className="text-sm text-muted-foreground">最近 30 天没有调仓，也没有自选股披露财报</p>}
         </Panel>
-        <Panel className="!mb-0 min-w-0" title="哪个组合赚、哪个亏" actions={more("/portfolio", "全部明细")}>
-          <p className="-mt-2 mb-2 text-[13px] text-muted-foreground">各自从建立起的累计收益，点一个看持仓</p>
-          {!pfs ? <Skeleton className="h-[340px] w-full" />
-            : <PnlBars rows={pfs.map((p) => ({ key: String(p.id), label: p.name, value: p.account_pnl_pct }))} onPick={(id) => router.push(`/portfolio?id=${id}`)} />}
+        {erp && (
+          <Panel title="现在股票贵不贵" sub={`沪深 300 和过去十年比，比 ${cheap >= 50 ? cheap : 100 - cheap}% 的时候${cheap >= 50 ? "便宜" : "贵"}`}
+            actions={<Link href="/market" className="ml-auto text-[13px] text-primary hover:underline">看市场</Link>}>
+            <Scale at={cheap} from="最贵" to="最便宜" label={`贵贱位置 ${cheap}，0 是十年最贵，100 是十年最便宜`} />
+          </Panel>
+        )}
+      </>}>
+        <Panel title="哪个组合赚、哪个亏" sub="颜色越深，赚或亏得越多；点一块看持仓">
+          {!pfs ? <Skeleton className="h-[226px] w-full" />
+            : <HeatGrid rows={pfs.map((p) => ({ key: String(p.id), label: p.name, value: p.account_pnl_pct, href: `/portfolio?id=${p.id}` }))} />}
         </Panel>
-        <Panel className="!mb-0 min-w-0" title="A 股大盘" actions={more("/market", "看市场")}>
-          {erp && (
-            <p className="-mt-2 mb-3 text-[13px] text-muted-foreground">
-              沪深 300 股债性价比 {erp.erp_pct.toFixed(2)}%，比过去十年 {Math.round((erp.pct_10y >= 0.5 ? erp.pct_10y : 1 - erp.pct_10y) * 100)}% 的时候{erp.pct_10y >= 0.5 ? "便宜" : "贵"}
-            </p>
-          )}
-          {!mkt ? <Skeleton className="h-16 w-full" /> : (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
-              {mkt.indices.slice(0, 5).map((i) => (
-                <div key={i.code} className="sm:border-l sm:border-[var(--hair)] sm:pl-4 sm:first:border-0 sm:first:pl-0">
-                  <div className="text-[13px] text-muted-foreground">{i.name}</div>
-                  <div className="num text-lg font-medium">{i.last.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</div>
-                  <div className={`num text-[13px] ${tone(i.change_pct_today)}`}>{signed(i.change_pct_today, 2)}</div>
-                </div>
-              ))}
-            </div>
-          )}
-        </Panel>
-        <Panel className="!mb-0 min-w-0" title="接下来" actions={more("/calendar", "看日历")}>
-          {!home ? <Skeleton className="h-16 w-full" /> : upcoming.length ? (
-            <ul className="text-sm">
-              {upcoming.map((u, i) => (
-                <li key={i}>
-                  <Link href={u.href} className="-mx-1 grid grid-cols-[5.5rem_1fr] rounded-md px-1 py-1 hover:bg-[var(--glass-sel)]">
-                    <span className="text-muted-foreground">{u.date === home.today ? "今天" : cn(u.date)}</span><span>{u.text}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="text-sm text-muted-foreground">最近 30 天没有调仓，也没有自选股披露财报</p>}
-        </Panel>
-      </div>
+      </Split>
     </div>
   );
 }

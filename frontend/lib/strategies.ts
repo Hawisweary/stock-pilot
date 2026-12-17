@@ -17,11 +17,11 @@ export const FALLBACK_STRATEGIES: StrategyOption[] = [
   { id: "index_enhance", label: "指数增强", kind: "v5", default_top_n: 15 },
   {
     id: "momentum", label: "动量因子", kind: "momentum", default_top_n: 5, default_min_score: 50,
-    description: "只看近 10 日涨幅:没涨没跌 50 分,涨 6% 约 65 分,涨 10% 约 73 分;近 10 日加速下跌的剔除;熊市状态门槛自动加 15 分",
+    description: "只看近 10 日涨幅：没涨没跌 50 分，涨 6% 约 65 分，涨 10% 约 73 分；近 10 日加速下跌的剔除；熊市状态门槛自动加 15 分",
   },
   {
     id: "volume_stability", label: "量能平稳", kind: "volume", default_top_n: 5, default_min_score: 50,
-    description: "当天成交量越接近近期均量分越高:完全一致 100 分,偏离 10% 是 50 分,偏离 40% 是 20 分;停牌不打分",
+    description: "当天成交量越接近近期均量分越高：完全一致 100 分，偏离 10% 是 50 分，偏离 40% 是 20 分；停牌不打分",
   },
   { id: "dual_ma", label: "双均线", kind: "factor", default_top_n: 10, default_min_score: 1 },
   { id: "reversal", label: "反转策略", kind: "factor", default_top_n: 10, default_min_score: 0 },

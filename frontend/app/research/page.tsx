@@ -46,7 +46,7 @@ export default function ResearchPage() {
             items={[
               { label: "登记的结论", value: d.total, sub: `跨资产 ${byArea("跨资产")} · 因子 ${byArea("因子")} · 择时 ${byArea("择时")} · 策略 ${byArea("策略")}` },
               { label: "通过", value: <span className="text-primary">{d.counts["通过"] ?? 0}</span>, sub: `其中 ${d.findings.filter((f) => f.verdict === "通过" && f.use === "已上线展示").length} 条已在页面上展示` },
-              { label: "没通过", value: d.counts["未通过"] ?? 0, sub: "没过门槛,或样本外消失" },
+              { label: "没通过", value: d.counts["未通过"] ?? 0, sub: "没过门槛，或样本外消失" },
               { label: "等你定", value: <span className="text-amber-600 dark:text-amber-400">{d.pending}</span>, sub: d.findings.filter((f) => f.use.startsWith("候选")).map((f) => f.title).join("、") || "—" },
             ]}
           />
@@ -67,7 +67,7 @@ export default function ResearchPage() {
               rows={rows.map((f) => ({ key: f.id, label: f.title, points: f.t, tone: TONE[f.verdict], onClick: () => go(f.id) }))}
             />
             <p className="mt-3 text-[11px] text-muted-foreground">
-              看法:发现段和验证段都在虚线外、而且同一侧,才算通过。发现段很强、验证段回到 0 附近的(比如加密反转),说明是过去的偶然。颜色:蓝 = 通过,灰 = 没通过,橙 = 待定。
+              看法：发现段和验证段都在虚线外、而且同一侧，才算通过。发现段很强、验证段回到 0 附近的(比如加密反转),说明是过去的偶然。颜色：蓝 = 通过，灰 = 没通过，橙 = 待定。
             </p>
           </Panel>
 

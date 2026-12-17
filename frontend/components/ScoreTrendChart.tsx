@@ -5,7 +5,7 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, ResponsiveContainer,
 } from "recharts";
-import { scoreColor } from "@/lib/scoreColors";
+import { Switch } from "@/components/PageShell";
 
 interface TrendPoint {
   calc_date: string;
@@ -30,12 +30,12 @@ const DIMS: { key: keyof TrendPoint; label: string; color: string }[] = [
   { key: "mood_score", label: "情绪面", color: "#be185d" },
 ];
 
-const DAYS_OPTIONS = [7, 30, 90] as const;
+const DAYS_OPTIONS = [{ id: 7, label: "7 天" }, { id: 30, label: "30 天" }, { id: 90, label: "90 天" }];
 
 interface Props { stockId: number }
 
 export function ScoreTrendChart({ stockId }: Props) {
-  const [days, setDays] = useState<7 | 30 | 90>(30);
+  const [days, setDays] = useState(30);
   const [activeDims, setActiveDims] = useState<Set<string>>(new Set(["score"]));
   const [data, setData] = useState<TrendPoint[]>([]);
   const [industryTrend, setIndustryTrend] = useState<{ date: string; avg_score: number }[]>([]);
@@ -77,7 +77,7 @@ export function ScoreTrendChart({ stockId }: Props) {
   if (data.length === 0) {
     return (
       <div className="h-32 flex items-center justify-center text-sm text-muted-foreground">
-        暂无历史评分数据
+        还没有历史评分
       </div>
     );
   }
@@ -90,31 +90,17 @@ export function ScoreTrendChart({ stockId }: Props) {
     <div className="space-y-3">
       {/* 控制栏 */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1">
-          {DAYS_OPTIONS.map((d) => (
-            <button
-              key={d}
-              onClick={() => setDays(d)}
-              className={`px-2 py-0.5 text-xs rounded-lg border transition-colors ${
-                days === d
-                  ? "bg-primary text-primary-foreground border-primary"
-                  : "border-border hover:bg-accent"
-              }`}
-            >
-              {d}天
-            </button>
-          ))}
-        </div>
+        <Switch label="时间范围" options={DAYS_OPTIONS} value={days} onChange={setDays} />
         {industryTrend.length > 0 && (
           <button
             onClick={() => setShowBenchmark(b => !b)}
-            className={`px-2 py-0.5 text-xs rounded-lg border transition-colors ${
+            className={`px-2.5 py-1 text-xs rounded-full border transition-colors ${
               showBenchmark
-                ? "bg-gray-500 text-white border-gray-500"
+                ? "bg-muted-foreground text-background border-transparent"
                 : "border-border text-muted-foreground hover:bg-accent"
             }`}
           >
-            {industryName}均分
+            {industryName}平均
           </button>
         )}
         <div className="flex flex-wrap gap-1.5">
@@ -122,7 +108,7 @@ export function ScoreTrendChart({ stockId }: Props) {
             <button
               key={dim.key}
               onClick={() => toggleDim(dim.key)}
-              className={`px-2 py-0.5 text-xs rounded-lg border transition-colors ${
+              className={`px-2.5 py-1 text-xs rounded-full border transition-colors ${
                 activeDims.has(dim.key)
                   ? "text-white border-transparent"
                   : "border-border text-muted-foreground hover:bg-accent"
@@ -137,17 +123,17 @@ export function ScoreTrendChart({ stockId }: Props) {
 
       {/* 折线图 */}
       <ResponsiveContainer width="100%" height={220}>
-        <LineChart data={mergedData} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+        <LineChart data={mergedData} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <CartesianGrid vertical={false} stroke="var(--hair)" />
           <XAxis
             dataKey="calc_date"
-            tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+            tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
             tickFormatter={(v: string) => v.slice(5)}
             interval="preserveStartEnd"
           />
           <YAxis
             domain={[0, 100]}
-            tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+            tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
             width={28}
           />
           <Tooltip
@@ -165,7 +151,7 @@ export function ScoreTrendChart({ stockId }: Props) {
           {DIMS.filter((d) => activeDims.has(d.key)).map((dim) => (
             <Line
               key={dim.key}
-              type="monotone"
+              type="linear" isAnimationActive={false}
               dataKey={dim.key}
               stroke={dim.color}
               dot={false}
@@ -176,14 +162,14 @@ export function ScoreTrendChart({ stockId }: Props) {
           ))}
           {showBenchmark && (
             <Line
-              type="monotone"
+              type="linear" isAnimationActive={false}
               dataKey="industry_avg"
               stroke="#9ca3af"
               dot={false}
               strokeWidth={1.5}
               strokeDasharray="4 2"
               connectNulls
-              name={`${industryName}均分`}
+              name={`${industryName}平均`}
             />
           )}
         </LineChart>

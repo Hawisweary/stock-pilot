@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Panel } from "@/components/PageShell";
+import { useLeadStops } from "@/lib/leadFill";
 
 type Pt = { date: string; value: number };
 export type McBand = { day_index: number[]; p5: number[]; p25: number[]; p50: number[]; p75: number[]; p95: number[] };
@@ -61,6 +62,8 @@ export function BetaDualChart({ strategy, strategyName = "策略", benchmark, co
     });
   }, [strategy, benchmark, compare, band]);
 
+  const gid = useId().replace(/:/g, "");
+  const stops = useLeadStops(rows);
   if (!rows.length) return null;
   const hasB = rows.some((r) => r.b != null);
   const hasC = rows.some((r) => r.c != null);
@@ -70,7 +73,7 @@ export function BetaDualChart({ strategy, strategyName = "策略", benchmark, co
       <i className="inline-block w-4 border-t-2" style={{ borderColor: color, borderStyle: dash ? "dashed" : "solid" }} />{text}
     </span>
   );
-  const tick = { fontSize: 10, fill: "var(--muted-foreground)" };
+  const tick = { fontSize: 12, fill: "var(--muted-foreground)" };
   const tip = ({ active, payload }: { active?: boolean; payload?: readonly { payload?: Row }[] }) => {
     const r = active ? payload?.[0]?.payload : undefined;
     if (!r) return null;
@@ -91,7 +94,7 @@ export function BetaDualChart({ strategy, strategyName = "策略", benchmark, co
         {hasC && key("var(--chart-4)", compareLabel, true)}
         {hasB && key("var(--muted-foreground)", benchmarkName)}
         {hasBand && (
-          <span className="flex items-center gap-1.5" title="把这段历史的日收益按块重排 1000 次得到的范围,只反映这段历史的波动和顺序风险">
+          <span className="flex items-center gap-1.5" title="把这段历史的日收益按块重排 1000 次得到的范围，只反映这段历史的波动和顺序风险">
             <i className="inline-block h-2.5 w-4 rounded-sm bg-primary/20" />重排历史的 5%–95% 范围
           </span>
         )}
@@ -105,6 +108,9 @@ export function BetaDualChart({ strategy, strategyName = "策略", benchmark, co
           <ReferenceLine y={0} stroke="var(--muted-foreground)" strokeOpacity={0.4} strokeDasharray="4 3" />
           {hasBand && <Area dataKey="wide" stroke="none" fill="var(--primary)" fillOpacity={0.09} isAnimationActive={false} activeDot={false} />}
           {hasBand && <Area dataKey="mid" stroke="none" fill="var(--primary)" fillOpacity={0.13} isAnimationActive={false} activeDot={false} />}
+          {/* 只有策略和基准两条线时,中间填色:红 = 跑赢基准,绿 = 跑输 */}
+          {stops && !hasC && !hasBand && <defs><linearGradient id={gid} x1="0" x2="1" y1="0" y2="0">{stops.map((s, i) => <stop key={i} offset={s.at} stopColor={s.c} />)}</linearGradient></defs>}
+          {stops && !hasC && !hasBand && <Area dataKey={(r: Row) => [r.b!, r.a]} type="linear" stroke="none" fill={`url(#${gid})`} fillOpacity={0.14} isAnimationActive={false} activeDot={false} />}
           {hasB && <Line dataKey="b" stroke="var(--muted-foreground)" strokeWidth={1.25} dot={false} isAnimationActive={false} connectNulls />}
           {hasC && <Line dataKey="c" stroke="var(--chart-4)" strokeWidth={1.5} strokeDasharray="6 3" dot={false} isAnimationActive={false} connectNulls />}
           <Line dataKey="a" stroke="var(--primary)" strokeWidth={2} dot={false} isAnimationActive={false} />
@@ -112,7 +118,7 @@ export function BetaDualChart({ strategy, strategyName = "策略", benchmark, co
       </ResponsiveContainer>
       {showDrawdown && (
         <>
-          <div className="mt-1 text-[11px] text-muted-foreground">离前高跌了多少</div>
+          <div className="mt-1 text-xs text-muted-foreground">离前高跌了多少</div>
           <ResponsiveContainer width="100%" height={84}>
             <ComposedChart data={rows} syncId="nav" margin={{ top: 2, right: 8, left: 0, bottom: 0 }}>
               <XAxis dataKey="date" tick={tick} minTickGap={56} axisLine={false} tickLine={false} tickFormatter={(d: string) => d.slice(2, 7).replace("-", "/")} />

@@ -89,7 +89,7 @@ export function PortfolioRiskPanel({ pid }: { pid: number }) {
         </Panel>
       )}
 
-      <details className="afr-glass mb-4 rounded-panel px-5 py-3 text-[13px]">
+      <details className="mb-9 border-t border-border pt-3 text-[13px]">
         <summary className="cursor-pointer select-none text-sm">计算明细：五种算法、和沪深 300 的偏离、算得准不准</summary>
         {data.var_es && (
           <div className="mt-3 overflow-x-auto">

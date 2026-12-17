@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Panel } from "@/components/PageShell";
+import { cnDate, Dots, PositionHist } from "@/components/Shapes";
 import { ValuationPercentileBar } from "@/components/ValuationPercentileBar";
 
 type Tiers = Record<string, number | null>;
@@ -26,11 +27,12 @@ interface V5Data {
 const DIMS = ["quality", "valuation", "fundamental", "capital", "industry", "market_env", "technical", "policy", "news", "mood"];
 const VETO: Record<string, string> = { exclude: "回避", discount: "打折", reduce: "减仓" };
 
-/** 个股 V5 评分:总分 + 全市场位置 + 十项分别加分还是扣分(按权重从大到小) */
+const BINS = 34;
+/** 个股 V5 评分:总分 → 在全市场分布里的位置 → 十项各在哪一档(按权重从大到小)。不装框,放在走势图右边 */
 export function V5ScorePanel({ stockId }: { stockId: number }) {
   const [data, setData] = useState<V5Data | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
-  const [beats, setBeats] = useState<number | null>(null);
+  const [pool, setPool] = useState<{ beats: number; at: number; counts: number[] } | null>(null);
 
   const load = useCallback(() => {
     if (!stockId) return;
@@ -45,7 +47,15 @@ export function V5ScorePanel({ stockId }: { stockId: number }) {
     load();
     fetch("/api/scores/percentile-ranks", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((r) => setBeats(r?.ranks?.[String(stockId)]?.percentile ?? null))
+      .then((r: { ranks?: Record<string, { raw: number; percentile: number }> } | null) => {
+        const me = r?.ranks?.[String(stockId)];
+        if (!r?.ranks || !me) return setPool(null);
+        const bin = (v: number) => Math.max(0, Math.min(BINS - 1, Math.floor((v / 100) * BINS)));
+        const counts = Array.from({ length: BINS }, () => 0);
+        // 正好 0 分的是被剔除的股票,数量多会把其他柱子压平,不画
+        for (const x of Object.values(r.ranks)) if (x.raw > 0) counts[bin(x.raw)] += 1;
+        setPool({ beats: me.percentile, at: bin(me.raw), counts });
+      })
       .catch(() => {});
   }, [load, stockId]);
 
@@ -71,39 +81,35 @@ export function V5ScorePanel({ stockId }: { stockId: number }) {
   const dims = [...DIMS].sort((x, y) => (weights[y] ?? 0) - (weights[x] ?? 0));
 
   return (
-    <Panel title="V5 评分" source={data.calc_date}>
-      <div className="flex items-baseline gap-3">
-        <span className="num text-[32px] font-semibold leading-none">{score?.toFixed(1) ?? "—"}</span>
-        <span className="text-sm text-muted-foreground">{beats != null ? `满分 100，比 ${beats.toFixed(0)}% 的股票高` : "满分 100"}</span>
+    <section aria-label="V5 评分" className="mb-7 min-w-0">
+      <div className="flex items-center gap-3.5">
+        <b className="num text-[46px] font-semibold leading-none tracking-[-0.03em]">{score?.toFixed(1) ?? "—"}</b>
+        <div className="text-[13px] leading-snug text-muted-foreground">
+          <h2 className="font-medium text-foreground">V5 评分</h2>
+          {pool ? `比 ${pool.beats.toFixed(0)}% 的股票高` : "满分 100"}
+        </div>
       </div>
       {veto !== "ok" && (
         <p className="mt-2 text-sm text-amber-700 dark:text-amber-500">{VETO[veto] ?? "减仓"}{reasons.length > 0 && `：${reasons.join("；")}`}</p>
       )}
+      {pool && <div className="mt-3"><PositionHist counts={pool.counts} at={pool.at} from="0 分" to="100 分" label={`全部股票的分数分布，它高过 ${pool.beats.toFixed(0)}%`} /></div>}
 
-      <ul className="mt-3">
-        {dims.map((k) => {
-          const t = tiers[k];
-          return (
-            <li key={k} className="flex items-center gap-2 py-[3px] text-[13px]">
-              <span className="w-16 shrink-0">{labels[k] ?? k}</span>
-              <span className="w-9 shrink-0 text-right text-xs text-muted-foreground">{weights[k] != null ? `${Math.round(weights[k] * 100)}%` : ""}</span>
-              <span className="relative h-2.5 flex-1">
-                <i className="absolute inset-y-[-3px] left-1/2 w-px bg-border" />
-                {t != null && t !== 0 && (
-                  <i className={`absolute inset-y-0 ${t > 0 ? "left-1/2 rounded-r-full bg-up" : "right-1/2 rounded-l-full bg-down"}`} style={{ width: `${Math.min(Math.abs(t), 2) * 25}%` }} />
-                )}
-              </span>
-              <span className={`num w-8 shrink-0 text-right ${t == null || t === 0 ? "text-muted-foreground" : t > 0 ? "text-up" : "text-down"}`}>
-                {t == null ? "缺" : t > 0 ? `+${t}` : t}
-              </span>
-            </li>
-          );
-        })}
+      <div className="mt-3 grid grid-cols-[4.8em_3.4em_1fr] text-xs text-muted-foreground">
+        <span /><span>权重</span><span className="flex justify-between"><span>差</span><span>好</span></span>
+      </div>
+      <ul>
+        {dims.map((k) => (
+          <li key={k} className="grid h-[25px] grid-cols-[4.8em_3.4em_1fr] items-center text-[13px]">
+            <span>{labels[k] ?? k}</span>
+            <span className="num text-xs text-muted-foreground">{weights[k] != null ? `${Math.round(weights[k] * 100)}%` : ""}</span>
+            <Dots value={tiers[k]} />
+          </li>
+        ))}
       </ul>
-      <p className="mt-1 text-xs text-muted-foreground">
-        每项从 -2 到 +2，百分数是它在总分里的权重。{regime && <>现在大盘是“{regime}”{maxPos != null && `，建议总仓位不超过 ${Math.round(maxPos * 100)}%`}。</>}
+      <p className="mt-2 text-xs text-muted-foreground">
+        {data.calc_date && <>{cnDate(data.calc_date)}的评分。</>}{regime && <>大盘现在是“{regime}”{maxPos != null && `，建议总仓位不超过 ${Math.round(maxPos * 100)}%`}。</>}
       </p>
       <ValuationPercentileBar stockId={stockId} />
-    </Panel>
+    </section>
   );
 }

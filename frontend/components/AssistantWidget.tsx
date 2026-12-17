@@ -46,9 +46,9 @@ export function AssistantWidget() {
         body: JSON.stringify({ question, context: pageContext(pathname) }),
       });
       const d = await r.json();
-      setMsgs((m) => [...m, { role: "bot", text: d.answer || d.error || "抱歉,暂时无法回答。" }]);
+      setMsgs((m) => [...m, { role: "bot", text: d.answer || d.error || "抱歉，暂时无法回答。" }]);
     } catch {
-      setMsgs((m) => [...m, { role: "bot", text: "网络错误,请稍后再试。" }]);
+      setMsgs((m) => [...m, { role: "bot", text: "网络错误，请稍后再试。" }]);
     } finally {
       setLoading(false);
     }
@@ -74,7 +74,7 @@ export function AssistantWidget() {
           <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
             {msgs.length === 0 && (
               <div className="text-xs text-muted-foreground space-y-3">
-                <p>我是投资学习助手,可以解释概念、指标、策略,或教你用这个软件。<b>我不会推荐买卖或预测涨跌。</b></p>
+                <p>我是投资学习助手，可以解释概念、指标、策略，或教你用这个软件。<b>我不会推荐买卖或预测涨跌。</b></p>
                 <div className="flex flex-wrap gap-1.5">
                   {SUGGESTIONS.map((s) => (
                     <button key={s} onClick={() => send(s)}
@@ -94,18 +94,18 @@ export function AssistantWidget() {
           </div>
 
           <div className="border-t p-2.5">
-            {!available && <div className="text-[10px] text-muted-foreground mb-1">助手未配置,暂不可用</div>}
+            {!available && <div className="text-[10px] text-muted-foreground mb-1">助手未配置，暂不可用</div>}
             <div className="flex items-center gap-2">
               <input value={input} onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && send(input)}
-                placeholder="问点什么…(仅投教,不荐股)"
+                placeholder="问点什么…(仅投教，不荐股)"
                 className="flex-1 h-9 rounded-lg border bg-background px-3 text-sm outline-none focus:ring-1 focus:ring-ring" />
               <button onClick={() => send(input)} disabled={loading || !input.trim()}
                 className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground disabled:opacity-40">
                 <Send className="h-4 w-4" />
               </button>
             </div>
-            <div className="text-[10px] text-muted-foreground/70 mt-1 text-center">AI 生成,仅供学习,不构成投资建议</div>
+            <div className="text-[10px] text-muted-foreground/70 mt-1 text-center">AI 生成，仅供学习，不构成投资建议</div>
           </div>
         </div>
       )}
