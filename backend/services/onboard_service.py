@@ -99,6 +99,7 @@ def _fetch_pool(
     parallel: int,
     *,
     finance_fast: bool | None = None,
+    fetch_only: bool = False,
 ) -> dict[str, Any]:
     done = 0
     total = len(stock_rows)
@@ -111,10 +112,17 @@ def _fetch_pool(
         market = s.get("market") or "A"
         try:
             fetch_job.start_job(sid)
+            plan = None
+            if fetch_only:
+                from services.fetch_planner import StockFetchPlan
+
+                plan = StockFetchPlan(sid, mode="full", fetch_valuation=False, skip_factor=True,
+                                      quote_max_bars=250, finance_fast=use_fast)
             result = fetch_job.sync_fetch_one(
-                sid, code, market, finance_fast=use_fast
+                sid, code, market, finance_fast=use_fast, plan=plan
             )
-            fetch_job.complete_job(sid, result, auto_score=False)
+            fetch_job.complete_job(sid, result, auto_score=False,
+                                   sync_gaps=not fetch_only, inline_v5=not fetch_only)
             if result.get("status") == "error":
                 return sid, code, "fetch error"
             return sid, code, None
@@ -140,7 +148,7 @@ def _fetch_pool(
     }
 
 
-def _run_factor(stock_ids: list[int]) -> dict:
+def _run_factor(stock_ids: list[int], *, sync_comprehensive: bool = True) -> dict:
     if not stock_ids:
         return {"ok": True, "count": 0}
     try:
@@ -149,7 +157,7 @@ def _run_factor(stock_ids: list[int]) -> dict:
         conn.execute("PRAGMA journal_mode=WAL")
         from services.factor_engine import FactorEngine
 
-        FactorEngine(conn).calculate_all(stock_ids)
+        FactorEngine(conn).calculate_all(stock_ids, sync_comprehensive=sync_comprehensive)
         conn.close()
         return {"ok": True, "count": len(stock_ids)}
     except Exception as e:
@@ -179,6 +187,9 @@ def _enqueue_score(stock_ids: list[int], score_mode: str) -> dict:
 
 
 def run_onboard_job(payload: dict) -> dict:
+    """payload["fetch_only"]=True:只抓行情 / 财务 / 行业和基本面因子,不写估值快照、不动评分表
+    (批量补新股用;估值和综合分由后面的每日任务给全部股票一起写,免得多出只有几十只的日期)。"""
+    fetch_only = bool(payload.get("fetch_only"))
     market = payload.get("market") or "A"
     skip_existing = payload.get("skip_existing", True)
     auto_score = payload.get("auto_score", config.AUTO_SCORE_ON_FETCH)
@@ -216,7 +227,7 @@ def run_onboard_job(payload: dict) -> dict:
     # P2 prefetch
     progress["phase"] = "prefetch"
     progress["message"] = "预取行情"
-    prefetch_n = _prefetch_quotes(stock_rows)
+    prefetch_n = 0 if fetch_only else _prefetch_quotes(stock_rows)
     progress["prefetch_quotes"] = prefetch_n
 
     # P3 fetch
@@ -226,6 +237,7 @@ def run_onboard_job(payload: dict) -> dict:
         stock_rows,
         parallel,
         finance_fast=payload.get("finance_fast"),
+        fetch_only=fetch_only,
     )
     progress["done"] = fetch_result["done"]
     progress["errors"].extend(fetch_result["errors"])
@@ -239,7 +251,7 @@ def run_onboard_job(payload: dict) -> dict:
     # P4 factor（fetch 内已算 factor_scores；此处与 fetch-all 对齐再跑一遍批量）
     progress["phase"] = "factor"
     progress["message"] = "因子评分"
-    progress["factor"] = _run_factor(ok_ids)
+    progress["factor"] = _run_factor(ok_ids, sync_comprehensive=not fetch_only)
 
     # P5 score
     score_info: dict = {"skipped": True}

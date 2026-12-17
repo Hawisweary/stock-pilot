@@ -175,6 +175,7 @@ def complete_job(
     *,
     auto_score: bool | None = None,
     sync_gaps: bool = True,
+    inline_v5: bool = True,
 ) -> None:
     status = result.get("status", "success")
     errors = result.get("errors", [])
@@ -188,7 +189,7 @@ def complete_job(
         if sync_gaps:
             _maybe_sync_gaps_after_fetch(stock_id)
         # Path A — inline V5 重算（单股；用户等待响应）
-        if config.V5_RECALC_INLINE_ON_SINGLE_FETCH:
+        if inline_v5 and config.V5_RECALC_INLINE_ON_SINGLE_FETCH:
             _inline_v5(stock_id)
         if auto_score is None:
             auto_score = config.AUTO_SCORE_ON_FETCH

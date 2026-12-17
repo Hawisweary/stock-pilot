@@ -75,7 +75,7 @@ def main() -> int:
 
         # 日频 Tushare 数据：新股发现 + L2 资金流明细 + 沪深股通十大成交
         for script_name, label, extra_args in [
-            ("tushare_sync_new_shares.py", "new_shares", ["--days", "30"]),
+            ("tushare_sync_new_shares.py", "new_shares", ["--days", "90"]),
             ("tushare_sync_moneyflow_detail.py", "moneyflow", ["--days", "10"]),
             ("tushare_sync_hsgt_top10.py", "hsgt_top10", ["--days", "10"]),
         ]:

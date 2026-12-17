@@ -1,9 +1,10 @@
 """同步 Tushare IPO 新股列表，自动入库并触发 onboard。
 
 Tushare new_share 接口在每日 19 点左右更新，返回新股上网发行/上市日期。
-本脚本默认取最近 30 天，把已上市（issue_date 不晚于北京今天）且库里没有的股票写入 stocks 表，
+本脚本默认取最近 90 天，把已上市（issue_date 不晚于北京今天）且库里没有的股票写入 stocks 表，
 然后走 onboard 流程（fetch → factor → batch-fill）。
 Tushare 对已排期未上市的新股也会给 issue_date,所以要和今天比,不能只看非空。
+起止日期按申购日算,申购到上市可能隔几周(920067 申购在 11-18 前、11-23 才上市),窗口要留宽。
 `--dry-run` 只列出会加哪些,不写库、不 onboard。
 """
 from __future__ import annotations
@@ -18,6 +19,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import config
+import database
 from services.onboard_service import register_stock, run_onboard_job
 from services.tushare_adapter import fetch_new_share
 
@@ -36,8 +38,7 @@ def _market_from_code(code: str) -> str:
         return "SH"
     if code.startswith(("0", "3")):
         return "SZ"
-    if code.startswith(("4", "8", "92", "93")):
-        return "BJ"
+    # 北交所记 'A':库里在用的 317 只 92 开头都是 'A';记成 'BJ' 会被实时行情、财报抓取的市场条件漏掉
     return "A"
 
 
@@ -53,7 +54,7 @@ def sync_new_shares(
     if end is None:
         end = today.strftime("%Y%m%d")
     if start is None:
-        start = (today - timedelta(days=30)).strftime("%Y%m%d")
+        start = (today - timedelta(days=90)).strftime("%Y%m%d")
 
     new_shares = fetch_new_share(start_date=start, end_date=end)
     # 只保留已上市的:issue_date(上市日,YYYY-MM-DD)不晚于今天
@@ -101,8 +102,10 @@ def sync_new_shares(
             "market": "A",
             "stock_ids": stock_ids,
             "registered": added,
-            "auto_score": config.AUTO_SCORE_ON_FETCH,
-            "score_mode": config.ONBOARD_SCORE_MODE,
+            # 不在这里排评分:队列的工作线程跟着本脚本一起退出,评分会断在半路,
+            # 还留下一条"运行中"的记录挡住别的补算。当天的每日任务会给全部股票评分
+            "auto_score": False,
+            "fetch_only": True,
             "fetch_parallel": config.FETCH_PARALLEL,
             "skip_existing": True,
         }
@@ -125,7 +128,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--start-date", type=str, default=None, help="开始日期 YYYYMMDD")
     parser.add_argument("--end-date", type=str, default=None, help="结束日期 YYYYMMDD")
-    parser.add_argument("--days", type=int, default=30, help="默认取最近 N 天")
+    parser.add_argument("--days", type=int, default=90, help="默认取最近 N 天")
     parser.add_argument("--no-onboard", action="store_true", help="只入库，不触发 onboard")
     parser.add_argument("--dry-run", action="store_true", help="只列出会加哪些,不写库")
     args = parser.parse_args()
@@ -134,7 +137,10 @@ def main() -> None:
     end = args.end_date or today.strftime("%Y%m%d")
     start = args.start_date or (today - timedelta(days=args.days)).strftime("%Y%m%d")
 
-    conn = sqlite3.connect(config.DB_PATH)
+    if not args.dry_run:
+        # register_stock / onboard 走 database.get() 的常驻连接,单独跑脚本时要先初始化
+        database.init(config.DB_PATH)
+    conn = sqlite3.connect(config.DB_PATH, timeout=120)
     try:
         result = sync_new_shares(conn, start=start, end=end, auto_onboard=not args.no_onboard,
                                  dry_run=args.dry_run, today=today)
