@@ -61,8 +61,7 @@ def _fetch_one(stock_id: int, code: str, market: str) -> dict:
                         "roe": c.get("roe"), "roa": c.get("roa"),
                         "gross_margin": c.get("gross_margin"),
                         "net_margin": c.get("net_margin"),
-                        "debt_to_equity": round(debt / (100 - debt), 4)
-                        if debt is not None and 0 < debt < 100 else None,
+                        "debt_to_equity": debt,  # 存资产负债率(%),和 Tushare 行一致(见 services/fin_sync.py)
                     })
                     month = d[5:7] if len(d) >= 7 else "12"
                     rep_rows.append({

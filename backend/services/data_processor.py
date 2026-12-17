@@ -168,7 +168,7 @@ def transform_financial_indicators(df: pd.DataFrame, stock_id: int) -> list[dict
             elif "销售净利率" in col_str:
                 record["net_margin"] = val
             elif "资产负债率" in col_str:
-                record["debt_to_equity"] = round(val / (100 - val), 4) if val < 100 else 99.0
+                record["debt_to_equity"] = val  # 存资产负债率(%),见 services/fin_sync.py
             elif "流动比率" in col_str and "速动" not in col_str:
                 record["current_ratio"] = val
             elif "利息保障倍数" in col_str:
@@ -222,11 +222,6 @@ def _transform_financial_abstract(df: pd.DataFrame, stock_id: int) -> list[dict]
             if calc_date not in records:
                 records[calc_date] = {"stock_id": stock_id, "calc_date": calc_date}
             records[calc_date][field] = val
-
-    # 资产负债率特殊处理: 百分比→比率
-    for rec in records.values():
-        if "debt_to_equity" in rec and rec["debt_to_equity"] > 1:
-            rec["debt_to_equity"] = round(rec["debt_to_equity"] / (100 - rec["debt_to_equity"]), 4)
 
     return list(records.values())
 

@@ -139,6 +139,8 @@ def main() -> int:
             ("tushare_sync_earnings_alerts.py", "earnings_alerts", ["--years", "1"]),
             ("tushare_sync_disclosure_dates.py", "disclosure_dates", []),
             ("us_etf_sync.py", "us_etf_profile", ["--profiles-only"]),
+            # 财报:重新下载最近 4 个报告期 → ArcticDB → 评分用的两张表。要在 V5 主流程之前
+            ("fin_sync.py", "fin_sync", ["--weekly"]),
         ]
         if config.WEEKLY_ETF_INTROS:
             # ETF 中文简介(DeepSeek)—— 仅补缺;默认关闭(AFR_WEEKLY_ETF_INTROS)

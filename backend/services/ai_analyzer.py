@@ -240,7 +240,7 @@ Quant事实: {facts}
         if data.get("gross_margin") and data["gross_margin"] > 50:
             strengths.append("高毛利率，产品有定价权")
         weaknesses = []
-        if data.get("debt_to_equity") and data["debt_to_equity"] > 2:
+        if data.get("debt_to_equity") and data["debt_to_equity"] > 67:  # 资产负债率 %
             weaknesses.append("高杠杆运营")
         if data.get("pe_ttm") and data["pe_ttm"] > 60:
             weaknesses.append("高估值水平")
@@ -256,7 +256,7 @@ Quant事实: {facts}
                 "growth": "增长" + ("强劲" if data.get("rev_growth_3y",0) > 0.1 else "平稳"),
                 "value": "估值" + ("偏高" if data.get("pe_ttm",0) > 50 else "合理"),
                 "momentum": "动量" + ("强劲" if data.get("composite_score",50) > 65 else "中性"),
-                "risk": "风险" + ("可控" if data.get("debt_to_equity",0) < 1.5 else "偏高")
+                "risk": "风险" + ("可控" if (data.get("debt_to_equity") or 0) < 60 else "偏高")
             },
             "valuation_view": "PE_TTM=" + str(data.get("pe_ttm","?")) + "，处于" +
                                ("较高" if data.get("pe_ttm",0) > 50 else "合理") + "水平",

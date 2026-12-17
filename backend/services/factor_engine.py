@@ -503,8 +503,9 @@ class FactorEngine:
             if cr_raw > 2: cr_s = 10
             elif cr_raw > 1: cr_s = 5
             else: cr_s = 0
-            # 2. 资产负债率 (0-10, 权重1.5): debt_to_equity→asset_liability_ratio
-            alr = de_raw / (1 + de_raw) * 100  # 转换成%
+            # 2. 资产负债率 (0-10, 权重1.5)。debt_to_equity 列存的就是资产负债率(%),不用再换算
+            #    (这一支目前走不到:_get_all_metrics 没取 interest_coverage_ratio,线上都用下面的百分位法)
+            alr = de_raw
             if alr < 40: de_s = 10
             elif alr < 60: de_s = 6
             elif alr < 80: de_s = 3

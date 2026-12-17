@@ -600,6 +600,9 @@ class DataFetcher:
                     if not calc_date:
                         continue
                     debt = c.get("debt_ratio")
+                    # 源头有时给出只有日期、没有数的新报告期;写进去会成为"最新一期"、盖住有数的上一期
+                    if all(c.get(k) is None for k in ("roe", "roa", "gross_margin", "net_margin", "debt_ratio", "eps")):
+                        continue
                     ind_rows.append(
                         {
                             "stock_id": stock_id,
@@ -608,9 +611,7 @@ class DataFetcher:
                             "roa": c.get("roa"),
                             "gross_margin": c.get("gross_margin"),
                             "net_margin": c.get("net_margin"),
-                            "debt_to_equity": round(debt / (100 - debt), 4)
-                            if debt is not None and debt < 100
-                            else None,
+                            "debt_to_equity": debt,  # 存资产负债率(%),和 Tushare 行一致(见 services/fin_sync.py)
                         }
                     )
                     month = calc_date[5:7] if len(calc_date) >= 7 else "12"
@@ -880,7 +881,10 @@ class DataFetcher:
         conflict_cols = ", ".join(unique_keys)
         update_cols = [c for c in columns if c not in unique_keys]
         if update_cols:
-            update_clause = ", ".join(f"{c}=excluded.{c}" for c in update_cols)
+            # 财报两张表:新值为空时保留原值(快路径只有部分字段,不能把 Tushare 写好的营收、净利盖成空)
+            keep = table in ("financial_reports", "financial_indicators")
+            update_clause = ", ".join(
+                f"{c}=COALESCE(excluded.{c}, {table}.{c})" if keep else f"{c}=excluded.{c}" for c in update_cols)
             sql = (
                 f"INSERT INTO {table} ({col_names}) VALUES ({placeholders}) "
                 f"ON CONFLICT({conflict_cols}) DO UPDATE SET {update_clause}"
