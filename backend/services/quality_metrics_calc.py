@@ -107,6 +107,9 @@ def _quality_tier(cfo_np: float | None, accrual: float | None) -> int | None:
     return _clamp_tier(round(score / 2))
 
 
+_SINGLE_TYPES = ("q1", "q2", "q3")
+
+
 def _single_quarter_value(cumulative: float | None, prev_cumulative: float | None) -> float | None:
     if cumulative is None:
         return None
@@ -204,11 +207,23 @@ def _find_prev_cumulative_quarter(row: dict, series: list[dict]) -> dict | None:
 
 
 def _metric_single_quarter(row: dict, series: list[dict], field: str) -> float | None:
+    """单季值。quarterly 是年初到期末的累计,要减上一期累计;q1/q2/q3 本身就是单季,不能再减。"""
+    if row["report_type"] in _SINGLE_TYPES:
+        return row.get(field)
     prev_q = _find_prev_cumulative_quarter(row, series)
     cum = row.get(field)
     if prev_q is None:
         return cum
     return _single_quarter_value(cum, prev_q.get(field))
+
+
+def _growth_series(series: list[dict], all_rows: list[dict]) -> list[dict]:
+    """算增速用的序列:同一天既有累计行又有单季行时取累计行(所有股票都有,口径一致),没有才用单季行。"""
+    cum = {
+        r["period_end_date"]: r for r in all_rows
+        if r["report_type"] == "quarterly" and r.get("revenue") is not None and r.get("net_profit") is not None
+    }
+    return [cum.get(r["period_end_date"], r) if r["report_type"] in _SINGLE_TYPES else r for r in series]
 
 
 def _prior_year_row(row: dict, series: list[dict]) -> dict | None:
@@ -242,13 +257,15 @@ def _compute_growth_metrics(series: list[dict], all_rows: list[dict]) -> dict:
         }
 
     latest = series[0]
-    py = _prior_year_row(latest, series)
+    series = _growth_series(series, all_rows)
+    latest_flow = series[0]
+    py = _prior_year_row(latest_flow, series)
     if py:
-        cur_rev = _metric_single_quarter(latest, series, "revenue")
+        cur_rev = _metric_single_quarter(latest_flow, series, "revenue")
         py_rev = _metric_single_quarter(py, series, "revenue")
-        cur_np = _metric_single_quarter(latest, series, "net_profit")
+        cur_np = _metric_single_quarter(latest_flow, series, "net_profit")
         py_np = _metric_single_quarter(py, series, "net_profit")
-        cur_cfo = _metric_single_quarter(latest, series, "operating_cf")
+        cur_cfo = _metric_single_quarter(latest_flow, series, "operating_cf")
         py_cfo = _metric_single_quarter(py, series, "operating_cf")
         rev_yoy_q = _yoy_pct(cur_rev, py_rev)
         profit_yoy_q = _yoy_pct(cur_np, py_np)

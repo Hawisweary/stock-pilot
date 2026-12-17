@@ -754,7 +754,7 @@ def compute_stock_v5_tiers(
         from services.capital_tier_v5 import compute_capital_tier_v5
 
         cap_v5 = compute_capital_tier_v5(
-            stock_id, conn, code=str(stock["code"])
+            stock_id, conn, code=str(stock["code"]), as_of=calc_date or latest_trading_date()
         )
         capital_tier: int | None = cap_v5.get("tier")
         if capital_tier is not None:

@@ -112,23 +112,24 @@ def _margin_chg_5d(conn: sqlite3.Connection, stock_id: int) -> float | None:
     return round((cur / prev - 1) * 100, 4)
 
 
-def _lhb_net_20d(conn: sqlite3.Connection, stock_id: int) -> float | None:
+def _lhb_net_20d(conn: sqlite3.Connection, stock_id: int, as_of: str | None = None) -> float | None:
+    """截至评分日 as_of 的近 20 天龙虎榜净买合计(万元);这 20 天没上榜 → None,该子项不参与。
+
+    起点不能用该股自己最后一次上榜的日子,否则多年前的一次上榜会一直算进今天的分数。
+    as_of 不给时用全市场龙虎榜的最新日期。
+    """
     if not _table_exists(conn, "lhb_daily"):
         return None
-    latest = conn.execute(
-        "SELECT MAX(trade_date) FROM lhb_daily WHERE stock_id=?",
-        (stock_id,),
-    ).fetchone()
-    if not latest or not latest[0]:
-        return None
+    if not as_of:
+        as_of = conn.execute("SELECT MAX(trade_date) FROM lhb_daily").fetchone()[0]
+        if not as_of:
+            return None
     row = conn.execute(
         """SELECT SUM(net_buy) FROM lhb_daily
-           WHERE stock_id=? AND trade_date >= date(?, '-20 days')""",
-        (stock_id, latest[0]),
+           WHERE stock_id=? AND trade_date > date(?, '-20 days') AND trade_date <= ?""",
+        (stock_id, as_of, as_of),
     ).fetchone()
-    if not row or row[0] is None:
-        return None
-    return float(row[0])
+    return float(row[0]) if row and row[0] is not None else None
 
 
 def _north_ratio_chg(conn: sqlite3.Connection, code: str) -> float | None:
@@ -154,6 +155,7 @@ def compute_capital_tier_v5(
     conn: sqlite3.Connection,
     *,
     code: str | None = None,
+    as_of: str | None = None,
 ) -> dict[str, Any]:
     """多源资金面五档；缺源子项自动剔除并归一化权重。"""
     main_net = None
@@ -169,7 +171,7 @@ def compute_capital_tier_v5(
         code = str(srow[0]) if srow else ""
 
     margin_chg = _margin_chg_5d(conn, stock_id)
-    lhb_net = _lhb_net_20d(conn, stock_id)
+    lhb_net = _lhb_net_20d(conn, stock_id, as_of)
     north_chg = _north_ratio_chg(conn, code)
 
     sub_tiers: dict[str, int | None] = {
