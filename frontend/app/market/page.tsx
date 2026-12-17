@@ -4,7 +4,7 @@ import { useState, useCallback, useEffect } from "react";
 import { RefreshCw } from "lucide-react";
 import { syncWatchlistQuotes } from "@/lib/market";
 import { useToast } from "@/lib/useToast";
-import { PageHeader, KpiStrip, SegTabs } from "@/components/PageShell";
+import { PageHeader, KpiStrip, Panel, SegTabs } from "@/components/PageShell";
 import { IndexBoard, loadCnIndex } from "@/components/IndexBoard";
 import { useHashTab } from "@/lib/useHashTab";
 import { LimitStatsCard } from "@/components/LimitStatsCard";
@@ -20,11 +20,7 @@ import { MarketOpsButtons } from "@/components/MarketOpsButtons";
 import { IndustryBoardsCard } from "@/components/IndustryBoardsCard";
 import { TradeCalendarCard } from "@/components/TradeCalendarCard";
 import { MarketRegimeTimelineCard } from "@/components/MarketRegimeTimelineCard";
-import { MarketRegimeCard } from "@/components/MarketRegimeCard";
-import { RegimeLayersCompareCard } from "@/components/RegimeLayersCompareCard";
-import { RegimeValidationCard } from "@/components/RegimeValidationCard";
 import { StrategyRecommendationCard } from "@/components/StrategyRecommendationCard";
-import { StrategyRegimeMatrixCard } from "@/components/StrategyRegimeMatrixCard";
 import { MarketBreadthCard } from "@/components/MarketBreadthCard";
 import { VolTemperatureCard } from "@/components/VolTemperatureCard";
 import { ErpCard } from "@/components/ErpCard";
@@ -51,8 +47,13 @@ type TabId = (typeof TABS)[number]["id"];
 type Kpis = {
   erp?: { erp_pct: number; label: string; date: string };
   limit?: { limit_up: number; limit_down: number; up_over_5pct: number; down_over_5pct: number; total: number };
-  env?: { environment: string; environment_comment?: string; as_of_trade_date?: string };
+  env?: { environment: string; as_of_trade_date?: string; indices?: { signal: string; change_5d_pct?: number | null }[] };
 };
+
+/** 两块并排,中间一条竖线;只有一块有内容时它占满 */
+function Two({ children }: { children: React.ReactNode }) {
+  return <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 xl:grid-cols-2 xl:[&>*+*]:border-l xl:[&>*+*]:border-border xl:[&>*+*]:pl-10 xl:[&>*:only-child]:col-span-2">{children}</div>;
+}
 
 export default function MarketPage() {
   const toast = useToast();
@@ -76,6 +77,8 @@ export default function MarketPage() {
     setTimeout(() => setRefreshing(false), 1200);
   }, [toast]);
 
+  const bump = () => setRefreshKey((x) => x + 1);
+
   return (
     <div>
       <PageHeader
@@ -87,17 +90,17 @@ export default function MarketPage() {
             className="afr-glass inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-            {refreshing ? "刷新中…" : "全部刷新"}
+            {refreshing ? "在刷新" : "全部刷新"}
           </button>
         }
       />
 
       <KpiStrip
         items={[
-          { label: "股债性价比 ERP", value: k.erp ? `${k.erp.erp_pct.toFixed(2)}%` : "—", sub: k.erp ? `${k.erp.label} · 沪深 300 · ${k.erp.date}` : "" },
-          { label: "涨停 / 跌停", value: k.limit ? <><span className="text-up">{k.limit.limit_up}</span> / <span className="text-down">{k.limit.limit_down}</span></> : "—", sub: k.limit ? `共 ${k.limit.total} 只` : "" },
-          { label: "涨超 5% / 跌超 5%", value: k.limit ? <><span className="text-up">{k.limit.up_over_5pct}</span> / <span className="text-down">{k.limit.down_over_5pct}</span></> : "—", sub: "当天" },
-          { label: "市场环境", value: k.env?.environment ?? "—", sub: k.env?.environment_comment ?? "" },
+          { label: "股债性价比", value: k.erp ? `${k.erp.erp_pct.toFixed(2)}%` : "—", sub: k.erp ? `沪深 300，${k.erp.label}` : "" },
+          { label: "涨停 / 跌停", value: k.limit ? <><span className="text-up">{k.limit.limit_up}</span> / <span className="text-down">{k.limit.limit_down}</span></> : "—", sub: k.limit ? `${k.limit.total.toLocaleString("zh-CN")} 只股票里` : "" },
+          { label: "涨超 5% / 跌超 5%", value: k.limit ? <><span className="text-up">{k.limit.up_over_5pct}</span> / <span className="text-down">{k.limit.down_over_5pct}</span></> : "—", sub: "含涨停和跌停" },
+          { label: "指数短线", value: k.env?.environment ?? "—", sub: k.env?.indices?.length ? `${k.env.indices.length} 个指数里 ${k.env.indices.filter((x) => x.signal === "偏多").length} 个偏多，看均线、RSI 和 MACD` : "" },
         ]}
       />
 
@@ -105,62 +108,42 @@ export default function MarketPage() {
 
       <SegTabs tabs={[...TABS]} value={tab} onChange={setTab} />
 
-      <div className="space-y-4">
-        {tab === "flow" && (
-          <>
-            <LimitStatsCard refreshKey={refreshKey} />
-            <DragonTigerCard refreshKey={refreshKey} />
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              <HsgtTop10Card />
-              <CapitalResonanceCard />
-            </div>
-          </>
-        )}
-        {tab === "sector" && (
-          <>
-            <IndustryBoardsCard refreshKey={refreshKey} />
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              <SectorRotationCard refreshKey={refreshKey} />
-              <ThsHotspotsCard refreshKey={refreshKey} />
-            </div>
-            <MarketBreadthCard />
-          </>
-        )}
-        {tab === "regime" && (
-          <>
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              <ErpCard />
-              <VolTemperatureCard />
-            </div>
-            <MarketRegimeTimelineCard />
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              <MarketRegimeCard />
-              <RegimeLayersCompareCard />
-            </div>
-            <StrategyRecommendationCard />
-            <StrategyRegimeMatrixCard />
-            <RegimeValidationCard />
-          </>
-        )}
-        {tab === "macro" && <MacroIndicatorsPanel refreshKey={refreshKey} />}
-        {tab === "tech" && (
-          <>
-            <MarketIndexCard refreshKey={refreshKey} />
-            <MarketIndexKlinePanel refreshKey={refreshKey} />
-          </>
-        )}
-        {tab === "ops" && (
-          <>
-            <MarketOpsButtons
-              ops={["macro", "v5", "fusion", "ths", "review"]}
-              onThsSynced={() => setRefreshKey((x) => x + 1)}
-              onMacroSynced={() => setRefreshKey((x) => x + 1)}
-              onV5Synced={() => setRefreshKey((x) => x + 1)}
-            />
-            <TradeCalendarCard />
-          </>
-        )}
-      </div>
+      {tab === "flow" && (
+        <>
+          <LimitStatsCard refreshKey={refreshKey} />
+          <DragonTigerCard refreshKey={refreshKey} />
+          <Two><HsgtTop10Card /><CapitalResonanceCard /></Two>
+        </>
+      )}
+      {tab === "sector" && (
+        <>
+          <IndustryBoardsCard refreshKey={refreshKey} />
+          <SectorRotationCard refreshKey={refreshKey} />
+          <Two><MarketBreadthCard /><ThsHotspotsCard refreshKey={refreshKey} /></Two>
+        </>
+      )}
+      {tab === "regime" && (
+        <>
+          <MarketRegimeTimelineCard />
+          <StrategyRecommendationCard />
+          <Two><ErpCard /><VolTemperatureCard /></Two>
+        </>
+      )}
+      {tab === "macro" && <MacroIndicatorsPanel refreshKey={refreshKey} />}
+      {tab === "tech" && (
+        <>
+          <MarketIndexKlinePanel refreshKey={refreshKey} />
+          <MarketIndexCard refreshKey={refreshKey} />
+        </>
+      )}
+      {tab === "ops" && (
+        <Two>
+          <Panel title="手动更新数据" sub="平时每天自动更新，着急才用">
+            <MarketOpsButtons ops={["macro", "v5", "fusion", "ths", "review"]} onThsSynced={bump} onMacroSynced={bump} onV5Synced={bump} />
+          </Panel>
+          <TradeCalendarCard />
+        </Two>
+      )}
     </div>
   );
 }

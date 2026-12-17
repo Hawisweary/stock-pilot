@@ -235,6 +235,7 @@ function useCombinedChart(
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
         textColor: "#8a92a3",
+        panes: { separatorColor: "rgba(128,138,160,0.28)", separatorHoverColor: "rgba(128,138,160,0.2)" },
       },
       grid: { vertLines: { color: "rgba(128,138,160,0.14)" }, horzLines: { color: "rgba(128,138,160,0.14)" } },
       rightPriceScale: { borderColor: "rgba(128,138,160,0.28)" },

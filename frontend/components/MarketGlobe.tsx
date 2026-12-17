@@ -234,16 +234,16 @@ export function MarketGlobe({ items, asOf }: { items: GlobalItem[]; asOf?: strin
           aria-label="可拖动的地球，标出主要股市当天涨跌"
         />
         <div className="pointer-events-none absolute bottom-1 left-1 text-[11px] text-muted-foreground">
-          拖动旋转 · 点市场看详情 · 外圈光晕 / 蓝点 = 正在交易({openCount} 个)
+          拖动可以转，点一个市场看详情。蓝点是正在交易的，现在有 {openCount} 个
         </div>
       </div>
 
-      <div className="flex flex-col gap-3">
-        <div className="afr-glass rounded-2xl p-4">
+      <div>
+        <div className="px-2.5 pb-3">
           <div className="flex items-baseline justify-between">
             <div className="text-base font-semibold">{m.region}</div>
             <span className={`rounded-full px-2 py-0.5 text-[11px] ${st.open ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}>
-              {st.label} · 当地 {st.local}
+              {st.label}，当地 {st.local}
             </span>
           </div>
           <div className="mt-1 text-xs text-muted-foreground">{it?.name ?? m.ticker}</div>
@@ -260,7 +260,7 @@ export function MarketGlobe({ items, asOf }: { items: GlobalItem[]; asOf?: strin
           </div>
         </div>
 
-        <div className="afr-glass flex-1 rounded-2xl p-2">
+        <div className="border-t border-border pt-2">
           {MK.map((x) => {
             const d = byTicker[x.ticker], s = status(x);
             return (
@@ -275,8 +275,8 @@ export function MarketGlobe({ items, asOf }: { items: GlobalItem[]; asOf?: strin
               </button>
             );
           })}
-          <div className="px-2.5 pt-1 text-[10px] text-muted-foreground">
-            涨跌截至 {asOf ?? "—"} · 开收盘按当地时钟估算，不含节假日
+          <div className="px-2.5 pt-1 text-[11px] text-muted-foreground">
+            涨跌到 {asOf ?? "—"}。开收盘按当地时钟估算，没算节假日
           </div>
         </div>
       </div>

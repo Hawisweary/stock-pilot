@@ -1,319 +1,106 @@
 "use client";
 
+// 哪种行情里哪种策略表现好:策略 × 市场状态的色块表,现在这种行情的那一列标出来
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Sparkles, Trophy, ChevronRight, AlertTriangle, TrendingUp, Activity } from "lucide-react";
+import { Panel } from "@/components/PageShell";
+import { cnDate } from "@/components/Shapes";
+import { signed, tone } from "@/components/backtest/fmt";
 import { api } from "@/lib/api";
+import { FALLBACK_STRATEGIES } from "@/lib/strategies";
 
-type Pick = { code?: string; name?: string; score?: number };
-type StrategyRec = {
-  strategy?: string;
-  label?: string;
-  sharpe?: number;
-  sample_days?: number;
-  ann_return_pct?: number;
-  top_picks?: Pick[];
-  sim_portfolio?: { portfolio_id?: number; name?: string; positions?: Pick[] };
-};
-
-type HitRateBlock = {
-  horizon_days?: number;
-  sample_count?: number;
-  hit_rate_pct?: number | null;
-  avg_excess_return_pct?: number | null;
-};
-
-type SwitchEvent = {
+type Cell = { sample_days?: number; sharpe?: number | null; total_return_pct?: number | null; ann_return_pct?: number | null; max_drawdown_pct?: number | null; sample_sufficient?: boolean };
+type Matrix = { as_of_date?: string; bucket_order?: string[]; bucket_labels?: Record<string, string>; matrix?: Record<string, Record<string, Cell>> };
+type Rec = {
   trade_date?: string;
-  note?: string;
-  new_bucket_label?: string;
-  new_strategy?: string;
+  market?: { regime_bucket?: string; regime_bucket_label?: string; guidance?: { max_position?: number; note?: string } };
+  recommendation?: { primary?: { strategy?: string; label?: string; sim_portfolio?: { portfolio_id?: number } | null } };
 };
+type Hit = { sample_count?: number; hit_rate_pct?: number | null; avg_excess_return_pct?: number | null };
+type Switch = { trade_date?: string; prev_bucket_label?: string; new_bucket_label?: string; prev_strategy?: string; new_strategy?: string; bucket_changed?: boolean };
+type Monitor = { hit_rate_h5?: Hit; hit_rate_h20?: Hit; recent_switches?: Switch[] };
 
-type MonitoringPayload = {
-  hit_rate_h5?: HitRateBlock;
-  hit_rate_h20?: HitRateBlock;
-  recent_switches?: SwitchEvent[];
-  evaluated_outcomes?: number;
-};
-
-type JumpOpinion = {
-  available?: boolean;
-  aligned?: boolean;
-  jump_bucket_label?: string;
-  jump_penalty?: number;
-  bucket_diverged?: boolean;
-  strategy_diverged?: boolean;
-  rationale?: string;
-  note?: string;
-  primary?: StrategyRec;
-  alternatives?: StrategyRec[];
-};
-
-type RecommendationPayload = {
-  trade_date?: string;
-  market?: {
-    regime_bucket_label?: string;
-    regime_csi800_label?: string;
-    volatility_20?: number;
-    guidance?: { max_position?: number; note?: string };
-    dual_track_diverged?: boolean;
-  };
-  recommendation?: {
-    confidence?: number;
-    rationale?: string;
-    hard_rule_match?: boolean;
-    primary?: StrategyRec;
-    alternatives?: StrategyRec[];
-    avoid?: StrategyRec;
-    jump_opinion?: JumpOpinion;
-  };
-};
-
-function fmtVol(v?: number) {
-  if (v == null) return "—";
-  return `${(v * 100).toFixed(1)}%`;
-}
-
-function fmtPct(v?: number | null) {
-  if (v == null) return "—";
-  const sign = v > 0 ? "+" : "";
-  return `${sign}${v.toFixed(2)}%`;
-}
+const name = (id?: string) => (id === "composite" ? "V5 综合" : FALLBACK_STRATEGIES.find((s) => s.id === id)?.label ?? id ?? "—");
+/** 夏普 ±2 最深 */
+const bg = (v: number) => `color-mix(in oklab, var(${v >= 0 ? "--up" : "--down"}) ${(6 + Math.min(1, Math.abs(v) / 2) * 44).toFixed(0)}%, transparent)`;
 
 export function StrategyRecommendationCard() {
-  const [data, setData] = useState<RecommendationPayload | null>(null);
-  const [monitoring, setMonitoring] = useState<MonitoringPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-
+  const [m, setM] = useState<Matrix | null>(null);
+  const [rec, setRec] = useState<Rec | null>(null);
+  const [mon, setMon] = useState<Monitor | null>(null);
   useEffect(() => {
-    setLoading(true);
-    Promise.all([
-      api.getCurrentRecommendation().catch(() => null),
-      api.getRecommendationMonitoring(365).catch(() => null),
-    ])
-      .then(([rec, mon]) => {
-        setData(rec as RecommendationPayload | null);
-        setMonitoring(mon as MonitoringPayload | null);
-      })
-      .finally(() => setLoading(false));
+    api.getStrategyRegimeMatrix(false).then((d) => setM(d as unknown as Matrix)).catch(() => {});
+    api.getCurrentRecommendation().then((d) => setRec(d as Rec)).catch(() => {});
+    api.getRecommendationMonitoring(365).then((d) => setMon(d as Monitor)).catch(() => {});
   }, []);
+  if (!m?.matrix) return null;
 
-  if (loading) {
-    return (
-      <Card className="border-primary/20">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-primary" /> 策略推荐
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="text-xs text-muted-foreground">生成推荐中…</CardContent>
-      </Card>
-    );
-  }
-
-  const rec = data?.recommendation;
-  const market = data?.market;
-  const primary = rec?.primary;
-
-  if (!data || !primary) {
-    return (
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center gap-2">
-            <Sparkles className="h-4 w-4" /> 策略推荐
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="text-xs text-muted-foreground">暂无推荐（请先刷新 L2 矩阵）</CardContent>
-      </Card>
-    );
-  }
-
-  const holdings = primary.sim_portfolio?.positions?.length
-    ? primary.sim_portfolio.positions
-    : primary.top_picks;
+  const cur = rec?.market?.regime_bucket;
+  const curName = rec?.market?.regime_bucket_label ?? (cur ? m.bucket_labels?.[cur] : undefined);
+  const val = (s: string) => (cur ? m.matrix![s]?.[cur] : undefined);
+  const rows = Object.keys(m.matrix).sort((a, b) => (val(b)?.sharpe ?? -99) - (val(a)?.sharpe ?? -99));
+  const rule = rec?.recommendation?.primary;
+  const ruleCell = rule?.strategy ? val(rule.strategy) : undefined;
+  const best = val(rows[0]);
+  const sameAsBest = rule?.strategy === rows[0];
+  const pos = rec?.market?.guidance;
+  const hit = mon?.hit_rate_h20?.sample_count ? mon.hit_rate_h20 : undefined;
 
   return (
-    <Card className="border-primary/25 bg-gradient-to-br from-primary/5 to-transparent">
-      <CardHeader className="pb-2 flex flex-row items-start justify-between gap-2">
-        <CardTitle className="text-sm flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-primary" /> 策略推荐
-          <span className="text-[10px] font-normal text-muted-foreground">L3</span>
-        </CardTitle>
-        {data.trade_date && (
-          <span className="text-[10px] text-muted-foreground font-mono shrink-0">{data.trade_date}</span>
-        )}
-      </CardHeader>
-      <CardContent className="pt-0 space-y-3 text-xs">
-        <div className="rounded-md bg-background/80 border px-2.5 py-2 space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-            <TrendingUp className="h-3 w-3" />
-            当前市场 · {market?.regime_csi800_label ?? market?.regime_bucket_label}
-            {market?.volatility_20 != null && (
-              <span>· 波动 {fmtVol(market.volatility_20)}</span>
-            )}
-            <span className="ml-auto">置信 {Math.round((rec?.confidence ?? 0) * 100)}%</span>
-          </div>
-          {market?.guidance?.note && (
-            <div className="text-[10px] text-muted-foreground">
-              仓位建议 ≤ {Math.round((market.guidance.max_position ?? 0.7) * 100)}% · {market.guidance.note}
-            </div>
-          )}
-          {market?.dual_track_diverged && (
-            <div className="text-[10px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
-              <AlertTriangle className="h-3 w-3" /> 沪深300与中证800判断不一致，推荐以 CSI800 为准
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-start gap-2">
-          <div className="rounded-md bg-primary/10 p-2">
-            <Trophy className="h-5 w-5 text-primary" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="font-semibold text-base">{primary.label ?? primary.strategy}</div>
-            <div className="text-[11px] text-muted-foreground mt-0.5">
-              同类状态历史夏普 {primary.sharpe ?? "—"} · {primary.sample_days ?? 0} 天样本
-              {primary.ann_return_pct != null && ` · 年化 ${primary.ann_return_pct}%`}
-              {rec?.hard_rule_match && " · 硬规则一致 ✓"}
-            </div>
-            {rec?.rationale && (
-              <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">{rec.rationale}</p>
-            )}
-          </div>
-        </div>
-
-        {holdings && holdings.length > 0 && (
-          <div className="rounded-md border bg-card/50 px-2 py-1.5">
-            <div className="text-[10px] text-muted-foreground mb-1">
-              {primary.sim_portfolio ? "模拟盘持仓" : "选股预览 Top"}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {holdings.slice(0, 6).map((h) => (
-                <span
-                  key={h.code}
-                  className="inline-flex items-center rounded bg-muted/60 px-1.5 py-0.5 text-[10px] font-mono"
-                >
-                  {h.name ?? h.code}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {rec?.alternatives && rec.alternatives.length > 0 && (
-          <div className="text-[10px] text-muted-foreground">
-            备选：{rec.alternatives.map((a) => a.label ?? a.strategy).join(" · ")}
-          </div>
-        )}
-        {rec?.avoid && (
-          <div className="text-[10px] text-amber-700 dark:text-amber-400">
-            回避：{rec.avoid.label ?? rec.avoid.strategy}
-            {rec.avoid.sharpe != null && `（夏普 ${rec.avoid.sharpe}）`}
-          </div>
-        )}
-
-        {rec?.jump_opinion?.available && (
-          <div
-            className={`rounded-md border px-2 py-1.5 space-y-1 ${
-              rec.jump_opinion.aligned
-                ? "bg-muted/30 border-border"
-                : "bg-violet-500/5 border-violet-500/25"
-            }`}
-          >
-            <div className="text-[10px] font-medium text-violet-800 dark:text-violet-300">
-              Jump Model 第二意见
-              {rec.jump_opinion.jump_penalty != null && (
-                <span className="font-normal text-muted-foreground ml-1">
-                  λ={rec.jump_opinion.jump_penalty}
-                </span>
-              )}
-            </div>
-            {rec.jump_opinion.aligned ? (
-              <div className="text-[10px] text-muted-foreground">
-                {rec.jump_opinion.note ?? "与规则 L1/L3 一致"}
-              </div>
-            ) : (
-              <>
-                {rec.jump_opinion.rationale && (
-                  <p className="text-[10px] text-muted-foreground leading-relaxed">
-                    {rec.jump_opinion.rationale}
-                  </p>
-                )}
-                {rec.jump_opinion.primary && (
-                  <div className="text-[10px]">
-                    Jump 推荐：{" "}
-                    <span className="font-medium">
-                      {rec.jump_opinion.primary.label ?? rec.jump_opinion.primary.strategy}
-                    </span>
-                    {rec.jump_opinion.primary.sharpe != null && (
-                      <span className="text-muted-foreground">
-                        {" "}
-                        · 夏普 {rec.jump_opinion.primary.sharpe}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {monitoring && (monitoring.hit_rate_h5?.sample_count ?? 0) > 0 && (
-          <div className="rounded-md border bg-muted/30 px-2 py-1.5 space-y-1">
-            <div className="text-[10px] text-muted-foreground flex items-center gap-1">
-              <Activity className="h-3 w-3" /> 推荐质量监控（相对 CSI800 超额）
-            </div>
-            <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px]">
-              <span>
-                5日命中 {monitoring.hit_rate_h5?.hit_rate_pct ?? "—"}%
-                <span className="text-muted-foreground">
-                  {" "}
-                  (n={monitoring.hit_rate_h5?.sample_count}, 均超额{" "}
-                  {fmtPct(monitoring.hit_rate_h5?.avg_excess_return_pct)})
-                </span>
-              </span>
-              {(monitoring.hit_rate_h20?.sample_count ?? 0) > 0 && (
-                <span>
-                  20日命中 {monitoring.hit_rate_h20?.hit_rate_pct ?? "—"}%
-                  <span className="text-muted-foreground">
-                    {" "}
-                    (n={monitoring.hit_rate_h20?.sample_count})
-                  </span>
-                </span>
-              )}
-            </div>
-          </div>
-        )}
-
-        {monitoring?.recent_switches && monitoring.recent_switches.length > 0 && (
-          <div className="text-[10px] text-muted-foreground space-y-0.5">
-            <div>近期切换</div>
-            {monitoring.recent_switches.slice(0, 3).map((sw) => (
-              <div key={`${sw.trade_date}-${sw.note}`} className="font-mono truncate">
-                {sw.trade_date} · {sw.note ?? `${sw.new_bucket_label} → ${sw.new_strategy}`}
-              </div>
+    <Panel
+      title={cur && best ? `${curName}的行情里，过去${name(rows[0])}表现最好` : "哪种行情里哪种策略表现好"}
+      sub={`每格是夏普，即赚到的收益除以波动，红好绿差。历史回测${m.as_of_date ? `，算到 ${m.as_of_date}` : ""}，没扣掉挑选策略的运气成分`}
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[560px] table-fixed border-separate border-spacing-[2px] text-sm">
+          <thead>
+            <tr className="text-xs text-muted-foreground">
+              <th className="w-[7em] pb-1 text-left font-normal">策略</th>
+              {(m.bucket_order ?? []).map((b) => <th key={b} className={`pb-1 text-center ${b === cur ? "font-semibold text-primary" : "font-normal"}`}>{m.bucket_labels?.[b]}{b === cur && "（现在）"}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => (
+              <tr key={s}>
+                <td className="w-[8em] whitespace-nowrap pr-3">{name(s)}</td>
+                {(m.bucket_order ?? []).map((b) => {
+                  const c = m.matrix![s]?.[b];
+                  const ok = c?.sharpe != null && c.sample_sufficient !== false;
+                  return (
+                    <td key={b} title={c ? `${c.sample_days ?? 0} 天，累计 ${signed(c.total_return_pct)}，最大回撤 ${c.max_drawdown_pct ?? "—"}%` : undefined}
+                      className={`num h-9 rounded-md text-center ${b === cur ? "font-semibold shadow-[inset_0_0_0_1.5px_var(--primary)]" : ""}`} style={ok ? { background: bg(c!.sharpe!) } : undefined}>
+                      {ok ? c!.sharpe!.toFixed(2) : <span className="text-muted-foreground">天数太少</span>}
+                    </td>
+                  );
+                })}
+              </tr>
             ))}
-          </div>
-        )}
-
-        <div className="flex justify-between items-center pt-1 border-t">
-          <Link href="/market" className="text-[10px] text-muted-foreground hover:underline">
-            矩阵详情 →
-          </Link>
-          <Link
-            href={
-              primary.sim_portfolio?.portfolio_id
-                ? `/portfolio?id=${primary.sim_portfolio.portfolio_id}`
-                : `/portfolio?strategy=${encodeURIComponent(primary.strategy ?? "")}`
-            }
-            className="text-[10px] text-primary flex items-center gap-0.5 hover:underline font-medium"
-          >
-            去模拟盘 <ChevronRight className="h-3 w-3" />
-          </Link>
-        </div>
-      </CardContent>
-    </Card>
+          </tbody>
+        </table>
+      </div>
+      {rule && (
+        <p className="mt-3 max-w-[78ch] text-sm leading-relaxed">
+          系统按固定规则选的是<b className="font-semibold">{rule.label ?? name(rule.strategy)}</b>
+          {ruleCell && <>，它在同样行情里累计 <span className={`num ${tone(ruleCell.total_return_pct)}`}>{signed(ruleCell.total_return_pct)}</span>{sameAsBest ? "" : `，不是历史上最好的，${name(rows[0])}是 ${signed(best?.total_return_pct)}`}</>}。
+          {pos?.max_position != null && `仓位上限 ${Math.round(pos.max_position * 100)}%，${pos.note}。`}
+          {hit && `过去一年 ${hit.sample_count} 次选择，之后 20 天跑赢中证 800 的占 ${hit.hit_rate_pct}%，平均${(hit.avg_excess_return_pct ?? 0) >= 0 ? "多赚" : "少赚"} ${Math.abs(hit.avg_excess_return_pct ?? 0).toFixed(1)}%。`}
+          {" "}<Link className="whitespace-nowrap text-primary hover:underline" href={rule.sim_portfolio?.portfolio_id ? `/portfolio?id=${rule.sim_portfolio.portfolio_id}` : `/backtest?strategy=${encodeURIComponent(rule.strategy ?? "")}`}>{rule.sim_portfolio?.portfolio_id ? "看它的模拟组合" : "去回测它"}</Link>
+        </p>
+      )}
+      {!!mon?.recent_switches?.length && (
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">以前什么时候换过策略</summary>
+          <ul className="mt-2 max-w-[640px]">
+            {mon.recent_switches.slice(0, 8).map((sw, idx) => (
+              <li key={`${sw.trade_date}-${idx}`} className="grid grid-cols-[5.5em_1fr_1fr] gap-3 border-b border-border py-1.5">
+                <span className="num text-muted-foreground">{sw.trade_date ? cnDate(sw.trade_date) : ""}</span>
+                <span>{sw.prev_bucket_label} → {sw.new_bucket_label}</span>
+                <span>{sw.prev_strategy === sw.new_strategy ? `还是${name(sw.new_strategy)}` : `${name(sw.prev_strategy)} → ${name(sw.new_strategy)}`}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </Panel>
   );
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import { Badge } from "@/components/ui/badge";
 import {
   api,
   clearCache,
@@ -12,9 +11,10 @@ import {
 } from "@/lib/api";
 import { useToast } from "@/lib/useToast";
 import { MarketOpsButtons } from "@/components/MarketOpsButtons";
-import { RefreshCw, Play, RotateCw } from "lucide-react";
-import { KpiStrip, Panel, SourceTag } from "@/components/PageShell";
+import Link from "next/link";
+import { KpiStrip, Panel, Split, Switch } from "@/components/PageShell";
 import { HBars } from "@/components/MiniCharts";
+import { cnDate } from "@/components/Shapes";
 
 const LOG_STEPS: { key: string; label: string }[] = [
   { key: "quotes", label: "行情" },
@@ -24,77 +24,17 @@ const LOG_STEPS: { key: string; label: string }[] = [
   { key: "valuation", label: "估值" },
 ];
 
-const STEP_STATUS_HINT: Record<string, string> = {
-  skipped_by_plan: "计划跳过（增量）",
-  circuit_breaker: "熔断跳过",
-};
-
-function FetchStepBadges({
-  logs,
-  stepStatus,
-}: {
-  logs?: Record<string, FetchLogStep>;
-  stepStatus?: Record<string, FetchStepStatusEntry>;
-}) {
-  if (!logs && !stepStatus) return <span className="text-[10px] text-muted-foreground">—</span>;
-  return (
-    <div className="flex flex-wrap gap-1 max-w-[220px]">
-      {LOG_STEPS.map(({ key, label }) => {
-        const st = stepStatus?.[key];
-        if (st?.status === "skipped") {
-          const hint = STEP_STATUS_HINT[st.message] || st.message || "已跳过";
-          return (
-            <span
-              key={key}
-              title={`${label}: ${hint}${st.updated_at ? ` (${st.updated_at})` : ""}`}
-              className={`text-[9px] px-1 rounded ${
-                st.message === "circuit_breaker"
-                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-500"
-                  : "bg-muted text-muted-foreground"
-              }`}
-            >
-              {label}跳
-            </span>
-          );
-        }
-        if (st?.status === "error") {
-          return (
-            <span
-              key={key}
-              title={`${label}: ${st.message || "失败"}${st.updated_at ? ` (${st.updated_at})` : ""}`}
-              className="text-[9px] px-1 rounded bg-destructive/10 text-destructive"
-            >
-              {label}!
-            </span>
-          );
-        }
-        const step = logs?.[key];
-        if (!step) {
-          return (
-            <span key={key} className="text-[9px] px-1 rounded bg-muted/50 text-muted-foreground">
-              {label}?
-            </span>
-          );
-        }
-        const ok = step.status === "success";
-        const err = step.status === "error";
-        return (
-          <span
-            key={key}
-            title={`${step.source ? `[${step.source}] ` : ""}${step.error_message || `${label} ${step.records_count}条`}`}
-            className={`text-[9px] px-1 rounded ${
-              ok ? "bg-muted text-foreground/70" : err ? "bg-destructive/10 text-destructive" : "bg-amber-500/15 text-amber-700 dark:text-amber-500"
-            }`}
-          >
-            {label}
-          </span>
-        );
-      })}
-    </div>
-  );
+/** 一只股票最近一次抓取:哪几步没成、为什么。都成了返回空 */
+function stepIssues(logs?: Record<string, FetchLogStep>, st?: Record<string, FetchStepStatusEntry>): string[] {
+  return LOG_STEPS.flatMap(({ key, label }) => {
+    const s = st?.[key];
+    if (s?.status === "skipped") return s.message === "circuit_breaker" ? [`${label}连着失败，先停了`] : [];
+    if (s?.status === "error") return [`${label}没成${s.message ? `，${s.message}` : ""}`];
+    const l = logs?.[key];
+    return l?.status === "error" ? [`${label}没成${l.error_message ? `，${l.error_message}` : ""}`] : [];
+  });
 }
 
-const API = typeof window !== "undefined" ? window.location.origin : "";
 export function DataManage() {
   const toast = useToast();
   const [statusMap, setStatusMap] = useState<Record<number, DataStatus>>({});
@@ -107,6 +47,9 @@ export function DataManage() {
   const [stepStatusMap, setStepStatusMap] = useState<
     Record<number, Record<string, FetchStepStatusEntry>>
   >({});
+  const [word, setWord] = useState("");
+  const [view, setView] = useState<"behind" | "broken">("behind");
+  const [all, setAll] = useState(false);
   const pollAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -137,39 +80,13 @@ export function DataManage() {
     setLoading(false);
   };
 
-  const getAge = (status: DataStatus): string => {
-    if (!status?.last_quote_date) return "无数据";
-    try {
-      const d = new Date(status.last_quote_date + "T15:00:00+08:00");
-      const n = new Date();
-      const h = Math.floor((n.getTime() - d.getTime()) / 36e5);
-      if (h < 1) return "刚刚";
-      if (h < 24) return `${h}小时前`;
-      return `${Math.floor(h / 24)}天前`;
-    } catch {
-      return "?";
-    }
-  };
-
-  const getLabel = (status: DataStatus): string => {
-    if (!status?.last_quote_date) return "无数据";
-    try {
-      const d = new Date(status.last_quote_date + "T15:00:00+08:00");
-      const n = new Date();
-      const h = Math.floor((n.getTime() - d.getTime()) / 36e5);
-      return h < 24 ? "fresh" : "stale";
-    } catch {
-      return "stale";
-    }
-  };
-
   const fetchStock = async (s: DataStatus) => {
     if (fetchingIds.has(s.stock_id)) return;
     setFetchingIds((prev) => new Set(prev).add(s.stock_id));
-    setRefreshMsg(`正在抓取 ${s.code}...`);
+    setRefreshMsg(`正在抓取 ${s.code}…`);
     try {
       const result = await api.fetchStock(s.stock_id, {
-        onProgress: () => setRefreshMsg(`正在抓取 ${s.code}...`),
+        onProgress: () => setRefreshMsg(`正在抓取 ${s.code}…`),
       });
       const msg = `${s.code}：行情 ${result.quotes_count} 条，财报 ${result.financials_count} 条`;
       if (result.status === "partial") {
@@ -198,9 +115,9 @@ export function DataManage() {
     const ac = new AbortController();
     pollAbortRef.current = ac;
 
-    const label = mode === "full" ? "深度全量" : "增量抓取";
+    const label = mode === "full" ? "全部重抓" : "抓最新数据";
     setFetchAllLoading(true);
-    setRefreshMsg(`${label}启动中...`);
+    setRefreshMsg(`${label}开始了…`);
     try {
       const result = await api.fetchAll(mode);
       if (result.warning) {
@@ -241,14 +158,14 @@ export function DataManage() {
         setRefreshMsg(`仅处理 ${processed}/${total}，${total - processed} 只未跑完`);
       } else if (total > 0 && success < total) {
         toast.info(
-          `${mode === "full" ? "深度全量" : "增量"}抓取结束：${success}/${total} 完全成功，${total - success} 只有步骤失败或部分成功。请点「重算 V5」更新评分。`,
+          `${mode === "full" ? "全部重抓" : "抓最新数据"}抓取结束：${success}/${total} 完全成功，${total - success} 只有步骤失败或部分成功。请点“重算 V5 评分”更新评分。`,
         );
         setRefreshMsg("");
       } else {
         toast.success(
           mode === "incremental"
-            ? `增量抓取完成（${success}/${total}），请点「重算 V5」更新评分`
-            : `深度全量完成（${success}/${total}），请点「重算 V5」更新评分`,
+            ? `抓最新数据完成（${success}/${total}），请点“重算 V5 评分”更新评分`
+            : `全部重抓完成（${success}/${total}），请点“重算 V5 评分”更新评分`,
         );
         setRefreshMsg("");
       }
@@ -266,7 +183,7 @@ export function DataManage() {
   };
 
   const handleRecalculate = async () => {
-    setRefreshMsg("V5 评分计算中...");
+    setRefreshMsg("V5 评分计算中…");
     try {
       const data = await api.computeV5Scores();
       const n = (data as { computed?: number }).computed ?? (data as { updated?: number }).updated;
@@ -280,150 +197,75 @@ export function DataManage() {
     }
   };
 
-  const issueCount = stocks.filter((s) => {
-    const st = stepStatusMap[s.stock_id];
-    if (!st) return false;
-    return Object.values(st).some(
-      (v) => v.status === "error" || (v.status === "skipped" && v.message === "circuit_breaker"),
-    );
-  }).length;
+  const dateOf = (s: DataStatus) => (statusMap[s.stock_id] || s).last_quote_date || "";
+  const cnt = new Map<string, number>();
+  stocks.forEach((s) => cnt.set(dateOf(s), (cnt.get(dateOf(s)) ?? 0) + 1));
+  const latest = [...cnt.keys()].filter(Boolean).sort().pop() ?? "";
+  const atLatest = cnt.get(latest) ?? 0;
+  const dateRows = [...cnt].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 8)
+    .map(([d, n]) => ({ key: d || "none", label: d ? cnDate(d) : "还没有行情", value: n, color: d === latest ? undefined : "#f59e0b" }));
+  const issues = new Map(stocks.map((s) => [s.stock_id, stepIssues(logSummary[s.stock_id], stepStatusMap[s.stock_id])]));
+  const broken = stocks.filter((s) => issues.get(s.stock_id)!.length);
+  const behind = stocks.filter((s) => dateOf(s) !== latest);
+  const w = word.trim().toLowerCase();
+  const table = (w ? stocks : view === "behind" ? behind : broken).filter((s) => !w || s.code.includes(w) || s.name.toLowerCase().includes(w));
 
+  const jobs = [
+    { id: "inc", label: "抓最新的数据", note: "平时用这个，只补缺的几天", act: "开始", run: () => handleFetchAll("incremental") },
+    { id: "full", label: "全部重新抓", note: "财报季或者数据坏了才用，要跑很久", act: "开始", run: () => handleFetchAll("full") },
+    { id: "v5", label: "重算 V5 评分", note: "抓完数据再点，分数才会变", act: "重算", run: handleRecalculate },
+  ];
+
+  if (loading) return <p className="text-sm text-muted-foreground">加载中…</p>;
   return (
-    <div className="space-y-6">
-      {!loading && stocks.length > 0 && (() => {
-        const dates = stocks.map((s) => (statusMap[s.stock_id] || s).last_quote_date || "无");
-        const cnt = new Map<string, number>();
-        dates.forEach((d) => cnt.set(d, (cnt.get(d) ?? 0) + 1));
-        const latest = [...cnt.keys()].filter((d) => d !== "无").sort().pop() ?? "—";
-        const atLatest = cnt.get(latest) ?? 0;
-        const rows = [...cnt.entries()].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 8)
-          .map(([d, n]) => ({ key: d, label: d, value: n, color: d === latest ? "var(--primary)" : "#f59e0b" }));
-        return (
-          <>
-            <KpiStrip
-              items={[
-                { label: "跟踪的股票", value: stocks.length.toLocaleString("zh-CN"), sub: "自选股池" },
-                { label: "最新行情日", value: latest, sub: "库里最新一天" },
-                { label: "行情到最新一天", value: `${((atLatest / stocks.length) * 100).toFixed(1)}%`, sub: `${atLatest} / ${stocks.length} 只` },
-                { label: "抓取有异常", value: issueCount ? <span className="text-amber-600 dark:text-amber-400">{issueCount}</span> : "0", sub: "步骤报错或熔断跳过" },
-              ]}
-            />
-            <Panel title="每只股票的行情停在哪一天" source={<SourceTag>只列最近 8 个日期 · 蓝 = 最新</SourceTag>}>
-              <HBars rows={rows} fmt={(v) => `${v} 只`} />
-            </Panel>
-          </>
-        );
-      })()}
-
-      <div className="flex items-center gap-2 flex-wrap">
-        <button
-          type="button"
-          onClick={handleRecalculate}
-          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 h-7 text-xs hover:bg-muted transition-colors"
-        >
-          <RefreshCw className="h-3.5 w-3.5" /> 重算 V5
-        </button>
-        <button
-          type="button"
-          onClick={() => handleFetchAll("incremental")}
-          disabled={fetchAllLoading}
-          className="inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-2.5 h-7 text-xs hover:bg-primary/90 transition-colors disabled:opacity-50"
-        >
-          <Play className="h-3.5 w-3.5" />
-          {fetchAllLoading ? "抓取中..." : "增量抓取"}
-        </button>
-        <button
-          type="button"
-          onClick={() => handleFetchAll("full")}
-          disabled={fetchAllLoading}
-          title="拉全量财报与长历史行情，耗时更长"
-          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 h-7 text-xs hover:bg-muted transition-colors disabled:opacity-50"
-        >
-          <RotateCw className="h-3.5 w-3.5" />
-          深度全量
-        </button>
-        <MarketOpsButtons
-          ops={["macro", "v5", "fusion", "ths", "review"]}
-          onMacroSynced={() => setRefreshMsg("宏观指标已同步")}
-          onV5Synced={() => setRefreshMsg("V5 数据源已同步")}
-        />
-        {refreshMsg && (
-          <span className="text-xs text-primary">{refreshMsg}</span>
-        )}
-      </div>
-      <p className="text-xs pl-6 text-muted-foreground">
-        日常用「增量抓取」；财报季或数据修复时用「深度全量」。抓完后请点「重算 V5」更新评分。
-        {issueCount > 0 && (
-          <span className="text-amber-700 dark:text-amber-500">
-            {" "}
-            · {issueCount} 只股票有步骤异常或熔断跳过（见「抓取步骤」列）
-          </span>
-        )}
-      </p>
-
-      {loading ? (
-        <div className="animate-pulse space-y-4">
-          <div className="h-10 bg-muted rounded w-48" />
-          <div className="h-64 bg-muted rounded" />
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border text-left text-muted-foreground">
-                <th className="py-2 px-2">代码</th>
-                <th className="py-2 px-2">名称</th>
-                <th className="py-2 px-2">最新行情</th>
-                <th className="py-2 px-2">数据年龄</th>
-                <th className="py-2 px-2">抓取步骤</th>
-                <th className="py-2 px-2">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stocks.map((s) => {
-                const status = statusMap[s.stock_id] || s;
-                const busy = fetchingIds.has(s.stock_id);
-                return (
-                  <tr key={s.stock_id} className="border-b border-border hover:bg-muted/50">
-                    <td className="py-1.5 px-2 font-mono">{s.code}</td>
-                    <td className="py-1.5 px-2">{s.name}</td>
-                    <td className="py-1.5 px-2 text-xs">
-                      {status.last_quote_date || "无"}
-                    </td>
-                    <td className="py-1.5 px-2">
-                      <Badge
-                        variant={getLabel(status) === "fresh" ? "default" : "secondary"}
-                        className="text-xs"
-                      >
-                        {getAge(status)}
-                      </Badge>
-                    </td>
-                    <td className="py-1.5 px-2">
-                      <FetchStepBadges
-                        logs={logSummary[s.stock_id]}
-                        stepStatus={stepStatusMap[s.stock_id]}
-                      />
-                    </td>
-                    <td className="py-1.5 px-2">
-                      <button
-                        type="button"
-                        onClick={() => fetchStock(s)}
-                        disabled={busy || fetchAllLoading}
-                        className="p-1 hover:bg-muted rounded text-xs disabled:opacity-40"
-                        title="抓取行情与财报"
-                      >
-                        <RotateCw
-                          className={`h-3.5 w-3.5 text-muted-foreground hover:text-foreground ${busy ? "animate-spin" : ""}`}
-                        />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+    <div>
+      <KpiStrip
+        items={[
+          { label: "跟踪的股票", value: stocks.length.toLocaleString("zh-CN") },
+          { label: "最新行情", value: latest || "—" },
+          { label: "已经到最新一天", value: stocks.length ? `${((atLatest / stocks.length) * 100).toFixed(1)}%` : "—", sub: `还差 ${behind.length.toLocaleString("zh-CN")} 只，可能是停牌` },
+          { label: "上次没抓成", value: broken.length ? <span className="text-amber-600 dark:text-amber-400">{broken.length.toLocaleString("zh-CN")}</span> : "0", sub: "有一步出错或先停了" },
+        ]}
+      />
+      <Split side={
+        <>
+          <Panel title="手动更新" sub={refreshMsg ? <span className="text-primary">{refreshMsg}</span> : "平时每天自动跑"}>
+            <ul>{jobs.map((j) => (
+              <li key={j.id} className="flex items-center gap-4 border-b border-border py-2.5 text-sm">
+                <span className="min-w-0 flex-1"><span className="block">{j.label}</span><span className="block text-xs text-muted-foreground">{j.note}</span></span>
+                <button type="button" disabled={fetchAllLoading} onClick={j.run} className="whitespace-nowrap rounded-full border border-border px-3 py-1 hover:border-primary hover:text-primary disabled:opacity-50">{j.act}</button>
+              </li>
+            ))}</ul>
+            <MarketOpsButtons ops={["macro", "v5", "fusion", "ths", "review"]} onMacroSynced={() => setRefreshMsg("宏观数据更新好了")} onV5Synced={() => setRefreshMsg("评分要用的数据更新好了")} />
+          </Panel>
+        </>
+      }>
+        <Panel title={behind.length ? `${behind.length.toLocaleString("zh-CN")} 只股票的行情没到最新一天` : "所有股票的行情都到最新一天了"} sub="最近 8 个日期各停着多少只，蓝色是最新一天">
+          <HBars rows={dateRows} fmt={(v) => `${v.toLocaleString("zh-CN")} 只`} />
+        </Panel>
+        <Panel title={w ? `查到 ${table.length.toLocaleString("zh-CN")} 只` : view === "behind" ? "行情落后的股票" : "上次没抓成的股票"}
+          actions={
+            <span className="ml-auto flex flex-wrap items-center gap-2">
+              <input value={word} onChange={(e) => setWord(e.target.value)} placeholder="查一只股票" aria-label="查一只股票" className="w-40 rounded-full border border-border bg-[var(--glass)] px-3.5 py-1 text-sm" />
+              <Switch label="看哪些股票" value={view} onChange={setView} options={[{ id: "behind", label: "落后的" }, { id: "broken", label: "没抓成的" }]} />
+            </span>
+          }>
+          <ul className="text-sm">
+            {table.slice(0, all ? undefined : 30).map((s) => {
+              const busy = fetchingIds.has(s.stock_id), bad = issues.get(s.stock_id)!;
+              return (
+                <li key={s.stock_id} className="flex items-center gap-4 border-b border-[var(--hair)] py-1.5">
+                  <span className="w-[10.5em] shrink-0"><Link href={`/stocks/${s.code}`} className="hover:text-primary hover:underline">{s.name}</Link> <span className="num text-xs text-muted-foreground">{s.code}</span></span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground" title={bad.join("；")}>{dateOf(s) ? `到 ${dateOf(s)}` : "还没有行情"}{bad.length ? <span className="text-amber-700 dark:text-amber-500">；{bad.join("；")}</span> : ""}</span>
+                  <button type="button" onClick={() => fetchStock(s)} disabled={busy || fetchAllLoading} className="whitespace-nowrap text-primary hover:underline disabled:opacity-50">{busy ? "在抓" : "抓这只"}</button>
+                </li>
+              );
+            })}
+          </ul>
+          {!table.length && <p className="text-sm text-muted-foreground">{w ? "没有这只股票。" : "没有。"}</p>}
+          {!all && table.length > 30 && <button type="button" onClick={() => setAll(true)} className="mt-2 text-sm text-primary hover:underline">看全部 {table.length.toLocaleString("zh-CN")} 只</button>}
+        </Panel>
+      </Split>
     </div>
   );
 }

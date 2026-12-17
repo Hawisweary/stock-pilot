@@ -8,7 +8,7 @@ import { GlobalOverviewTable } from "@/components/GlobalOverviewTable";
 import { XassetBoard } from "@/components/XassetBoard";
 
 const TABS = [
-  { id: "table", label: "全球行情表" },
+  { id: "table", label: "行情表" },
   { id: "xasset", label: "跨资产信号" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
@@ -38,13 +38,13 @@ export default function GlobalPage() {
       <PageHeader asof={asOf ?? undefined} />
       <KpiStrip
         items={[
-          { label: "全球主要股指 · 当天上涨", value: eq.length ? `${ups} / ${eq.length}` : "—", sub: "按各市场最近一个交易日" },
-          { label: "黄金", value: <span className={tone(gold?.chg_1d)}>{pct(gold?.chg_1d)}</span>, sub: gold?.last != null ? `${gold.last.toFixed(1)} 美元/盎司` : "" },
-          { label: "WTI 原油", value: <span className={tone(oil?.chg_1d)}>{pct(oil?.chg_1d)}</span>, sub: oil?.last != null ? `${oil.last.toFixed(2)} 美元/桶` : "" },
+          { label: "主要股指里上涨的", value: eq.length ? `${ups} / ${eq.length}` : "—", sub: "按各市场最近一个交易日" },
+          { label: "黄金", value: <span className={tone(gold?.chg_1d)}>{pct(gold?.chg_1d)}</span>, sub: gold?.last != null ? `${gold.last.toFixed(1)} 美元一盎司` : "" },
+          { label: "WTI 原油", value: <span className={tone(oil?.chg_1d)}>{pct(oil?.chg_1d)}</span>, sub: oil?.last != null ? `${oil.last.toFixed(2)} 美元一桶` : "" },
           { label: "比特币", value: <span className={tone(btc?.chg_1d)}>{pct(btc?.chg_1d)}</span>, sub: btc?.last != null ? `${Math.round(btc.last).toLocaleString("zh-CN")} 美元` : "" },
         ]}
       />
-      <Panel title="全球股市地图" source={<SourceTag>指数日线 · 2 小时缓存</SourceTag>} className="mb-4">
+      <Panel title="全球股市地图" source={<SourceTag>指数日线，2 小时更新一次</SourceTag>} className="mb-4">
         <MarketGlobe items={items} asOf={asOf} />
       </Panel>
       <SegTabs tabs={[...TABS]} value={tab} onChange={setTab} />

@@ -30,7 +30,7 @@ export function PageHeader({ title, question, asof, asofLabel = "数据截至", 
   );
 }
 
-export type Kpi = { label: string; value: React.ReactNode; sub?: React.ReactNode };
+export type Kpi = { label: React.ReactNode; value: React.ReactNode; sub?: React.ReactNode };
 
 /** 关键数字:最多 4 个,直接排在底上,用竖线隔开,不装框 */
 export function KpiStrip({ items }: { items: Kpi[] }) {

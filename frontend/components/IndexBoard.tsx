@@ -101,7 +101,7 @@ export function IndexBoard({ items, load, defaultIndex = 0, source, regimeNote, 
       </div>
 
       <Panel
-        title={mode === "cmp" ? "全部指数 · 都从 100 起步" : `${cur.name} · 近一年${curS?.length ? ` · 截至 ${curS[curS.length - 1].date}` : ""}`}
+        title={mode === "cmp" ? "几个指数一起比，都从 100 起步" : `${cur.name}${/[0-9]$/.test(cur.name) ? " " : ""}近一年${curS?.length ? `，到 ${curS[curS.length - 1].date}` : ""}`}
         source={<>{mode === "cmp" ? "看谁强谁弱" : regimeNote} {source && <SourceTag>{source}</SourceTag>}</>}
         actions={
           <Switch

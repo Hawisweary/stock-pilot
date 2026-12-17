@@ -52,13 +52,13 @@ export default function UsPage() {
       <PageHeader asof={asOf ?? undefined} />
       <KpiStrip
         items={[
-          { label: "标普 500 · 1 月", value: <span className={usColor(spx?.chg_1m)}>{pct(spx?.chg_1m)}</span>, sub: spx ? `今年 ${pct(spx.chg_ytd)}` : "" },
-          { label: "10 年美债", value: tnx?.last != null ? `${tnx.last.toFixed(2)}%` : "—", sub: tnx?.chg_1m != null ? `1 月变动 ${tnx.chg_1m >= 0 ? "+" : ""}${tnx.chg_1m.toFixed(2)}` : "" },
-          { label: "美元指数", value: dxy?.last != null ? dxy.last.toFixed(2) : "—", sub: dxy ? `1 月 ${pct(dxy.chg_1m)}` : "" },
-          { label: "股债性价比 ERP", value: erp ? `${erp.erp_pct.toFixed(2)}%` : "—", sub: erp ? `${erp.label} · ${erp.date}${erp.stale_months ? ` · 数据旧 ${erp.stale_months} 个月` : ""}` : "" },
+          { label: "标普 500 近一个月", value: <span className={usColor(spx?.chg_1m)}>{pct(spx?.chg_1m)}</span>, sub: spx ? `今年 ${pct(spx.chg_ytd)}` : "" },
+          { label: "10 年美债", value: tnx?.last != null ? `${tnx.last.toFixed(2)}%` : "—", sub: tnx?.last != null && tnx.chg_1m != null ? `近一个月 ${(() => { const c = tnx.last! - tnx.last! / (1 + tnx.chg_1m! / 100); return `${c >= 0 ? "+" : ""}${c.toFixed(2)}`; })()} 个百分点` : "" },
+          { label: "美元指数", value: dxy?.last != null ? dxy.last.toFixed(2) : "—", sub: dxy ? `近一个月 ${pct(dxy.chg_1m)}` : "" },
+          { label: "股债性价比", value: erp ? `${erp.erp_pct.toFixed(2)}%` : "—", sub: erp ? `${erp.label}，${erp.date.slice(0, 7)} 的数据${erp.stale_months ? `，旧了 ${erp.stale_months} 个月` : ""}` : "" },
         ]}
       />
-      <IndexBoard items={US_INDICES} load={loadUs} source="日线 · 涨绿跌红" greenUp />
+      <IndexBoard items={US_INDICES} load={loadUs} source="日线，涨绿跌红" greenUp />
       <SegTabs tabs={[...TABS]} value={tab} onChange={setTab} />
       {tab === "stocks" ? <UsStockList /> : <UsEtfList />}
     </div>

@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+// 跨资产信号:验证过的几条摆在最上面,下面是所有序列的表,点一行看三年走势
+import { Fragment, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
+import { Panel, Switch } from "@/components/PageShell";
+import { SimpleLines } from "@/components/SimpleLines";
+import { cnDate } from "@/components/Shapes";
+import { signed, tone } from "@/components/backtest/fmt";
+import { zh } from "@/lib/zh";
 
 type Series = {
   id: string; name: string; kind: string; source: string; error?: string;
@@ -13,137 +17,96 @@ type Series = {
 };
 type Signal = { x: string; name?: string; target: string; direction: string; text: string; t: string;
   now?: { date: string; chg_pct: number; pct: number } | null; stale?: boolean };
-type Overview = { as_of: string; generated_at: string; categories: { name: string; series: Series[] }[];
-  signals: Signal[]; note: string; errors: number };
+type Overview = { as_of: string; generated_at: string; categories: { name: string; series: Series[] }[]; signals: Signal[]; note: string; errors: number };
 
-const fmtNum = (v?: number) => v == null ? "–" : Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(1) + "B"
-  : Math.abs(v) >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : v.toFixed(v < 10 ? 3 : 2);
-const fmtChg = (v?: number | null, unit = "%") => v == null ? "–" : `${v > 0 ? "+" : ""}${v}${unit === "%" ? "%" : ""}`;
-const tone = (v?: number | null) => v == null || v === 0 ? "text-muted-foreground" : v > 0 ? "text-red-500" : "text-green-600";
+const num = (v?: number) => v == null ? "—" : Math.abs(v) >= 1e8 ? `${(v / 1e8).toFixed(1)} 亿` : Math.abs(v) >= 1000 ? v.toLocaleString("zh-CN", { maximumFractionDigits: 0 }) : v.toFixed(v < 10 ? 3 : 2);
+const chg = (v?: number | null, unit = "%") => v == null ? "—" : unit === "%" ? signed(v, 2) : `${v > 0 ? "+" : ""}${v.toFixed(2)}`;
+const sign = (s: string) => (s === "+" ? "同涨同跌" : /^[-−–]/.test(s) ? "方向相反" : "没预设方向");
 
 function Spark({ data }: { data?: number[] }) {
-  if (!data || data.length < 2) return <div className="h-8" />;
-  const lo = Math.min(...data), hi = Math.max(...data), W = 120, H = 32;
-  const pts = data.map((v, i) => `${(i / (data.length - 1)) * W},${H - ((v - lo) / (hi - lo || 1)) * (H - 2) - 1}`).join(" ");
-  return <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-8" preserveAspectRatio="none">
-    <polyline points={pts} fill="none" stroke="#2563eb" strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
-  </svg>;
+  if (!data || data.length < 2) return null;
+  const lo = Math.min(...data), hi = Math.max(...data);
+  const pts = data.map((v, i) => `${(i / (data.length - 1)) * 120},${22 - ((v - lo) / (hi - lo || 1)) * 20}`).join(" ");
+  return <svg viewBox="0 0 120 24" className="h-6 w-full" preserveAspectRatio="none" aria-hidden="true"><polyline points={pts} fill="none" stroke="var(--primary)" strokeWidth={1.4} vectorEffect="non-scaling-stroke" /></svg>;
 }
 
 export function XassetBoard() {
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState(false);
+  const [cat, setCat] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ id: string; name: string; history: [string, number][] } | null>(null);
 
   const load = (force = false) => {
     setLoading(true);
     fetch(`/api/market/xasset${force ? "?force=true" : ""}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((d) => { setData(d); setErr(null); })
-      .catch((e) => setErr(`加载失败 ${e}`))
-      .finally(() => setLoading(false));
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d) => { setData(d); setErr(false); }).catch(() => setErr(true)).finally(() => setLoading(false));
   };
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => load(), []);
   useEffect(() => {
     if (!sel) return;
-    fetch(`/api/market/xasset/${sel}`).then((r) => r.json()).then(setDetail).catch(() => setDetail(null));
+    let on = true;
+    fetch(`/api/market/xasset/${sel}`).then((r) => r.json()).then((d) => { if (on) setDetail(d); }).catch(() => { if (on) setDetail(null); });
+    return () => { on = false; };
   }, [sel]);
 
+  if (!data) return <p className="text-sm text-muted-foreground">{err ? "没取到，后端可能没开。" : "第一次打开要现拉 36 个序列，大约 10 秒。"}</p>;
+  const cur = data.categories.find((c) => c.name === cat) ?? data.categories[0];
+  const broken = data.categories.flatMap((c) => c.series).filter((s) => s.error);
+
   return (
-    <div className="space-y-4 p-4 max-w-7xl mx-auto">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-semibold">跨资产信号</h2>
-          <p className="text-xs text-muted-foreground">期货、运价、海外商品、加密、波动率和地缘风险。只读版：每天第一次打开时从公开接口拉取，之后读缓存。</p>
-        </div>
-        <button onClick={() => load(true)} disabled={loading}
-          className="text-xs flex items-center gap-1 px-2 py-1 rounded border border-border hover:bg-muted disabled:opacity-50">
-          <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />{loading ? "加载中…" : "重新拉取"}
-        </button>
-      </div>
-      {err && <div className="text-sm text-red-500">{err}</div>}
-      {loading && !data && <div className="text-sm text-muted-foreground">第一次加载要并发拉取 36 个序列，约 10 秒…</div>}
-
-      {data && (
-        <>
-          <Card>
-            <CardHeader className="pb-2"><CardTitle className="text-sm">研究里样本外通过的信号(只展示，不择时)</CardTitle></CardHeader>
-            <CardContent className="grid md:grid-cols-3 gap-3">
-              {data.signals.map((s) => (
-                <div key={s.x} className="rounded border border-border p-2 space-y-1">
-                  <div className="text-xs font-medium">{s.name} → {s.target} <span className="text-muted-foreground">({s.direction === "+" ? "同向" : "反向"})</span></div>
-                  <div className="text-[11px] text-muted-foreground">{s.text}</div>
-                  {s.now ? (
-                    <div className="text-xs">
-                      最近 {s.now.date}:<b className={tone(s.now.chg_pct)}>{fmtChg(s.now.chg_pct)}</b>
-                      <span className="text-muted-foreground">,幅度超过近 3 年 {(s.now.pct * 100).toFixed(0)}% 的交易日</span>
-                      {s.stale && <span className="text-red-500"> · 数据过期</span>}
-                    </div>
-                  ) : <div className="text-xs text-muted-foreground">没有数据</div>}
-                  <div className="text-[10px] text-muted-foreground">t 值:{s.t}</div>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          {data.categories.map((c) => (
-            <div key={c.name} className="space-y-2">
-              <div className="text-sm font-medium">{c.name}</div>
-              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-2">
-                {c.series.map((s) => (
-                  <button key={s.id} onClick={() => setSel(s.id === sel ? null : s.id)}
-                    className={`text-left rounded-md border bg-card p-2 hover:border-blue-400 ${sel === s.id ? "border-blue-500" : "border-border"}`}>
-                    <div className="flex items-center justify-between gap-1">
-                      <div className="text-[11px] truncate" title={s.name}>{s.name}</div>
-                      {s.stale && <span className="text-[9px] px-1 rounded bg-red-50 text-red-600">过期</span>}
-                    </div>
-                    {s.error ? <div className="text-[10px] text-red-500 mt-1 line-clamp-2">{s.error}</div> : (
-                      <>
-                        <div className="flex items-baseline justify-between">
-                          <span className="text-sm font-semibold tabular-nums">{fmtNum(s.last)}</span>
-                          <span className={`text-xs tabular-nums ${tone(s.chg_1)}`}>{fmtChg(s.chg_1, s.chg_unit)}</span>
-                        </div>
-                        <Spark data={s.spark} />
-                        <div className="flex justify-between gap-1 text-[10px] text-muted-foreground tabular-nums whitespace-nowrap">
-                          <span title="20 个交易日变化">20日 {fmtChg(s.chg_20 == null ? null : Math.round(s.chg_20 * 10) / 10, s.chg_unit)}</span>
-                          <span title="近 1 年分位(0–100)">分位 {s.pct_1y == null ? "–" : (s.pct_1y * 100).toFixed(0)}</span>
-                        </div>
-                        <div className="text-[9px] text-muted-foreground">{s.last_date}</div>
-                      </>
-                    )}
-                  </button>
-                ))}
-              </div>
-              {c.series.some((s) => s.id === sel) && detail && detail.id === sel && (
-                <Card>
-                  <CardHeader className="pb-1"><CardTitle className="text-sm">{detail.name} · 近 3 年</CardTitle></CardHeader>
-                  <CardContent>
-                    <div className="h-64">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={detail.history.map(([d, v]) => ({ d, v }))}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                          <XAxis dataKey="d" tick={{ fontSize: 10 }} minTickGap={40} />
-                          <YAxis tick={{ fontSize: 10 }} domain={["auto", "auto"]} width={60} />
-                          <Tooltip formatter={(v) => [v, detail.name]} />
-                          <Line type="monotone" dataKey="v" stroke="#2563eb" dot={false} strokeWidth={1.5} isAnimationActive={false} />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                    {(c.series.find((s) => s.id === sel)?.pairs?.length ?? 0) > 0 && (
-                      <div className="text-[11px] text-muted-foreground mt-2">
-                        研究里对应的股票组:{c.series.find((s) => s.id === sel)!.pairs!.map((p) => `${p.group}(${p.sign === "+" ? "同向" : p.sign === "-" ? "反向" : "不预设"})`).join("、")}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              )}
-            </div>
+    <div>
+      <Panel title={`${data.signals.length} 条关系通过了检验`} sub="左边的动了，右边的接下来怎么走。只给你看，不拿来择时"
+        actions={<button type="button" onClick={() => load(true)} disabled={loading} className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-sm hover:border-primary hover:text-primary disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />{loading ? "在拉" : "重新拉取"}</button>}>
+        <ul>
+          {data.signals.map((s) => (
+            <li key={s.x} className="grid gap-x-8 gap-y-1 border-b border-border py-3 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <div><b className="font-semibold">{s.name ?? s.x} → {s.target}</b><span className="ml-2 text-muted-foreground">{sign(s.direction)}</span><p className="mt-0.5 text-[13px] text-muted-foreground">{zh(s.text)}</p></div>
+              <div>{s.now ? <>{cnDate(s.now.date)} <b className={`num ${tone(s.now.chg_pct)}`}>{chg(s.now.chg_pct)}</b>，比近 3 年 {(s.now.pct * 100).toFixed(0)}% 的日子动得大{s.stale && <span className="text-amber-700 dark:text-amber-500">，数据旧了</span>}</> : "还没有数据"}<p className="mt-0.5 text-xs text-muted-foreground">t 值 {zh(s.t)}</p></div>
+            </li>
           ))}
-          <div className="text-[10px] text-muted-foreground">{data.note} 数据日期 {data.as_of}(北京),生成于 {data.generated_at}。</div>
-        </>
-      )}
+        </ul>
+      </Panel>
+
+      <Panel title="全部序列" sub="点一行看近 3 年走势" actions={<Switch label="哪一类" value={cur.name} onChange={(v) => { setCat(v); setSel(null); }} options={data.categories.map((c) => ({ id: c.name, label: c.name }))} />}>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
+            <thead><tr className="text-xs text-muted-foreground [&>th]:border-b [&>th]:border-border [&>th]:whitespace-nowrap [&>th]:pb-2 [&>th]:pl-3 [&>th]:text-right [&>th]:font-normal">
+              <th className="!pl-0 !text-left">名称</th><th>最新</th><th>一天</th><th>20 天</th><th className="w-[150px] !text-center">走势</th><th className="w-[170px]">在近一年的位置</th><th>日期</th>
+            </tr></thead>
+            <tbody>
+              {cur.series.filter((s) => !s.error).map((s) => (
+                <Fragment key={s.id}>
+                  <tr onClick={() => setSel(s.id === sel ? null : s.id)} className={`cursor-pointer [&>td]:border-b [&>td]:border-[var(--hair)] [&>td]:py-2 ${sel === s.id ? "bg-[var(--glass-sel)]" : "hover:bg-[var(--glass)]"}`}>
+                    <td><button type="button" aria-expanded={sel === s.id} className="min-w-[6.5em] text-left hover:text-primary">{zh(s.name)}</button></td>
+                    <td className="num whitespace-nowrap pl-3 text-right font-medium">{num(s.last)}</td>
+                    <td className={`num whitespace-nowrap pl-3 text-right ${tone(s.chg_1 ?? 0)}`}>{chg(s.chg_1, s.chg_unit)}</td>
+                    <td className={`num whitespace-nowrap pl-3 text-right ${tone(s.chg_20 ?? 0)}`}>{chg(s.chg_20, s.chg_unit)}</td>
+                    <td className="px-5"><Spark data={s.spark} /></td>
+                    <td>{s.pct_1y == null ? <span className="block text-right text-muted-foreground">—</span> : (
+                      <span className="flex items-center justify-end gap-2"><span className="relative h-1 w-24 rounded-full bg-foreground/10"><i className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary" style={{ left: `${s.pct_1y * 100}%` }} /></span><span className="num w-6 text-right">{(s.pct_1y * 100).toFixed(0)}</span></span>
+                    )}</td>
+                    <td className={`whitespace-nowrap text-right text-xs ${s.stale ? "text-amber-700 dark:text-amber-500" : "text-muted-foreground"}`}>{s.last_date ? cnDate(s.last_date) : "—"}{s.stale ? "，旧了" : ""}</td>
+                  </tr>
+                  {sel === s.id && (
+                    <tr><td colSpan={7} className="border-b border-border py-4">
+                      {detail?.id === s.id
+                        ? <SimpleLines data={detail.history.map(([date, v]) => ({ date, v }))} fmt={num} lines={[{ key: "v", name: "现在", color: "var(--primary)" }]} right={96} height={220} />
+                        : <p className="py-16 text-center text-muted-foreground">加载中…</p>}
+                      {!!s.pairs?.length && <p className="mt-2 text-xs text-muted-foreground">研究里拿它比过：{s.pairs.map((p) => `${p.group}，${sign(p.sign)}`).join("；")}</p>}
+                    </td></tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {broken.length > 0 && <p className="mt-3 text-xs text-muted-foreground">没拉到的：{broken.map((s) => zh(s.name)).join("、")}。</p>}
+        <p className="mt-2 max-w-[70em] text-xs text-muted-foreground">{zh(data.note)}</p>
+      </Panel>
     </div>
   );
 }

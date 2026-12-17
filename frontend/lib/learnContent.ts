@@ -5,14 +5,15 @@ export type Block =
   | { t: "ul"; items: string[] }
   | { t: "tip"; text: string }
   | { t: "table"; head: string[]; rows: string[][] }
-  | { t: "fig"; kind: "kline" | "adjust" };
+  | { t: "fig"; kind: "kline" | "adjust" }
+  | { t: "go"; links: { href: string; label: string }[] };
 
 export type Section = { id: string; title: string; blocks: Block[] };
-export type Chapter = { id: string; title: string; icon: string; sections: Section[]; stub?: boolean };
+export type Chapter = { id: string; title: string; sections: Section[]; stub?: boolean };
 
 export const LEARN: Chapter[] = [
   {
-    id: "intro", title: "第一部分 · 交易入门", icon: "🌱",
+    id: "intro", title: "交易入门",
     sections: [
       {
         id: "what-is-stock", title: "什么是股票、ETF、指数",
@@ -68,7 +69,7 @@ export const LEARN: Chapter[] = [
     ],
   },
   {
-    id: "data", title: "第二部分 · 看懂数据", icon: "📊",
+    id: "data", title: "看懂数据",
     sections: [
       {
         id: "kline", title: "K线怎么读",
@@ -135,7 +136,7 @@ export const LEARN: Chapter[] = [
     ],
   },
   {
-    id: "strategy", title: "第三部分 · 交易策略", icon: "🎯",
+    id: "strategy", title: "交易策略",
     sections: [
       {
         id: "no-holy-grail", title: "先说清：没有\"稳赚的策略\"",
@@ -211,63 +212,67 @@ export const LEARN: Chapter[] = [
     ],
   },
   {
-    id: "software", title: "第四部分 · 玩转本软件", icon: "🧭",
+    id: "software", title: "怎么用这个软件",
     sections: [
       {
-        id: "sw-overview", title: "整体导览：各页面是干嘛的",
+        id: "sw-overview", title: "想查什么去哪里",
         blocks: [
-          { t: "p", text: "软件左侧是导航。大致分三块:**看行情**(市场/列表/全球)、**做研究**(筛选/热力图/详情页)、**做实验**(回测/因子)。下面挑最常用的讲。" },
-          { t: "tip", text: "新手建议路径：先在这个「新手教程」补概念 →「全球市场」感受大盘 →「美股/ETF列表」找感兴趣的标的 → 点进详情页看 K线和数据。" },
-        ],
-      },
-      {
-        id: "sw-market", title: "市场行情 & Dashboard",
-        blocks: [
-          { t: "p", text: "**Dashboard** 是首页概览，一眼看关键数据和系统状态。**市场行情**页展示 A股整体情况(涨跌分布、热点、资金流等),用来感受今天\"市场冷热\"。" },
-          { t: "ul", items: [
-            "开盘先扫一眼：今天普涨还是普跌?哪个板块强?",
-            "结合「全球市场」看隔夜外盘(美股、原油、美元),判断当天风险偏好。",
+          { t: "p", text: "左边的导航分六类。记不住就按 **⌘K** 搜，或者打开功能地图。" },
+          { t: "table", head: ["你想知道", "去哪里"], rows: [
+            ["今天怎么样、有没有要处理的事", "今日：概览、日历"],
+            ["大盘贵不贵、外面的市场怎么样", "市场：A 股、美股、全球与跨资产、A 股 ETF"],
+            ["找股票、看一只股票", "选股：股票、筛选器、V5 评分"],
+            ["一个方法到底有没有用", "研究：研究结论、因子、回测、模型与策略"],
+            ["模拟组合赚了多少、拿着什么", "组合：模拟组合"],
+            ["数据是不是最新", "系统：数据健康"],
           ] },
+          { t: "go", links: [{ href: "/map", label: "功能地图" }, { href: "/", label: "概览" }] },
         ],
       },
       {
-        id: "sw-list-screener", title: "股票列表 & 选股筛选",
+        id: "sw-market", title: "每天先看什么",
         blocks: [
-          { t: "p", text: "**列表**默认按成交额排序，先看到最活跃、流动性最好的票。**选股筛选**让你按条件(估值、市值、涨跌、评分等)缩小范围，从几千只里找出符合你策略的候选。" },
-          { t: "tip", text: "别对着几千只发呆——先想清你的策略(价值?成长?),再用筛选把条件写进去。比如价值派可筛\"低PE + 稳定盈利\"。" },
-        ],
-      },
-      {
-        id: "sw-us-etf", title: "美股 & 美股 ETF",
-        blocks: [
-          { t: "p", text: "**美股**列表覆盖全市场，搜代码/名称直达。详情页有：市值/PE/PB、**分析师目标价与评级**、**分析师准确度回测**、**AI 中文简介**、以及可切日/周/月/年、前复权/不复权、叠加指标的 **K线**。" },
-          { t: "p", text: "**美股 ETF** 精选主流品种，详情页看**规模/费率/回报**、**前十持仓**、**板块权重**、**股债现金配置**和 **AI 中文简介**——快速搞懂\"这只 ETF 到底装了什么\"。" },
-          { t: "tip", text: "\"分析师准确度\"面板别只看目标价数字，要看这家票历史上分析师是高估还是低估、方向准不准——数字背后的可信度更重要。" },
-        ],
-      },
-      {
-        id: "sw-global-heatmap", title: "全球市场 & V5 热力图",
-        blocks: [
-          { t: "p", text: "**全球市场**一屏看全球股指、汇率、大宗商品、美债收益率、加密货币的多周期涨跌，还有一张**世界地图**把各国股指按地理位置标出涨跌——快速掌握全球风险偏好。" },
-          { t: "p", text: "**V5 热力图**用颜色块把 A股的综合评分可视化，红火绿冷，一眼看出哪些板块/个股当前评分高。评分是多因子研究参考，不是买卖信号。" },
-        ],
-      },
-      {
-        id: "sw-detail", title: "详情页怎么看(通用)",
-        blocks: [
-          { t: "p", text: "点任意标的进详情页，从上到下通常是:**最新价与涨跌 → 关键指标卡 → 特色分析(分析师/评分/持仓)→ K线图 → 简介**。" },
           { t: "ul", items: [
-            "先看 K线定趋势(用前复权、切周/月看大周期)。",
-            "再看指标卡判断贵不贵、质量如何。",
-            "最后读 AI 中文简介快速了解\"是什么、看点、风险\"。",
+            "**概览**：大盘状态、组合当天涨跌、有没有提醒。没有黄色提示就没有要处理的。",
+            "**A 股**：估值、资金、行业分在不同的标签里，想看哪样点哪样。",
+            "**全球与跨资产**：隔夜外盘，以及哪些商品和指数对 A 股有验证过的影响。",
           ] },
-          { t: "tip", text: "所有评分、AI简介、分析师数据都是**研究参考**,帮你更快看懂一只标的，不替你做决定。" },
+          { t: "go", links: [{ href: "/market", label: "A 股" }, { href: "/global", label: "全球与跨资产" }] },
+        ],
+      },
+      {
+        id: "sw-pick", title: "怎么找股票",
+        blocks: [
+          { t: "p", text: "先想清楚自己要什么，再去筛。**筛选器**可以按 V5 的十个维度、行业和否决条件来设，筛出的一批可以直接拿去回测。" },
+          { t: "p", text: "**V5 评分**是把估值、盈利、趋势等十个方面合成一个 0 到 100 的分。颜色越深分越高。它是研究参考，不是买卖信号。" },
+          { t: "go", links: [{ href: "/screener", label: "筛选器" }, { href: "/heatmap", label: "V5 评分" }, { href: "/stocks", label: "股票" }] },
+        ],
+      },
+      {
+        id: "sw-detail", title: "怎么看一只股票",
+        blocks: [
+          { t: "ul", items: [
+            "先看走势图定趋势。用复权价，切到周线或月线看大方向。",
+            "再看最上面几个数字：贵不贵、评分多少。",
+            "然后按标签查财务、资金、同行对比。",
+          ] },
+          { t: "p", text: "美股个股页还有**分析师**一栏。别只看目标价，要看右边“他们过去准不准”。" },
+          { t: "tip", text: "A 股页面涨是红、跌是绿。美股的列表和详情按美国习惯，涨是绿、跌是红。" },
+          { t: "go", links: [{ href: "/stocks", label: "股票" }, { href: "/us", label: "美股" }] },
+        ],
+      },
+      {
+        id: "sw-research", title: "怎么判断一个方法有没有用",
+        blocks: [
+          { t: "p", text: "历史上赚钱不等于以后赚钱。先去**研究结论**看它有没有在没用过的数据上验证过，再去**回测**自己跑。" },
+          { t: "ul", items: ["有没有扣掉手续费和滑点。", "换一段时间还成立吗。", "是不是试了很多参数才挑出来的。"] },
+          { t: "go", links: [{ href: "/research", label: "研究结论" }, { href: "/backtest", label: "回测" }] },
         ],
       },
     ],
   },
   {
-    id: "risk", title: "第五部分 · 风控与纪律", icon: "🛡️",
+    id: "risk", title: "风控与纪律",
     sections: [
       {
         id: "position", title: "仓位管理：决定生死的一环",

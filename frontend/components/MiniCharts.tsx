@@ -52,7 +52,10 @@ export function Histogram({ values, min = 0, max = 100, bins = 20, height = 160,
 }
 
 /** 横条:标签 + 条 + 数值;条长按最大值;可点 */
-export function HBars({ rows, max, fmt = (v) => v.toFixed(1), tone, onPick, picked }: {
+/** 等宽字体里一段字占几格,汉字算两格 */
+const cells = (t: string) => [...t].reduce((n, c) => n + (c > "\u2e80" ? 2 : 1), 0);
+
+export function HBars({ rows, max, fmt = (v) => v.toFixed(1), tone, onPick, picked, labelWidth = "7.5em" }: {
   rows: { key: string; label: string; value: number; sub?: string; color?: string }[];
   max?: number;
   fmt?: (v: number) => string;
@@ -60,20 +63,25 @@ export function HBars({ rows, max, fmt = (v) => v.toFixed(1), tone, onPick, pick
   tone?: (v: number) => string;
   onPick?: (key: string) => void;
   picked?: string | null;
+  /** 名字那一列最宽多少,英文名可以放宽 */
+  labelWidth?: string;
 }) {
   const top = max ?? Math.max(1e-9, ...rows.map((r) => Math.abs(r.value)));
+  // 数字列给同样的宽度,条才对得齐
+  const wv = Math.max(0, ...rows.map((r) => cells(fmt(r.value)))), ws = Math.max(0, ...rows.map((r) => cells(r.sub ?? "")));
   return (
     <div className="space-y-1">
       {rows.map((r) => {
         const Tag = onPick ? "button" : "div";
         return (
           <Tag key={r.key} {...(onPick ? { onClick: () => onPick(r.key), type: "button" as const } : {})}
-            className={`grid w-full grid-cols-[minmax(0,7.5em)_1fr_auto] items-center gap-2 rounded-lg px-1.5 py-0.5 text-left text-xs ${onPick ? "hover:bg-[var(--glass-strong)]" : ""} ${picked === r.key ? "bg-[var(--glass-strong)] font-medium" : ""}`}>
+            style={{ gridTemplateColumns: `minmax(0,${labelWidth}) 1fr auto` }}
+            className={`grid w-full items-center gap-2 rounded-lg px-1.5 py-0.5 text-left text-xs ${onPick ? "hover:bg-[var(--glass-strong)]" : ""} ${picked === r.key ? "bg-[var(--glass-strong)] font-medium" : ""}`}>
             <span className="truncate" title={r.label}>{r.label}</span>
             <span className="h-2.5 rounded-full bg-[var(--hair)]">
               <span className="block h-full rounded-full" style={{ width: `${Math.min(100, (Math.abs(r.value) / top) * 100)}%`, background: r.color ?? tone?.(r.value) ?? "var(--primary)" }} />
             </span>
-            <span className="font-mono tabular-nums">{fmt(r.value)}{r.sub ? <span className="ml-1 text-muted-foreground">{r.sub}</span> : null}</span>
+            <span className="whitespace-nowrap font-mono tabular-nums"><span className="inline-block text-right" style={{ minWidth: `${wv}ch` }}>{fmt(r.value)}</span>{ws > 0 && <span className="ml-2 inline-block text-right font-normal text-muted-foreground" style={{ minWidth: `${ws}ch` }}>{r.sub}</span>}</span>
           </Tag>
         );
       })}
@@ -100,7 +108,7 @@ export function ForestPlot({ rows, limit = 5, threshold = 1.645 }: {
             <i className="absolute inset-y-0 border-l border-foreground/15" style={{ left: `${X(0)}%` }} />
             <i className="absolute inset-y-0 border-l border-dashed border-foreground/35" style={{ left: `${X(-threshold)}%` }} />
             <i className="absolute inset-y-0 border-l border-dashed border-foreground/35" style={{ left: `${X(threshold)}%` }} />
-            {r.points.length === 0 && <span className="absolute left-1 top-1.5 text-[10px] text-muted-foreground">没有 t 值(见说明)</span>}
+            {r.points.length === 0 && <span className="absolute left-1 top-1.5 text-[10px] text-muted-foreground">没有 t 值，见下面说明</span>}
             {r.points.length > 1 && (
               <i className="absolute top-1/2 h-px -translate-y-1/2 bg-foreground/25"
                 style={{ left: `${Math.min(...r.points.map((p) => X(p.v)))}%`, width: `${Math.max(...r.points.map((p) => X(p.v))) - Math.min(...r.points.map((p) => X(p.v)))}%` }} />
@@ -126,9 +134,12 @@ export function ForestPlot({ rows, limit = 5, threshold = 1.645 }: {
 }
 
 /** 盈亏条:从 0 往两边画,红赚绿亏;按数值从高到低排好再传进来 */
-export function PnlBars({ rows, onPick }: {
-  rows: { key: string; label: string; value: number }[];
+export function PnlBars({ rows, onPick, picked, fmt }: {
+  rows: { key: string; label: string; value: number; title?: string }[];
   onPick?: (key: string) => void;
+  picked?: string | null;
+  /** 默认“+1.2%” */
+  fmt?: (v: number) => string;
 }) {
   const lo = Math.min(0, ...rows.map((r) => r.value));
   const hi = Math.max(0, ...rows.map((r) => r.value));
@@ -137,15 +148,15 @@ export function PnlBars({ rows, onPick }: {
   return (
     <div>
       {rows.map((r) => (
-        <button key={r.key} type="button" onClick={() => onPick?.(r.key)}
-          className="grid h-[27px] w-full grid-cols-[minmax(0,7.5rem)_1fr_3.75rem] items-center gap-2 rounded-md px-1 text-left text-[13px] transition-colors hover:bg-[var(--glass-sel)]">
-          <span className="truncate" title={r.label}>{r.label}</span>
+        <button key={r.key} type="button" onClick={() => onPick?.(r.key)} title={r.title} aria-pressed={picked === undefined ? undefined : picked === r.key}
+          className="grid aria-pressed:bg-[var(--glass-sel)] aria-pressed:font-medium h-[27px] w-full grid-cols-[minmax(0,7.5rem)_1fr_3.75rem] items-center gap-2 rounded-md px-1 text-left text-[13px] transition-colors hover:bg-[var(--glass-sel)]">
+          <span className="truncate" title={r.title ?? r.label}>{r.label}</span>
           <span className="relative h-2.5">
             <i className="absolute inset-y-[-8px] w-px bg-foreground/15" style={{ left: `${zero}%` }} />
             <i className={`absolute inset-y-0 min-w-[2px] ${r.value >= 0 ? "rounded-r-full bg-up" : "rounded-l-full bg-down"}`}
               style={r.value >= 0 ? { left: `${zero}%`, width: `${(r.value / span) * 100}%` } : { right: `${100 - zero}%`, width: `${(-r.value / span) * 100}%` }} />
           </span>
-          <span className={`num text-right ${r.value > 0 ? "text-up" : r.value < 0 ? "text-down" : ""}`}>{r.value > 0 ? "+" : ""}{r.value.toFixed(1)}%</span>
+          <span className={`num text-right ${r.value > 0 ? "text-up" : r.value < 0 ? "text-down" : ""}`}>{fmt ? fmt(r.value) : `${r.value > 0 ? "+" : ""}${r.value.toFixed(1)}%`}</span>
         </button>
       ))}
     </div>

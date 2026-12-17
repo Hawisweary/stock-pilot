@@ -1,213 +1,74 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { TrendingUp, TrendingDown, RefreshCw, AlertCircle } from "lucide-react";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { fetchBoards, type BoardsResponse, type BoardRow } from "@/lib/market";
+// 行业今天怎么走:31 个申万一级行业的色块图;要看估值和成交切到表格
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { Panel, Switch } from "@/components/PageShell";
+import { HeatGrid } from "@/components/Shapes";
+import { signed, tone } from "@/components/backtest/fmt";
+import { fetchBoards, type BoardRow, type BoardsResponse } from "@/lib/market";
 
-const POLL_INTERVAL = 60_000; // 60 秒自动刷新
-
-function formatAmount(v: number): string {
-  if (v >= 1e8) return (v / 1e8).toFixed(1) + "亿";
-  if (v >= 1e4) return (v / 1e4).toFixed(0) + "万";
-  return v.toFixed(0);
-}
-
-function formatMarketCap(v: number): string {
-  if (v >= 1e12) return (v / 1e12).toFixed(2) + "万亿";
-  if (v >= 1e8) return (v / 1e8).toFixed(1) + "亿";
-  return v.toFixed(0);
-}
-
-function ChangeCell({ value }: { value: number }) {
-  const color = value > 0 ? "text-red-500" : value < 0 ? "text-green-500" : "text-muted-foreground";
-  const Icon = value > 0 ? TrendingUp : value < 0 ? TrendingDown : () => null;
-  return (
-    <span className={`${color} font-mono text-sm flex items-center gap-1 justify-end`}>
-      {value !== 0 && <Icon className="h-3 w-3" />}
-      {value > 0 ? "+" : ""}{value.toFixed(2)}%
-    </span>
-  );
-}
+type Col = "change_pct" | "turnover_rate" | "pe_ratio" | "pb_ratio" | "market_cap" | "amount";
+const yi = (v: number) => (v >= 1e12 ? `${(v / 1e12).toFixed(2)} 万亿` : `${(v / 1e8).toFixed(0)} 亿`);
+const COLS: { k: Col; label: string; fmt: (b: BoardRow) => React.ReactNode }[] = [
+  { k: "change_pct", label: "涨跌", fmt: (b) => <span className={tone(b.change_pct)}>{signed(b.change_pct, 2)}</span> },
+  { k: "turnover_rate", label: "换手率", fmt: (b) => `${b.turnover_rate.toFixed(1)}%` },
+  { k: "pe_ratio", label: "市盈率", fmt: (b) => (b.pe_ratio > 0 ? b.pe_ratio.toFixed(1) : "—") },
+  { k: "pb_ratio", label: "市净率", fmt: (b) => (b.pb_ratio > 0 ? b.pb_ratio.toFixed(2) : "—") },
+  { k: "market_cap", label: "总市值", fmt: (b) => yi(b.market_cap) },
+  { k: "amount", label: "成交额", fmt: (b) => yi(b.amount) },
+];
+const href = (name: string) => `/stocks?ind=${encodeURIComponent(name)}`;
 
 export function IndustryBoardsCard({ refreshKey = 0 }: { refreshKey?: number }) {
   const [data, setData] = useState<BoardsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [sortField, setSortField] = useState<keyof BoardRow>("change_pct");
-  const [sortAsc, setSortAsc] = useState(false);
+  const [err, setErr] = useState(false);
+  const [view, setView] = useState<"heat" | "table">("heat");
+  const [sort, setSort] = useState<{ k: Col; desc: boolean }>({ k: "change_pct", desc: true });
 
-  const load = useCallback(async (force = false) => {
-    try {
-      setLoading(true);
-      setError(null);
-      const d = await fetchBoards({ force });
-      setData(d);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "获取板块数据失败");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  const load = useCallback((force: boolean) => fetchBoards({ force }).then((d) => { setData(d); setErr(false); }).catch(() => setErr(true)), []);
   useEffect(() => {
     load(refreshKey > 0);
-    const timer = setInterval(() => load(false), POLL_INTERVAL);
-    return () => clearInterval(timer);
+    const t = setInterval(() => load(false), 60_000);
+    return () => clearInterval(t);
   }, [load, refreshKey]);
 
-  const handleSort = (field: keyof BoardRow) => {
-    if (sortField === field) {
-      setSortAsc(!sortAsc);
-    } else {
-      setSortField(field);
-      setSortAsc(field === "change_pct" ? false : true);
-    }
-  };
-
-  const sorted = data?.all_boards?.slice().sort((a, b) => {
-    const aVal = a[sortField] as number;
-    const bVal = b[sortField] as number;
-    return sortAsc ? aVal - bVal : bVal - aVal;
-  }) ?? [];
-
-  const SortArrow = ({ field }: { field: keyof BoardRow }) => {
-    if (sortField !== field) return <span className="ml-1 text-muted-foreground/40">↕</span>;
-    return <span className="ml-1">{sortAsc ? "↑" : "↓"}</span>;
-  };
-
-  if (loading && !data) {
-    return (
-      <Card>
-        <CardHeader><CardTitle>行业板块涨跌幅</CardTitle></CardHeader>
-        <CardContent>
-          <div className="animate-pulse space-y-2">
-            {[1,2,3,4,5].map(i => <div key={i} className="h-6 bg-muted rounded" />)}
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  if (error && !data) {
-    return (
-      <Card>
-        <CardHeader><CardTitle>行业板块涨跌幅</CardTitle></CardHeader>
-        <CardContent>
-          <div className="flex items-center gap-2 text-red-500 text-sm">
-            <AlertCircle className="h-4 w-4" />
-            {error}
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  if (data && data.total === 0) {
-    return (
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between pb-2">
-          <CardTitle className="text-base">行业板块涨跌幅</CardTitle>
-          <button onClick={() => load(true)} className="text-muted-foreground hover:text-foreground transition-colors">
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
-        </CardHeader>
-        <CardContent>
-          <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 text-sm">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            板块数据暂不可用（Tushare 当日数据可能尚未发布），请点击刷新重试
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
+  const rows = [...(data?.all_boards ?? [])].sort((a, b) => (sort.desc ? b[sort.k] - a[sort.k] : a[sort.k] - b[sort.k]));
+  if (!rows.length) return <Panel title="行业涨跌">{err || data ? <p className="text-sm text-muted-foreground">今天的行业数据还没出来，过一会儿会自动再试。</p> : <div className="h-64 animate-pulse rounded-xl bg-[var(--hair)]" />}</Panel>;
+  const byChg = [...rows].sort((a, b) => b.change_pct - a.change_pct);
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between pb-2">
-        <div className="flex items-center gap-3">
-          <CardTitle className="text-base">行业板块涨跌幅</CardTitle>
-          {data && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="text-red-500">↑{data.up_count}</span>
-              <span className="text-green-500">↓{data.down_count}</span>
-              <span className="text-muted-foreground">均{data.avg_change_pct > 0 ? "+" : ""}{data.avg_change_pct.toFixed(2)}%</span>
-            </div>
-          )}
-        </div>
-        <button onClick={load} className="text-muted-foreground hover:text-foreground transition-colors">
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-        </button>
-      </CardHeader>
-      <CardContent className="p-0">
+    <Panel
+      title={`${data!.up_count} 个行业涨，${data!.down_count} 个跌，${byChg[0].name}涨得最多`}
+      sub="申万一级行业。点一个行业，看里面的股票"
+      actions={<span className="ml-auto"><Switch label="色块还是表格" value={view} onChange={setView} options={[{ id: "heat", label: "色块" }, { id: "table", label: "表格" }]} /></span>}
+    >
+      {view === "heat" ? (
+        <HeatGrid dense full={4} digits={2} rows={byChg.map((b) => ({ key: b.code, label: b.name, value: b.change_pct, href: href(b.name) }))} />
+      ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+          <table className="w-full min-w-[620px] text-sm">
             <thead>
-              <tr className="border-b border-border text-muted-foreground">
-                <th className="text-left py-2 px-3 font-medium">板块</th>
-                <th className="text-right py-2 px-1 font-medium cursor-pointer select-none hover:text-foreground" onClick={() => handleSort("change_pct")}>
-                  涨跌幅<SortArrow field="change_pct" />
-                </th>
-                <th className="text-right py-2 px-1 font-medium cursor-pointer select-none hover:text-foreground" onClick={() => handleSort("turnover_rate")}>
-                  换手率<SortArrow field="turnover_rate" />
-                </th>
-                <th className="text-right py-2 px-1 font-medium cursor-pointer select-none hover:text-foreground" onClick={() => handleSort("pe_ratio")}>
-                  PE<SortArrow field="pe_ratio" />
-                </th>
-                <th className="text-right py-2 px-1 font-medium cursor-pointer select-none hover:text-foreground" onClick={() => handleSort("pb_ratio")}>
-                  PB<SortArrow field="pb_ratio" />
-                </th>
-                <th className="text-right py-2 px-1 font-medium cursor-pointer select-none hover:text-foreground" onClick={() => handleSort("market_cap")}>
-                  总市值<SortArrow field="market_cap" />
-                </th>
-                <th className="text-right py-2 px-2 font-medium cursor-pointer select-none hover:text-foreground" onClick={() => handleSort("amount")}>
-                  成交额<SortArrow field="amount" />
-                </th>
+              <tr className="border-b border-border text-xs text-muted-foreground">
+                <th className="pb-1.5 text-left font-normal">行业</th>
+                {COLS.map((c) => (
+                  <th key={c.k} className="pb-1.5 text-right font-normal" aria-sort={sort.k === c.k ? (sort.desc ? "descending" : "ascending") : undefined}>
+                    <button type="button" onClick={() => setSort((s) => ({ k: c.k, desc: s.k === c.k ? !s.desc : true }))} className={sort.k === c.k ? "font-medium text-foreground" : "hover:text-foreground"}>{c.label}{sort.k === c.k ? (sort.desc ? " ↓" : " ↑") : ""}</button>
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {sorted.map((b, i) => (
-                <tr key={b.code} className={`border-b border-border/50 hover:bg-muted/50 transition-colors ${i < 3 && b.change_pct > 0 ? "bg-red-50/30" : i >= sorted.length - 3 && b.change_pct < 0 ? "bg-green-50/30" : ""}`}>
-                  <td className="py-1.5 px-3 font-medium text-sm">{b.name}</td>
-                  <td className="py-1.5 px-1 text-right"><ChangeCell value={b.change_pct} /></td>
-                  <td className="py-1.5 px-1 text-right font-mono text-sm">{b.turnover_rate.toFixed(1)}%</td>
-                  <td className="py-1.5 px-1 text-right font-mono text-sm">{b.pe_ratio > 0 ? b.pe_ratio.toFixed(1) : "--"}</td>
-                  <td className="py-1.5 px-1 text-right font-mono text-sm">{b.pb_ratio > 0 ? b.pb_ratio.toFixed(2) : "--"}</td>
-                  <td className="py-1.5 px-1 text-right font-mono text-sm">{formatMarketCap(b.market_cap)}</td>
-                  <td className="py-1.5 px-2 text-right font-mono text-sm">{formatAmount(b.amount)}</td>
+              {rows.map((b) => (
+                <tr key={b.code} className="border-b border-border">
+                  <td className="py-1.5"><Link href={href(b.name)} className="hover:text-primary">{b.name}</Link></td>
+                  {COLS.map((c) => <td key={c.k} className="num py-1.5 text-right">{c.fmt(b)}</td>)}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-// Used for top/bottom summary cards
-export function BoardSummaryCard({ data }: { data: BoardsResponse | null }) {
-  if (!data) return null;
-  return (
-    <div className="grid grid-cols-2 gap-4">
-      <div className="rounded-lg border border-border p-3">
-        <div className="text-xs text-muted-foreground mb-1">涨幅前3</div>
-        {data.top_gainers.slice(0, 3).map(b => (
-          <div key={b.code} className="flex justify-between text-sm py-0.5">
-            <span>{b.name}</span>
-            <span className="text-red-500 font-mono">+{b.change_pct.toFixed(2)}%</span>
-          </div>
-        ))}
-      </div>
-      <div className="rounded-lg border border-border p-3">
-        <div className="text-xs text-muted-foreground mb-1">跌幅前3</div>
-        {data.top_losers.slice(0, 3).map(b => (
-          <div key={b.code} className="flex justify-between text-sm py-0.5">
-            <span>{b.name}</span>
-            <span className="text-green-500 font-mono">{b.change_pct.toFixed(2)}%</span>
-          </div>
-        ))}
-      </div>
-    </div>
+      )}
+    </Panel>
   );
 }

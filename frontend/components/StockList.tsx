@@ -31,7 +31,7 @@ export function StockList({ rows, quotes, band, onBand, busyId, actions }: {
   actions: { label: string; danger?: boolean; run: (r: Row) => void }[];
 }) {
   const [q, setQ] = useState("");
-  const [ind, setInd] = useState("");
+  const [ind, setInd] = useState(() => (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("ind") ?? ""));  // 从 A 股页点行业过来
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "score", desc: true });
   const [page, setPage] = useState(1);
   const [menu, setMenu] = useState<number | null>(null);

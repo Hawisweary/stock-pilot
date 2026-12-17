@@ -26,6 +26,10 @@
 - **口径标签**:示意 / 快照数据用 `SourceTag` 标出来。
 - **分页记在网址 #**:`lib/useHashTab.ts`,链接可以直达某个分页(如 `/data#quality`、`/global#xasset`)。并页时旧网址留一个跳转页。
 - **小图**(`components/MiniCharts.tsx`):`Histogram`(分布)、`HBars`(横条排名,可点选、可每行定色)、`ForestPlot`(t 值森林图,研究结论用)。长清单(上百项)不铺卡片:先给图,清单按类折叠。
+- **清单页**用 `components/QuoteTable.tsx`(搜索、表头排序、分页;手机上名称和代码叠成两行,次要列标 `wide` 会收起)。涨跌用里面的 `Chg`,大数用 `big`(万 / 亿 / 万亿)。
+- **详情页**(美股、ETF)用 `components/UsBits.tsx`:`QuoteHead` 页头、`Facts` 一列事实、`Intro` 中文介绍、`UsKline` 走势图。
+- **涨跌颜色**:只有美股的列表和详情按美国习惯涨绿跌红(传 `greenUp`),其他页面(含全球)一律涨红跌绿。
+- **后端文字**显示前过一遍 `lib/zh.ts` 的 `zh()`,把半角标点换成全角。
 - **研究结论**:做完一项研究,在 `backend/services/research_registry.py` 加一条(数字照抄 `docs/重构清单.md` 并写出处),页面和测试自动跟上。
 - **功能地图**(`/map`)由 `lib/nav.ts` 生成,不用单独维护。
 - **手机**:每页在 375 宽下不能整体横向溢出;宽表格放进 `overflow-x-auto`。状态类页面(如数据健康)关键数字放在操作按钮之前。

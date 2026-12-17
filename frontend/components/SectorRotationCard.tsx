@@ -1,264 +1,85 @@
 "use client";
 
+// 行业强弱:近 5 天行业平均涨跌减去全部股票平均,从中间往两边画。点一个行业看里面的股票
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Panel } from "@/components/PageShell";
+import { PnlBars } from "@/components/MiniCharts";
+import { cnDate } from "@/components/Shapes";
+import { signed, tone } from "@/components/backtest/fmt";
 import { api } from "@/lib/api";
-import {
-  fetchSectorRotation,
-  type SectorRotationItem,
-  type SectorRotationResponse,
-} from "@/lib/marketExtras";
-import { ChevronDown, ChevronRight, Loader2, TrendingDown, TrendingUp } from "lucide-react";
-
-function pctClass(v: number) {
-  if (v > 0) return "text-red-500";
-  if (v < 0) return "text-green-500";
-  return "text-muted-foreground";
-}
-
-function SectorRow({
-  item,
-  tone,
-  expanded,
-  onToggle,
-}: {
-  item: SectorRotationItem;
-  tone: "up" | "down";
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  const ret = item.avg_return_5d ?? item.score ?? 0;
-  const rel = item.rel_strength ?? item.momentum ?? 0;
-
-  return (
-    <div className="rounded-md border border-border/60 overflow-hidden">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 text-xs hover:bg-muted/50 transition-colors text-left"
-      >
-        <span className="flex items-center gap-1 min-w-0 truncate">
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          )}
-          <span className="font-medium truncate">{item.industry}</span>
-          <span className="text-[10px] text-muted-foreground shrink-0">({item.stock_count}只)</span>
-        </span>
-        <span className="shrink-0 flex items-center gap-1.5">
-          <span className={`font-mono ${pctClass(ret)}`}>
-            {ret >= 0 ? "+" : ""}
-            {ret.toFixed(2)}%
-          </span>
-          <Badge variant="outline" className="text-[10px] h-5 px-1">
-            {tone === "up" ? (
-              <TrendingUp className="h-3 w-3 mr-0.5" />
-            ) : (
-              <TrendingDown className="h-3 w-3 mr-0.5" />
-            )}
-            RS {rel >= 0 ? "+" : ""}
-            {rel.toFixed(2)}%
-          </Badge>
-        </span>
-      </button>
-      {expanded && item.stocks?.length > 0 && (
-        <div className="border-t border-border/60 bg-muted/20 max-h-40 overflow-y-auto divide-y divide-border/40">
-          {item.stocks.map((s) => (
-            <Link
-              key={s.stock_id}
-              href={`/stocks/${s.stock_id}`}
-              className="flex items-center justify-between px-2.5 py-1 text-[11px] hover:bg-muted/60"
-            >
-              <span className="truncate min-w-0">
-                <span className="font-medium">{s.name}</span>
-                <span className="text-muted-foreground font-mono ml-1">{s.code}</span>
-              </span>
-              <span className="shrink-0 tabular-nums flex items-center gap-2">
-                {(s.score ?? s.composite_v5) != null && (
-                  <span className="text-muted-foreground">分 {(s.score ?? s.composite_v5)}</span>
-                )}
-                <span className={pctClass(s.return_5d)}>
-                  {s.return_5d >= 0 ? "+" : ""}
-                  {s.return_5d.toFixed(2)}%
-                </span>
-              </span>
-            </Link>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function SectorList({
-  title,
-  items,
-  tone,
-  expandedKey,
-  onToggle,
-}: {
-  title: string;
-  items: SectorRotationItem[];
-  tone: "up" | "down";
-  expandedKey: string | null;
-  onToggle: (industry: string) => void;
-}) {
-  if (!items.length) return null;
-  return (
-    <div>
-      <div
-        className={`text-xs font-medium mb-1.5 ${tone === "up" ? "text-red-600" : "text-green-600"}`}
-      >
-        {title}
-      </div>
-      <div className="space-y-1.5">
-        {items.map((s) => (
-          <SectorRow
-            key={s.industry}
-            item={s}
-            tone={tone}
-            expanded={expandedKey === s.industry}
-            onToggle={() => onToggle(s.industry)}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
+import { fetchSectorRotation, type SectorRotationResponse } from "@/lib/marketExtras";
 
 export function SectorRotationCard({ refreshKey = 0 }: { refreshKey?: number }) {
   const [data, setData] = useState<SectorRotationResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMsg, setSyncMsg] = useState<string | null>(null);
-  const [portfolios, setPortfolios] = useState<{ id: number; name: string }[]>([]);
-  const [syncPfId, setSyncPfId] = useState<number | "">("");
+  const [pick, setPick] = useState<string | null>(null);
+  const [pfs, setPfs] = useState<{ id: number; name: string }[]>([]);
+  const [pf, setPf] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    setLoading(true);
-    fetchSectorRotation(refreshKey > 0)
-      .then(setData)
-      .catch(() => setData(null))
-      .finally(() => setLoading(false));
+    fetchSectorRotation(refreshKey > 0).then(setData).catch(() => setData(null));
   }, [refreshKey]);
-
   useEffect(() => {
-    api.portfolioList()
-      .then((rows) => {
-        const list = rows.map((p) => ({ id: p.id, name: p.name }));
-        setPortfolios(list);
-        setSyncPfId((prev) => (typeof prev === "number" ? prev : list[0]?.id ?? ""));
-      })
-      .catch(() => setPortfolios([]));
+    api.portfolioList().then((r) => { setPfs(r.map((p) => ({ id: p.id, name: p.name }))); setPf(r[0]?.id ?? null); }).catch(() => {});
   }, []);
 
-  const toggle = (industry: string) => {
-    setExpanded((prev) => (prev === industry ? null : industry));
-  };
+  if (!data?.all?.length) return null;
+  const rows = [...data.all].sort((a, b) => b.rel_strength - a.rel_strength);
+  const cur = rows.find((r) => r.industry === pick) ?? rows[0];
+  const days = data.window_trading_days ?? 5;
 
-  const syncToPortfolio = async () => {
-    setSyncing(true);
-    setSyncMsg(null);
+  const sync = async () => {
+    const t = pfs.find((p) => p.id === pf);
+    if (!t) return;
+    setBusy(true);
+    setMsg(null);
     try {
-      if (!portfolios.length) {
-        setSyncMsg("请先在模拟盘创建组合");
-        return;
-      }
-      const pfId = typeof syncPfId === "number" ? syncPfId : portfolios[0].id;
-      const pf = portfolios.find((p) => p.id === pfId) ?? portfolios[0];
-      const res = await api.portfolioSyncSectorRotation(pf.id, {
-        window_days: data?.window_trading_days ?? 5,
-        per_sector: 2,
-        top_n: 10,
-      });
-      const buyN = res.preview_buy?.length ?? 0;
-      const sellN = res.preview_sell_codes?.length ?? 0;
-      setSyncMsg(
-        `已同步到「${pf.name}」：策略=行业轮动，窗口 ${res.window_days} 日，预览买 ${buyN} / 卖 ${sellN}`,
-      );
+      const r = await api.portfolioSyncSectorRotation(t.id, { window_days: days, per_sector: 2, top_n: 10 });
+      setMsg(`“${t.name}”已改成行业轮动策略，预计买 ${r.preview_buy?.length ?? 0} 只、卖 ${r.preview_sell_codes?.length ?? 0} 只`);
     } catch (e) {
-      setSyncMsg(e instanceof Error ? e.message : "同步失败");
+      setMsg(e instanceof Error ? e.message : "没设置成功");
     } finally {
-      setSyncing(false);
+      setBusy(false);
     }
   };
 
-  if (loading) return <Card><CardContent className="p-4 h-32 animate-pulse" /></Card>;
-  if (!data?.all?.length) return null;
-
-  const range =
-    data.as_of_trade_date && data.base_trade_date
-      ? `${data.base_trade_date} → ${data.as_of_trade_date}`
-      : data.date;
-
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex flex-wrap items-center gap-2">
-          <span>行业轮动信号</span>
-          <span className="text-[10px] font-normal text-muted-foreground">{range}</span>
-          <Link href="/portfolio" className="text-[10px] font-normal text-primary hover:underline">
-            去模拟盘调仓 →
-          </Link>
-          {portfolios.length > 0 && (
-            <select
-              className="h-6 text-[10px] border rounded px-1 ml-auto max-w-[120px]"
-              value={typeof syncPfId === "number" ? syncPfId : portfolios[0]?.id ?? ""}
-              onChange={(e) => setSyncPfId(Number(e.target.value))}
-            >
-              {portfolios.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
+    <Panel
+      title={`近 ${days} 天${rows[0].industry}最强，${rows[rows.length - 1].industry}最弱`}
+      sub={`${data.base_trade_date && data.as_of_trade_date ? `${cnDate(data.base_trade_date)}到 ${cnDate(data.as_of_trade_date)}。` : ""}行业平均涨跌减去全部股票平均（${signed(data.pool_avg_return_5d, 2)}），单位是百分点`}
+    >
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <PnlBars rows={rows.map((r) => ({ key: r.industry, label: r.industry, value: r.rel_strength, title: `${r.industry}，平均 ${signed(r.avg_return_5d, 2)}，${r.stock_count} 只` }))}
+          fmt={(v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`} picked={cur.industry} onPick={setPick} />
+        <div className="lg:border-l lg:border-border lg:pl-8">
+          <h3 className="text-sm font-semibold">{cur.industry} {cur.stock_count} 只，平均 <span className={`num ${tone(cur.avg_return_5d)}`}>{signed(cur.avg_return_5d, 2)}</span></h3>
+          <table className="mt-2 w-full text-sm">
+            <thead><tr className="border-b border-border text-xs text-muted-foreground"><th className="pb-1.5 text-left font-normal">股票</th><th className="pb-1.5 text-right font-normal">评分</th><th className="pb-1.5 text-right font-normal">近 {days} 天</th></tr></thead>
+            <tbody>
+              {cur.stocks.slice(0, 15).map((s) => (
+                <tr key={s.stock_id} className="border-b border-border">
+                  <td className="py-1.5"><Link href={`/stocks/${s.stock_id}`} className="hover:text-primary">{s.name} <span className="num text-xs text-muted-foreground">{s.code}</span></Link></td>
+                  <td className="num py-1.5 text-right text-muted-foreground">{(s.score ?? s.composite_v5)?.toFixed(1) ?? "—"}</td>
+                  <td className={`num py-1.5 text-right ${tone(s.return_5d)}`}>{signed(s.return_5d, 2)}</td>
+                </tr>
               ))}
-            </select>
+            </tbody>
+          </table>
+          <Link href={`/stocks?ind=${encodeURIComponent(cur.industry)}`} className="mt-2 inline-block text-sm text-primary hover:underline">看全部 {cur.stock_count} 只</Link>
+          {pfs.length > 0 && (
+            <details className="mt-5 text-sm">
+              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">让一个模拟组合按这个策略调仓</summary>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <select value={pf ?? ""} onChange={(e) => setPf(Number(e.target.value))} aria-label="哪个组合" className="rounded-lg border border-border bg-transparent px-2.5 py-1">{pfs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+                <button type="button" onClick={sync} disabled={busy} className="rounded-full border border-border px-3 py-1 hover:border-primary hover:text-primary disabled:opacity-50">{busy ? "设置中" : "设置"}</button>
+              </div>
+              {msg && <p className="mt-1.5 text-muted-foreground">{msg}</p>}
+            </details>
           )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-6 text-[10px] px-2"
-            disabled={syncing || !portfolios.length}
-            onClick={syncToPortfolio}
-          >
-            {syncing ? <Loader2 className="h-3 w-3 animate-spin" /> : "同步到模拟盘"}
-          </Button>
-        </CardTitle>
-        {syncMsg && (
-          <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">{syncMsg}</p>
-        )}
-        {data.pool_avg_return_5d != null && (
-          <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">
-            近 {data.window_trading_days ?? 5} 个交易日 · 跟踪池均涨{" "}
-            <span className={pctClass(data.pool_avg_return_5d)}>
-              {data.pool_avg_return_5d >= 0 ? "+" : ""}
-              {data.pool_avg_return_5d.toFixed(2)}%
-            </span>
-            · RS=行业均值-池均值 · 点击行业展开成分股
-          </p>
-        )}
-      </CardHeader>
-      <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-0">
-        <SectorList
-          title="建议加仓"
-          items={data.add}
-          tone="up"
-          expandedKey={expanded}
-          onToggle={toggle}
-        />
-        <SectorList
-          title="建议减仓"
-          items={data.reduce}
-          tone="down"
-          expandedKey={expanded}
-          onToggle={toggle}
-        />
-      </CardContent>
-    </Card>
+        </div>
+      </div>
+    </Panel>
   );
 }

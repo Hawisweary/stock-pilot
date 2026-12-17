@@ -2,91 +2,34 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
 import { api } from "@/lib/api";
 import type { BetaHealth } from "@/types/beta";
-import { PageHeader, SourceTag } from "@/components/PageShell";
+import { PageHeader } from "@/components/PageShell";
 
-type Props = {
-  /** 标题和说明现在取导航配置(lib/nav.ts);这两个参数留着兼容,不再显示 */
-  title?: string;
-  subtitle?: string;
-  children: React.ReactNode;
-};
-
-export function BetaShell({ children }: Props) {
-  const [health, setHealth] = useState<BetaHealth | null>(null);
-
+/** 因子 / 模型页的外壳:页头 + 一行数据够不够用。有问题才展开说 */
+export function BetaShell({ children }: { children: React.ReactNode }) {
+  const [h, setH] = useState<BetaHealth | null>(null);
   useEffect(() => {
-    api.getBetaHealth().then(setHealth).catch(() => {});
+    api.getBetaHealth().then(setH).catch(() => {});
   }, []);
-
+  const issues = h?.issues.filter((i) => i.level !== "info") ?? [];
   return (
-    <div className="space-y-4">
-      <PageHeader
-        className="!mb-1"
-        actions={
-          <>
-            <SourceTag>实验模块 · 基于自选股池 · 仅供参考</SourceTag>
-            <Link href="/data" className="flex items-center gap-1 text-xs text-primary hover:underline">
-              数据管理 <ExternalLink className="h-3 w-3" />
-            </Link>
-          </>
-        }
-      />
-
-      {health && <BetaHealthPanel health={health} />}
-
-      {children}
-    </div>
-  );
-}
-
-function BetaHealthPanel({ health }: { health: BetaHealth }) {
-  const rust = health.rust_backtest;
-  const items = [
-    { ok: health.backtest_ready, label: `回测 ${health.trade_days}交易日` },
-    { ok: health.ic_ready, label: `评分 ${health.score_history_days}天` },
-    { ok: health.factor_history_days >= 10, label: `因子 ${health.factor_history_days}天` },
-    { ok: health.portfolio_ready, label: `股票池 ${health.universe_size}只` },
-    {
-      ok: rust?.available ?? false,
-      label: rust?.available ? "Rust 回测" : "Rust 回测已禁用",
-    },
-  ];
-
-  return (
-    <div className="afr-glass space-y-1.5 rounded-2xl px-3 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-muted-foreground">数据前置检查</span>
-        {items.map((it) => (
-          <span
-            key={it.label}
-            className={`inline-flex items-center gap-1 text-[10px] px-2 py-1 rounded-md ${
-              it.ok ? "bg-primary/10 text-primary" : "bg-amber-500/15 text-amber-700 dark:text-amber-500"
-            }`}
-          >
-            {it.ok ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
-            {it.label}
-          </span>
-        ))}
-        {health.latest_score_date && (
-          <span className="text-[10px] text-muted-foreground self-center">评分日 {health.latest_score_date}</span>
-        )}
-      </div>
-      {rust && !rust.available && (
-        <p className="text-[10px] text-muted-foreground">{rust.message}</p>
+    <div>
+      <PageHeader asof={h?.latest_score_date ?? undefined} asofLabel="评分到" />
+      {h && (
+        <p className="-mt-3 mb-6 text-sm text-muted-foreground">
+          {h.universe_size.toLocaleString("zh-CN")} 只股票，{h.trade_days} 天行情，{h.score_history_days} 天评分，{h.factor_history_days} 天因子值。
+          {h.ic_ready && h.backtest_ready && h.factor_history_days >= 10 ? "够用。" : <span className="text-amber-700 dark:text-amber-400">天数还不够，结果先别当真。</span>}
+          研究用，不直接影响评分和模拟组合。
+        </p>
       )}
-      {health.issues.filter((i) => i.level !== "info").length > 0 && (
-        <details className="text-[10px] text-amber-700 dark:text-amber-300">
-          <summary className="cursor-pointer select-none">{health.issues.filter((i) => i.level !== "info").length} 条提示</summary>
-          <ul className="mt-1 space-y-0.5">
-            {health.issues.filter((i) => i.level !== "info").slice(0, 6).map((i, idx) => (
-              <li key={idx}>· [{i.module}] {i.msg}</li>
-            ))}
-          </ul>
+      {issues.length > 0 && (
+        <details className="-mt-4 mb-6 text-sm text-muted-foreground">
+          <summary className="cursor-pointer hover:text-foreground">数据上有 {issues.length} 条提醒</summary>
+          <ul className="mt-1.5 list-disc space-y-1 pl-5">{issues.slice(0, 6).map((i, n) => <li key={n}>{i.msg} <Link href="/data" className="text-primary hover:underline">去处理</Link></li>)}</ul>
         </details>
       )}
+      {children}
     </div>
   );
 }

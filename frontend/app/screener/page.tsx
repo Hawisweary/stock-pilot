@@ -1,433 +1,184 @@
 "use client";
 
-import { PageHeader } from "@/components/PageShell";
-import { useEffect, useState, useCallback, Suspense } from "react";
-import { useRouter } from "next/navigation";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { scoreTextClass, scoreBgClass } from "@/lib/scoreColors";
+// 筛选器:左边定条件,改了马上生效;右边看结果。现成的几套条件放在最上面
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { X } from "lucide-react";
+import { PageHeader, Panel, Switch } from "@/components/PageShell";
 import { exportCsv } from "@/lib/csvExport";
-import { RotateCcw, Download, ChevronUp, ChevronDown, PlayCircle } from "lucide-react";
 
-// ── 类型 ────────────────────────────────────────────────
-interface RangeFilter { min?: number; max?: number }
+type Range = { min?: number; max?: number };
+const DIMS = [
+  ["score", "综合分"], ["fundamental_score", "基本面"], ["quality_score", "质量"], ["val_score", "估值"], ["technical_score", "技术面"], ["capital_score", "资金面"],
+  ["industry_score", "行业景气"], ["policy_score", "政策面"], ["sentiment_score", "新闻面"], ["mood_score", "情绪面"], ["market_env_score", "大盘环境"],
+] as const;
+type Dim = (typeof DIMS)[number][0];
+const MAIN = 6;  // 前几个直接摆出来,其余收着
 
-interface ScreenerQuery {
-  score?: RangeFilter;
-  fundamental_score?: RangeFilter;
-  technical_score?: RangeFilter;
-  sentiment_score?: RangeFilter;
-  capital_score?: RangeFilter;
-  policy_score?: RangeFilter;
-  mood_score?: RangeFilter;
-  val_score?: RangeFilter;
-  quality_score?: RangeFilter;
-  industry_score?: RangeFilter;
-  market_env_score?: RangeFilter;
-  industries?: string[];
-  veto_status?: string[];
-  exclude_veto?: boolean;
-  sort_by?: string;
-  sort_dir?: "asc" | "desc";
-  limit?: number;
-  offset?: number;
-}
+type Query = Partial<Record<Dim, Range>> & { industries?: string[]; veto_status?: string[]; exclude_veto?: boolean; sort_by?: string; sort_dir?: "asc" | "desc"; limit: number; offset: number };
+type Row = { stock_id: number; code: string; name: string; industry_sw: string | null; industry: string | null; veto_status: string | null } & Record<Dim, number | null>;
+type Preset = { id: string; label: string; desc: string; query: Partial<Query> };
+type Veto = "all" | "ok" | "bad";
 
-interface StockRow {
-  stock_id: number; code: string; name: string;
-  market: string; industry: string; industry_sw: string;
-  calc_date: string; score: number | null;
-  fundamental_score: number | null; technical_score: number | null;
-  sentiment_score: number | null; capital_score: number | null;
-  policy_score: number | null; mood_score: number | null;
-  val_score: number | null; quality_score: number | null;
-  industry_score: number | null; market_env_score: number | null;
-  veto_status: string | null;
-}
+const START: Query = { sort_by: "score", sort_dir: "desc", limit: 100, offset: 0 };
+const clean = (s: string) => s.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, "").trim();
+const heat = (v: number) => `color-mix(in oklab, var(--primary) ${(Math.max(0, Math.min(1, (v - 30) / 60)) * 46).toFixed(0)}%, transparent)`;
+const btn = "rounded-full border border-border px-3.5 py-1.5 text-sm hover:border-primary hover:text-primary disabled:opacity-50";
+const say = (r: Range) => (r.min != null && r.max != null && r.max < 100 ? `${r.min} 到 ${r.max}` : r.max != null && r.max < 100 ? `不超过 ${r.max}` : `${r.min} 以上`);
 
-interface Preset {
-  id: string; label: string; desc: string; query: ScreenerQuery; profile?: string;
-}
-
-const DIM_LABELS: Record<string, string> = {
-  score: "综合分", fundamental_score: "基本面", technical_score: "技术面",
-  sentiment_score: "新闻面", capital_score: "资金面", policy_score: "政策面",
-  mood_score: "情绪面", val_score: "估值面", quality_score: "质量",
-  industry_score: "行业", market_env_score: "市场环境",
-};
-
-const SCORE_COLS = Object.keys(DIM_LABELS);
-
-// 去掉后端预设标签里的装饰 emoji(纯展示层清洗,不改 API 数据)
-const stripEmoji = (s: string) =>
-  s.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, "").trim();
-
-const DEFAULT_QUERY: ScreenerQuery = {
-  sort_by: "score", sort_dir: "desc", limit: 100, offset: 0,
-};
-
-function scoreCell(v: number | null) {
-  if (v == null) return <span className="text-muted-foreground text-xs">—</span>;
-  return <span className={`font-mono tabular-nums ${scoreTextClass(v)}`}>{v.toFixed(1)}</span>;
-}
-
-function vetoLabel(v: string | null) {
-  if (!v || v === "ok") return null;
-  return v === "exclude"
-    ? <span className="text-xs text-up font-medium bg-muted px-1 rounded">回避</span>
-    : <span className="text-xs text-amber-700 dark:text-amber-500 bg-amber-500/10 px-1 rounded">减仓</span>;
-}
-
-// ── Range Slider 组件 ────────────────────────────────────
-function RangeSlider({ label, value, onChange }: {
-  label: string;
-  value?: RangeFilter;
-  onChange: (v: RangeFilter | undefined) => void;
-}) {
-  const lo = value?.min ?? 0;
-  const hi = value?.max ?? 100;
-  const active = value?.min != null || value?.max != null;
-
-  const updateMin = (raw: string) => {
-    const num = Number(raw);
-    const next = { min: num, max: hi };
-    if (num === 0 && hi === 100) onChange(undefined);
-    else onChange(next);
-  };
-  const updateMax = (raw: string) => {
-    const num = Number(raw);
-    const next = { min: lo, max: num };
-    if (lo === 0 && num === 100) onChange(undefined);
-    else onChange(next);
-  };
-
+function DualRange({ label, value, onChange }: { label: string; value?: Range; onChange: (v?: Range) => void }) {
+  const lo = value?.min ?? 0, hi = value?.max ?? 100;
+  const set = (a: number, b: number) => onChange(a <= 0 && b >= 100 ? undefined : { min: a, max: b });
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between">
-        <label className={`text-xs font-medium ${active ? "text-primary" : "text-muted-foreground"}`}>{label}</label>
-        <span className="text-[10px] tabular-nums text-muted-foreground">
-          {active ? `${lo}–${hi}` : "全部"}
-        </span>
-      </div>
-      <div className="relative h-5 flex items-center">
-        <div className="absolute inset-x-0 h-1.5 bg-muted rounded" />
-        <div
-          className="absolute h-1.5 bg-primary rounded"
-          style={{ left: `${lo}%`, right: `${100 - hi}%` }}
-        />
-        <input type="range" min={0} max={100} value={lo}
-          onChange={e => updateMin(e.target.value)}
-          className="absolute w-full h-1.5 opacity-0 cursor-pointer z-10" />
-        <input type="range" min={0} max={100} value={hi}
-          onChange={e => updateMax(e.target.value)}
-          className="absolute w-full h-1.5 opacity-0 cursor-pointer z-20" />
+    <div className="text-sm">
+      <div className="flex justify-between"><span className={value ? "font-medium text-primary" : ""}>{label}</span><span className="num text-xs text-muted-foreground">{value ? `${lo}–${hi}` : "不限"}</span></div>
+      <div className="relative mt-0.5 h-5">
+        <i className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-foreground/10" />
+        {value && <i className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-primary" style={{ left: `${lo}%`, right: `${100 - hi}%` }} />}
+        <input type="range" className="afr-range" min={0} max={100} step={5} value={lo} aria-label={`${label}最低分`} onChange={(e) => set(Math.min(Number(e.target.value), hi - 5), hi)} />
+        <input type="range" className="afr-range" min={0} max={100} step={5} value={hi} aria-label={`${label}最高分`} onChange={(e) => set(lo, Math.max(Number(e.target.value), lo + 5))} />
       </div>
     </div>
   );
 }
 
-// ── 主页面 ───────────────────────────────────────────────
-function ScreenerPage() {
-  const router = useRouter();
-  const [query, setQuery] = useState<ScreenerQuery>(DEFAULT_QUERY);
-  const [results, setResults] = useState<StockRow[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [industries, setIndustries] = useState<string[]>([]);
+export default function ScreenerPage() {
+  const [q, setQ] = useState<Query>(START);
+  const [preset, setPreset] = useState<string | null>(null);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [state, setState] = useState<"load" | "ok" | "err">("load");
+  const [inds, setInds] = useState<string[]>([]);
   const [presets, setPresets] = useState<Preset[]>([]);
-  const [showFilters, setShowFilters] = useState(true);
+  const seq = useRef(0);
 
-  // 加载行业列表和预设
   useEffect(() => {
-    fetch("/api/screener/industries").then(r => r.json()).then(d => setIndustries(d.industries ?? [])).catch(() => {});
-    fetch("/api/screener/presets").then(r => r.json()).then(d => setPresets(d.presets ?? [])).catch(() => {});
+    fetch("/api/screener/industries").then((r) => r.json()).then((d) => setInds(d.industries ?? [])).catch(() => {});
+    fetch("/api/screener/presets").then((r) => r.json()).then((d) => setPresets(d.presets ?? [])).catch(() => {});
   }, []);
+  // 条件一变就重查;拖滑块时等停下来再查
+  useEffect(() => {
+    const n = ++seq.current;
+    const t = setTimeout(() => {
+      setState("load");
+      fetch("/api/screener/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q) })
+        .then((r) => (r.ok ? r.json() : Promise.reject()))
+        .then((d) => { if (n === seq.current) { setRows(d.results ?? []); setTotal(d.total ?? 0); setState("ok"); } })
+        .catch(() => { if (n === seq.current) setState("err"); });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q]);
 
-  const runQuery = useCallback(async (q: ScreenerQuery) => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/screener/query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(q),
-      });
-      const data = await res.json();
-      setResults(data.results ?? []);
-      setTotal(data.total ?? 0);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  // 初始查询
-  useEffect(() => { runQuery(query); }, []);
-
-  const applyPreset = (preset: Preset) => {
-    const next = { ...DEFAULT_QUERY, ...preset.query };
-    setQuery(next);
-    runQuery(next);
+  const edit = (p: Partial<Query>) => { setPreset(null); setQ((s) => ({ ...s, ...p, offset: 0 })); };
+  const usePreset = (p: Preset) => {
+    if (preset === p.id) { setPreset(null); setQ(START); return; }
+    setPreset(p.id); setQ({ ...START, ...p.query });
   };
+  const sortBy = (k: Dim) => setQ((s) => ({ ...s, offset: 0, sort_by: k, sort_dir: s.sort_by === k && s.sort_dir === "desc" ? "asc" : "desc" }));
+  const veto: Veto = q.exclude_veto ? "ok" : q.veto_status?.length ? "bad" : "all";
+  const said = [
+    ...DIMS.filter(([k]) => q[k]).map(([k, l]) => `${l} ${say(q[k]!)}`),
+    ...(q.industries?.length ? [q.industries.join("、")] : []),
+    ...(veto === "ok" ? ["去掉要回避和减仓的"] : veto === "bad" ? ["只看要回避和减仓的"] : []),
+  ];
+  const extra = DIMS.slice(MAIN).some(([k]) => q[k]);
 
-  const applyFilters = () => {
-    const next = { ...query, offset: 0 };
-    setQuery(next);
-    runQuery(next);
-  };
-
-  const resetFilters = () => {
-    setQuery(DEFAULT_QUERY);
-    runQuery(DEFAULT_QUERY);
-  };
-
-  const toggleSort = (col: string) => {
-    const next: ScreenerQuery = {
-      ...query,
-      sort_by: col,
-      sort_dir: query.sort_by === col && query.sort_dir === "desc" ? "asc" : "desc",
-    };
-    setQuery(next);
-    runQuery(next);
-  };
-
-  const sortIcon = (col: string) => {
-    if (query.sort_by !== col) return null;
-    return query.sort_dir === "desc"
-      ? <ChevronDown className="h-3 w-3 inline ml-0.5 text-primary" />
-      : <ChevronUp className="h-3 w-3 inline ml-0.5 text-primary" />;
-  };
-
-  const updateRange = (key: keyof ScreenerQuery, v: RangeFilter | undefined) =>
-    setQuery(q => ({ ...q, [key]: v }));
-
-  const handleExport = () => {
-    const headers = ["代码", "名称", "市场", "行业", ...Object.values(DIM_LABELS), "状态"];
-    const rows = results.map(r => [
-      r.code, r.name, r.market, r.industry ?? r.industry_sw ?? "",
-      ...SCORE_COLS.map(k => (r[k as keyof StockRow] as number | null)?.toFixed(1) ?? ""),
-      r.veto_status ?? "ok",
-    ]);
-    exportCsv(`screener_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
-  };
+  const download = () => exportCsv(`screener_${new Date().toISOString().slice(0, 10)}.csv`, ["代码", "名称", "行业", ...DIMS.map(([, l]) => l), "状态"],
+    rows.map((r) => [r.code, r.name, r.industry_sw ?? r.industry ?? "", ...DIMS.map(([k]) => r[k]?.toFixed(1) ?? ""), r.veto_status === "exclude" ? "回避" : r.veto_status === "reduce" ? "减仓" : "正常"]));
 
   return (
-    <div className="space-y-3">
-      {/* 标题行 */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <PageHeader className="!mb-0 min-w-0 flex-1" />
-        <div className="flex gap-2">
-          <button
-            onClick={() => {
-              const minScore = (query.score as any)?.min ?? 0;
-              const url = `/backtest?strategy=composite&min_score=${minScore}&from_screener=1`;
-              router.push(url);
-            }}
-            className="flex items-center gap-1 text-xs border rounded px-3 py-1.5 hover:bg-primary hover:text-primary-foreground transition-colors border-primary/30 text-primary"
-          >
-            <PlayCircle className="h-3.5 w-3.5" /> 回测此筛选
-          </button>
-          <button onClick={handleExport} className="flex items-center gap-1 text-xs border rounded px-3 py-1.5 hover:bg-accent transition-colors">
-            <Download className="h-3.5 w-3.5" /> 导出
-          </button>
-          <button onClick={resetFilters} className="flex items-center gap-1 text-xs border rounded px-3 py-1.5 hover:bg-accent transition-colors">
-            <RotateCcw className="h-3.5 w-3.5" /> 重置
-          </button>
+    <div>
+      <PageHeader />
+      {presets.length > 0 && (
+        <div className="mb-7">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-sm text-muted-foreground">现成的条件</span>
+            {presets.map((p) => (
+              <button key={p.id} type="button" aria-pressed={preset === p.id} onClick={() => usePreset(p)} title={p.desc}
+                className="rounded-full border border-border px-3.5 py-1.5 text-sm hover:border-primary hover:text-primary aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-medium aria-pressed:text-primary">{clean(p.label)}</button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* 预设策略 */}
-      <div className="space-y-1.5">
-        {/* M0 三画像预设 */}
-        <div className="flex flex-wrap gap-1.5">
-          {presets.filter(p => p.profile).map(p => (
-            <button key={p.id} onClick={() => applyPreset(p)} title={p.desc}
-              className="text-xs border rounded px-3 py-1.5 transition-colors font-semibold border-primary/40 text-primary hover:bg-primary hover:text-primary-foreground">
-              {stripEmoji(p.label)}
-            </button>
-          ))}
-        </div>
-        {/* 原有预设 */}
-        <div className="flex flex-wrap gap-1.5">
-          {presets.filter(p => !p.profile).map(p => (
-            <button key={p.id} onClick={() => applyPreset(p)} title={p.desc}
-              className="text-xs border rounded px-3 py-1.5 hover:bg-primary hover:text-primary-foreground transition-colors font-medium">
-              {stripEmoji(p.label)}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 双栏布局：左=筛选面板 右=结果 */}
-      <div className="flex gap-4 items-start">
-        {/* 左栏：筛选条件（固定宽） */}
-        <div className="w-56 shrink-0 space-y-4">
-          <Card>
-            <CardHeader className="py-3 px-4 cursor-pointer flex flex-row items-center justify-between"
-              onClick={() => setShowFilters(f => !f)}>
-              <CardTitle className="text-xs">评分筛选</CardTitle>
-              {showFilters ? <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" /> : <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />}
-            </CardHeader>
-            {showFilters && (
-              <CardContent className="pb-4 px-4 space-y-4">
-                {SCORE_COLS.map(k => (
-                  <RangeSlider
-                    key={k}
-                    label={DIM_LABELS[k]}
-                    value={query[k as keyof ScreenerQuery] as RangeFilter | undefined}
-                    onChange={v => updateRange(k as keyof ScreenerQuery, v)}
-                  />
-                ))}
-              </CardContent>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-9 lg:grid-cols-[230px_minmax(0,1fr)]">
+        <aside className="mb-8 space-y-4 lg:border-r lg:border-border lg:pr-7">
+          <div className="grid grid-cols-2 gap-x-7 gap-y-3 sm:grid-cols-3 lg:grid-cols-1">
+            {DIMS.slice(0, MAIN).map(([k, l]) => <DualRange key={k} label={l} value={q[k]} onChange={(v) => edit({ [k]: v })} />)}
+          </div>
+          <details open={extra || undefined} className="text-sm">
+            <summary className="cursor-pointer text-muted-foreground hover:text-foreground">另外 {DIMS.length - MAIN} 个维度</summary>
+            <div className="mt-3 grid grid-cols-2 gap-x-7 gap-y-3 sm:grid-cols-3 lg:grid-cols-1">
+              {DIMS.slice(MAIN).map(([k, l]) => <DualRange key={k} label={l} value={q[k]} onChange={(v) => edit({ [k]: v })} />)}
+            </div>
+          </details>
+          <div className="text-sm">
+            <select value="" onChange={(e) => e.target.value && edit({ industries: [...new Set([...(q.industries ?? []), e.target.value])] })} aria-label="加一个行业" className="w-full rounded-lg border border-border bg-[var(--glass)] px-2.5 py-1.5">
+              <option value="">{q.industries?.length ? "再加一个行业" : "行业不限"}</option>
+              {inds.filter((i) => !q.industries?.includes(i)).map((i) => <option key={i} value={i}>{i}</option>)}
+            </select>
+            {!!q.industries?.length && (
+              <ul className="mt-2 flex flex-wrap gap-1.5">{q.industries.map((i) => (
+                <li key={i}><button type="button" aria-label={`去掉${i}`} onClick={() => { const n = q.industries!.filter((x) => x !== i); edit({ industries: n.length ? n : undefined }); }} className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-[13px] text-primary">{i}<X className="h-3 w-3" /></button></li>
+              ))}</ul>
             )}
-          </Card>
+          </div>
+          <div className="text-sm">
+            <div className="mb-1.5">要回避和减仓的股票</div>
+            <Switch<Veto> label="要回避和减仓的股票" value={veto} onChange={(v) => edit({ exclude_veto: v === "ok", veto_status: v === "bad" ? ["reduce", "exclude"] : undefined })}
+              options={[{ id: "all", label: "不管" }, { id: "ok", label: "去掉" }, { id: "bad", label: "只看" }]} />
+          </div>
+          {said.length > 0 && <button type="button" onClick={() => { setPreset(null); setQ(START); }} className="text-sm text-primary hover:underline">清掉全部条件</button>}
+        </aside>
 
-          <Card>
-            <CardContent className="p-4 space-y-4">
-              {/* 行业多选 */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">行业</label>
-                <select
-                  multiple
-                  size={5}
-                  value={query.industries ?? []}
-                  onChange={e => {
-                    const sel = Array.from(e.target.selectedOptions, o => o.value);
-                    setQuery(q => ({ ...q, industries: sel.length ? sel : undefined }));
-                  }}
-                  className="w-full text-xs border rounded p-1 bg-background"
-                >
-                  {industries.map(i => <option key={i} value={i}>{i}</option>)}
-                </select>
-              </div>
-
-              {/* 否决状态 */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">否决状态</label>
-                {[["排除所有否决", "exclude_veto"], ["仅减仓", "reduce"], ["仅回避", "exclude"]].map(([label, val]) => (
-                  <label key={val} className="flex items-center gap-1.5 text-xs cursor-pointer">
-                    <input type="checkbox"
-                      checked={val === "exclude_veto" ? !!query.exclude_veto : (query.veto_status ?? []).includes(val)}
-                      onChange={e => {
-                        if (val === "exclude_veto") {
-                          setQuery(q => ({ ...q, exclude_veto: e.target.checked, veto_status: undefined }));
-                        } else {
-                          const cur = query.veto_status ?? [];
-                          const next = e.target.checked ? [...cur, val] : cur.filter(v => v !== val);
-                          setQuery(q => ({ ...q, veto_status: next.length ? next : undefined, exclude_veto: false }));
-                        }
-                      }}
-                      className="rounded"
-                    />
-                    {label}
-                  </label>
+        <Panel
+          title={state === "err" ? "这次没查成" : total == null ? "在查" : said.length ? `${total.toLocaleString("zh-CN")} 只股票符合` : `全部 ${total.toLocaleString("zh-CN")} 只股票`}
+          sub={state === "err" ? "后端没回应，动一下条件会再试" : said.length ? said.join("，") : "在左边定条件，或者用一套现成的"}
+          actions={
+            <span className="ml-auto flex flex-wrap gap-2">
+              {q.score?.min != null && <Link href={`/backtest?strategy=composite&min_score=${q.score.min}&from_screener=1`} title="回测只带上综合分的最低分，其他条件带不过去" className={btn}>回测综合分 {q.score.min} 以上</Link>}
+              <button type="button" onClick={download} disabled={!rows.length} className={btn}>导出这页</button>
+            </span>
+          }
+        >
+          <div className={`max-h-[78vh] overflow-auto transition-opacity ${state === "load" ? "opacity-50" : ""}`}>
+            <table className="w-full min-w-[900px] border-separate border-spacing-0 text-[13px]">
+              <thead className="sticky top-0 z-10 bg-background/70 backdrop-blur-md">
+                <tr className="text-xs text-muted-foreground [&>th]:border-b [&>th]:border-border [&>th]:pb-2 [&>th]:pt-1 [&>th]:font-normal">
+                  <th className="text-left max-lg:sticky max-lg:left-0 max-lg:bg-background">股票</th><th className="text-left">行业</th>
+                  {DIMS.map(([k, l]) => (
+                    <th key={k} className="text-center" aria-sort={q.sort_by === k ? (q.sort_dir === "desc" ? "descending" : "ascending") : undefined}>
+                      <button type="button" onClick={() => sortBy(k)} className={`whitespace-nowrap ${q.sort_by === k ? "font-medium text-foreground" : "hover:text-foreground"}`}>{l}{q.sort_by === k ? (q.sort_dir === "desc" ? " ↓" : " ↑") : ""}</button>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.stock_id} className="[&>td]:border-b [&>td]:border-[var(--hair)]">
+                    <td className="whitespace-nowrap py-2 pr-3 max-lg:sticky max-lg:left-0 max-lg:bg-background">
+                      <Link href={`/stocks/${r.code}`} className="hover:text-primary hover:underline">{r.name}</Link> <span className="num text-xs text-muted-foreground">{r.code}</span>
+                      {r.veto_status && r.veto_status !== "ok" && <span className="ml-1.5 text-xs text-amber-700 dark:text-amber-500">{r.veto_status === "exclude" ? "要回避" : "建议减仓"}</span>}
+                    </td>
+                    <td className="whitespace-nowrap pr-3 text-muted-foreground">{r.industry_sw ?? r.industry ?? "—"}</td>
+                    {DIMS.map(([k]) => <td key={k} className={`num text-center ${k === "score" ? "font-semibold" : ""}`} style={r[k] == null ? undefined : { background: heat(r[k]!) }}>{r[k]?.toFixed(0) ?? "—"}</td>)}
+                  </tr>
                 ))}
-              </div>
-
-              <button onClick={applyFilters}
-                className="w-full bg-primary text-primary-foreground text-xs rounded px-3 py-2 hover:opacity-90 transition-opacity font-medium">
-                应用筛选
-              </button>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* 右栏：结果 */}
-        <div className="flex-1 min-w-0">
-          <Card>
-            <CardHeader className="py-3 px-4 flex flex-row items-center justify-between">
-              <CardTitle className="text-sm">
-                筛选结果
-                <span className="text-xs font-normal text-muted-foreground ml-2">
-                  {loading ? "加载中…" : `共 ${total} 只`}
-                </span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="overflow-auto max-h-[75vh]">
-                <table className="w-full text-xs min-w-[700px]">
-                  <thead className="sticky top-0 bg-card z-10 border-b">
-                    <tr className="text-left text-muted-foreground">
-                      <th className="py-2 px-3 w-8">#</th>
-                      <th className="py-2 px-2">代码</th>
-                      <th className="py-2 px-2">名称</th>
-                      <th className="py-2 px-2 hidden md:table-cell">行业</th>
-                      {SCORE_COLS.map(k => (
-                        <th key={k}
-                          className="py-2 px-2 text-right cursor-pointer hover:text-foreground select-none whitespace-nowrap"
-                          onClick={() => toggleSort(k)}>
-                          {DIM_LABELS[k]}{sortIcon(k)}
-                        </th>
-                      ))}
-                      <th className="py-2 px-2 text-right">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {results.map((r, i) => (
-                      <tr key={r.stock_id}
-                        className="border-b hover:bg-muted/40 transition-colors cursor-pointer"
-                        onClick={() => router.push(`/stocks/${r.code}`)}>
-                        <td className="py-1.5 px-3 text-muted-foreground">{i + 1}</td>
-                        <td className="py-1.5 px-2 font-mono">{r.code}</td>
-                        <td className="py-1.5 px-2 font-medium max-w-[6rem] truncate">{r.name}</td>
-                        <td className="py-1.5 px-2 text-muted-foreground hidden md:table-cell max-w-[5rem] truncate">
-                          {r.industry ?? r.industry_sw ?? "—"}
-                        </td>
-                        {SCORE_COLS.map(k => {
-                          const v = r[k as keyof StockRow] as number | null;
-                          return (
-                            <td key={k} className={`py-1.5 px-2 text-right tabular-nums ${scoreBgClass(v)}`}>
-                              {scoreCell(v)}
-                            </td>
-                          );
-                        })}
-                        <td className="py-1.5 px-2 text-right">{vetoLabel(r.veto_status)}</td>
-                      </tr>
-                    ))}
-                    {!loading && results.length === 0 && (
-                      <tr>
-                        <td colSpan={SCORE_COLS.length + 5}
-                          className="py-12 text-center text-muted-foreground">
-                          没有符合条件的股票
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              {/* 分页 */}
-              {total > (query.limit ?? 100) && (
-                <div className="flex items-center justify-between px-4 py-2 border-t text-xs text-muted-foreground">
-                  <span>显示 {(query.offset ?? 0) + 1}–{Math.min((query.offset ?? 0) + (query.limit ?? 100), total)} / 共 {total} 只</span>
-                  <div className="flex gap-2">
-                    <button
-                      className="px-2 py-1 rounded border disabled:opacity-40"
-                      disabled={(query.offset ?? 0) === 0}
-                      onClick={() => {
-                        const next = { ...query, offset: Math.max(0, (query.offset ?? 0) - (query.limit ?? 100)) };
-                        setQuery(next); runQuery(next);
-                      }}
-                    >上一页</button>
-                    <button
-                      className="px-2 py-1 rounded border disabled:opacity-40"
-                      disabled={(query.offset ?? 0) + (query.limit ?? 100) >= total}
-                      onClick={() => {
-                        const next = { ...query, offset: (query.offset ?? 0) + (query.limit ?? 100) };
-                        setQuery(next); runQuery(next);
-                      }}
-                    >下一页</button>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+              </tbody>
+            </table>
+            {state === "ok" && !rows.length && <p className="py-10 text-center text-sm text-muted-foreground">没有符合的股票，把条件放宽一点。</p>}
+          </div>
+          {total != null && total > q.limit && (
+            <div className="mt-3 flex items-center justify-between text-[13px] text-muted-foreground">
+              <span className="num">第 {q.offset + 1} 到 {Math.min(q.offset + q.limit, total)} 只</span>
+              <span className="flex gap-2">
+                <button type="button" disabled={q.offset === 0} onClick={() => setQ((s) => ({ ...s, offset: Math.max(0, s.offset - s.limit) }))} className="rounded-lg border border-border px-3 py-1 hover:bg-[var(--glass-sel)] disabled:opacity-40">上一页</button>
+                <button type="button" disabled={q.offset + q.limit >= total} onClick={() => setQ((s) => ({ ...s, offset: s.offset + s.limit }))} className="rounded-lg border border-border px-3 py-1 hover:bg-[var(--glass-sel)] disabled:opacity-40">下一页</button>
+              </span>
+            </div>
+          )}
+        </Panel>
       </div>
     </div>
-  );
-}
-
-export default function ScreenerPageWrapper() {
-  return (
-    <Suspense fallback={<div className="p-8 animate-pulse text-sm text-muted-foreground">加载中…</div>}>
-      <ScreenerPage />
-    </Suspense>
   );
 }

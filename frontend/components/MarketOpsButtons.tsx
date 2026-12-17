@@ -7,12 +7,12 @@ import { useToast } from "@/lib/useToast";
 
 type Op = "macro" | "v5" | "fusion" | "ths" | "review";
 
-const OPS: { id: Op; label: string; run: () => Promise<unknown> }[] = [
-  { id: "macro", label: "同步宏观", run: syncMacro },
-  { id: "v5", label: "V5数据源", run: syncV5Data },
-  { id: "fusion", label: "数据融合", run: runFusionSync },
-  { id: "ths", label: "同步同花顺热点", run: syncThsHotspots },
-  { id: "review", label: "生成每日综述", run: generateDailyReview },
+const OPS: { id: Op; label: string; note: string; run: () => Promise<unknown> }[] = [
+  { id: "macro", label: "宏观数据", note: "利率、汇率、物价、信贷的最新值", run: syncMacro },
+  { id: "v5", label: "评分要用的数据", note: "资金、板块和情绪，补完评分才会更新", run: syncV5Data },
+  { id: "fusion", label: "合并多个来源", note: "同一只股票几个来源的数字对一遍", run: runFusionSync },
+  { id: "ths", label: "同花顺热点", note: "热点股和炒作理由", run: syncThsHotspots },
+  { id: "review", label: "每日综述", note: "把当天行情写成一段话", run: generateDailyReview },
 ];
 
 export function MarketOpsButtons({
@@ -41,6 +41,7 @@ export function MarketOpsButtons({
       const r = res as {
         message?: string;
         status?: string;
+        ok?: boolean;
         count?: number;
         nonzero_pct?: number;
         source?: string;
@@ -57,9 +58,9 @@ export function MarketOpsButtons({
       if (op === "v5") {
         const steps = (res as { steps?: Record<string, unknown> }).steps || {};
         const names = Object.keys(steps);
-        msg = names.length ? `完成 ${names.length} 步` : (r.ok ? "OK" : "部分失败");
+        msg = names.length ? `完成 ${names.length} 步` : (r.ok ? "全部跑完" : "有几步没成");
       }
-      toast.success(`${cfg.label}: ${msg}`);
+      toast.success(`${cfg.label}：${msg}`);
       if (op === "ths") onThsSynced?.();
       if (op === "macro") onMacroSynced?.();
       if (op === "v5") {
@@ -74,19 +75,16 @@ export function MarketOpsButtons({
   };
 
   return (
-    <div className="flex flex-wrap gap-2">
+    <ul className="max-w-[640px]">
       {OPS.filter((o) => ops.includes(o.id)).map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          disabled={busy !== null}
-          onClick={() => run(o.id)}
-          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 h-7 text-xs hover:bg-muted transition-colors disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${busy === o.id ? "animate-spin" : ""}`} />
-          {busy === o.id ? "处理中…" : o.label}
-        </button>
+        <li key={o.id} className="flex items-center gap-4 border-b border-border py-2.5 text-sm">
+          <span className="min-w-0 flex-1"><span className="block">{o.label}</span><span className="block text-xs text-muted-foreground">{o.note}</span></span>
+          <button type="button" disabled={busy !== null} onClick={() => run(o.id)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 hover:border-primary hover:text-primary disabled:opacity-50">
+            <RefreshCw className={`h-3.5 w-3.5 ${busy === o.id ? "animate-spin" : ""}`} />{busy === o.id ? "在跑" : o.id === "review" ? "生成" : "更新"}
+          </button>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }

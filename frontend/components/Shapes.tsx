@@ -21,29 +21,39 @@ export function Ticker({ items }: { items: { key: string; name: string; last: nu
 }
 
 /** 色块图:一整块,格子挨着;红赚绿亏,越深越多。先按大小排好再传进来 */
-export function HeatGrid({ rows, full = 30, picked }: {
-  rows: { key: string; label: string; value: number; href: string }[];
+export function HeatGrid({ rows, full = 30, picked, digits = 1, dense, onPick }: {
+  rows: { key: string; label: string; value: number; href?: string; title?: string }[];
   /** 到多少 % 颜色最深 */
   full?: number;
   picked?: string;
+  digits?: number;
+  /** 格子多(二十个以上)时排密一点 */
+  dense?: boolean;
+  /** 不跳转,点了做别的 */
+  onPick?: (key: string) => void;
 }) {
   // 5 列(手机 2 列)排不满时,第一格加宽把空补上
   const pad = (cols: number) => ((cols - (rows.length % cols)) % cols) + 1;
   return (
-    <div className="afr-heat grid grid-cols-2 gap-[2px] overflow-hidden rounded-xl md:grid-cols-5" style={{ "--w2": pad(2), "--w5": pad(5) } as React.CSSProperties}>
+    <div className={`afr-heat grid grid-cols-2 gap-[2px] overflow-hidden rounded-xl ${dense ? "md:grid-cols-8" : "md:grid-cols-5"}`} style={{ "--w2": pad(2), "--w5": pad(dense ? 8 : 5) } as React.CSSProperties}>
       {rows.map((r) => {
         const pct = 8 + 52 * Math.min(1, Math.abs(r.value) / full);
         return (
-          <Link key={r.key} href={r.href} title={r.label} aria-current={picked === r.key ? "true" : undefined}
-            className="flex h-[74px] min-w-0 flex-col justify-between px-3 py-2.5 text-[13px] transition-[filter] hover:brightness-95 aria-[current]:shadow-[inset_0_0_0_2px_var(--primary)] dark:hover:brightness-125"
+          <Cell key={r.key} href={r.href} onClick={onPick && (() => onPick(r.key))} title={r.title ?? r.label} current={picked === r.key}
+            className={`flex ${dense ? "h-[64px]" : "h-[74px]"} min-w-0 flex-col justify-between px-3 py-2.5 text-[13px] transition-[filter] hover:brightness-95 aria-[current]:shadow-[inset_0_0_0_2px_var(--primary)] dark:hover:brightness-125`}
             style={{ background: `color-mix(in oklab, var(--${r.value >= 0 ? "up" : "down"}) ${pct.toFixed(0)}%, transparent)` }}>
             <span className="truncate">{r.label}</span>
-            <b className="num text-[17px] font-semibold leading-none">{signed(r.value)}</b>
-          </Link>
+            <b className="num text-[17px] font-semibold leading-none">{signed(r.value, digits)}</b>
+          </Cell>
         );
       })}
     </div>
   );
+}
+
+function Cell({ href, onClick, current, ...p }: { href?: string; onClick?: () => void; current: boolean; title: string; className: string; style: React.CSSProperties; children: React.ReactNode }) {
+  const aria = { "aria-current": current ? ("true" as const) : undefined };
+  return href ? <Link href={href} {...aria} {...p} /> : <button type="button" onClick={onClick} {...aria} {...p} className={`${p.className} text-left`} />;
 }
 
 /** 时间线:今天实心,以后空心 */

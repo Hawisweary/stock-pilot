@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { X } from "lucide-react";
+import { Switch } from "@/components/PageShell";
 import { KLineChart } from "@/components/KLineChart";
 
 type Item = {
@@ -12,15 +13,14 @@ type Group = { group: string; items: Item[] };
 type Bar = { trade_date: string; open: number; high: number; low: number; close: number; volume: number | null };
 type Freq = "D" | "W" | "M" | "Y";
 
-const US_UP = "#22c55e", US_DOWN = "#ef4444";
 type SortKey = "chg_1d" | "chg_1w" | "chg_1m" | "chg_ytd";
 const COLS: { key: SortKey; label: string }[] = [
   { key: "chg_1d", label: "日" }, { key: "chg_1w", label: "周" },
   { key: "chg_1m", label: "月" }, { key: "chg_ytd", label: "年初至今" },
 ];
-const color = (v?: number | null) => v == null ? "var(--muted-foreground)" : v > 0 ? US_UP : v < 0 ? US_DOWN : "var(--muted-foreground)";
+const color = (v?: number | null) => v == null ? "var(--muted-foreground)" : v > 0 ? "var(--up)" : v < 0 ? "var(--down)" : "var(--muted-foreground)";
 const pct = (v?: number | null) => v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
-const fmtLast = (v?: number | null) => v == null ? "—" : v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+const fmtLast = (v?: number | null) => v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 
 export function GlobalOverviewTable() {
   const [groups, setGroups] = useState<Group[] | null>(null);
@@ -47,28 +47,23 @@ export function GlobalOverviewTable() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-sm font-semibold">全球行情表</h2>
-        <p className="text-xs text-muted-foreground mt-1">
-          股指 · 汇率 · 大宗 · 美债 · 加密 · 数据 {asOf ?? "—"} · 点标的看 K 线 · 点表头按周期排序(地图见上方地球)
-        </p>
-      </div>
+      <p className="text-sm text-muted-foreground">点一行看 K 线，点表头排序。{asOf ? `数据到 ${asOf}。` : ""}</p>
 
       {groups == null ? (
         <div className="animate-pulse h-96 bg-muted rounded" />
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-10 gap-y-8">
           {groups.map((g) => (
-            <div key={g.group} className="rounded-xl border bg-card overflow-x-auto">
-              <div className="px-3 py-2 text-sm font-semibold border-b bg-muted/30">{g.group}</div>
+            <div key={g.group} className="overflow-x-auto">
+              <h3 className="mb-1 text-base font-semibold">{g.group}</h3>
               <table className="w-full text-sm">
-                <thead className="text-[11px] text-muted-foreground">
+                <thead className="text-xs text-muted-foreground">
                   <tr>
-                    <th className="px-3 py-1.5 text-left font-medium">名称</th>
-                    <th className="px-3 py-1.5 text-right font-medium">{g.group === "美债收益率" ? "利率%" : "最新"}</th>
+                    <th className="pb-2 pt-1 text-left font-normal">名称</th>
+                    <th className="pb-2 pl-3 pt-1 text-right font-normal">{g.group === "美债收益率" ? "利率" : "最新"}</th>
                     {COLS.map((c) => (
                       <th key={c.key} onClick={() => clickSort(c.key)}
-                        className="px-3 py-1.5 text-right font-medium cursor-pointer select-none hover:text-foreground">
+                        className="pb-2 pl-3 pt-1 text-right font-normal cursor-pointer select-none hover:text-foreground">
                         {c.label}{sort?.key === c.key ? (sort.dir === -1 ? " ↓" : " ↑") : ""}
                       </th>
                     ))}
@@ -77,12 +72,12 @@ export function GlobalOverviewTable() {
                 <tbody>
                   {sortItems(g.items).map((r) => (
                     <tr key={r.ticker} onClick={() => setSel(r)}
-                      className="border-t border-border/60 hover:bg-accent/40 cursor-pointer">
-                      <td className="px-3 py-1.5 font-medium">{r.name}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">
+                      className="cursor-pointer border-t border-[var(--hair)] hover:bg-[var(--glass)]">
+                      <td className="sticky left-0 whitespace-nowrap bg-background/90 py-2 pr-1 md:static md:bg-transparent">{r.name}</td>
+                      <td className="num py-2 pl-3 text-right">
                         {fmtLast(r.last)}{r.is_yield && r.last != null ? "%" : ""}</td>
                       {COLS.map((c) => (
-                        <td key={c.key} className="px-3 py-1.5 text-right tabular-nums" style={{ color: color(r[c.key]) }}>
+                        <td key={c.key} className="num py-2 pl-3 text-right" style={{ color: color(r[c.key]) }}>
                           {pct(r[c.key])}</td>
                       ))}
                     </tr>
@@ -109,28 +104,23 @@ function KlineModal({ item, onClose }: { item: Item; onClose: () => void }) {
   }, [item.ticker, freq]);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="w-full max-w-4xl rounded-xl border bg-card p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-3">
+      <div className="w-full max-w-4xl rounded-2xl bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-base font-bold">{item.name}</div>
-            <div className="text-xs text-muted-foreground font-mono">{item.ticker}</div>
+            <div className="num text-xs text-muted-foreground">{item.ticker}{bars?.length ? `，到 ${bars[bars.length - 1].trade_date}` : ""}</div>
           </div>
           <div className="flex items-center gap-2">
-            {(["D", "W", "M", "Y"] as Freq[]).map((f) => (
-              <button key={f} onClick={() => setFreq(f)}
-                className={`text-xs px-2.5 py-1 rounded-md border ${freq === f ? "bg-primary text-primary-foreground border-primary" : "hover:bg-accent border-border"}`}>
-                {f === "D" ? "日K" : f === "W" ? "周K" : f === "M" ? "月K" : "年K"}
-              </button>
-            ))}
-            <button onClick={onClose} className="p-1 rounded hover:bg-accent"><X className="h-4 w-4" /></button>
+            <Switch<Freq> label="K 线周期" value={freq} onChange={setFreq} options={[{ id: "D", label: "日线" }, { id: "W", label: "周线" }, { id: "M", label: "月线" }, { id: "Y", label: "年线" }]} />
+            <button type="button" aria-label="关掉" onClick={onClose} className="rounded-full p-1.5 hover:bg-[var(--hair)]"><X className="h-4 w-4" /></button>
           </div>
         </div>
         {bars == null ? (
           <div className="animate-pulse h-80 bg-muted rounded" />
         ) : bars.length > 1 ? (
           <KLineChart data={bars.map((b) => ({ date: b.trade_date, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume ?? undefined }))}
-            height={400} greenUp />
-        ) : <div className="text-xs text-muted-foreground py-16 text-center">暂无K线数据</div>}
+            height={400} initialVisibleBars={freq === "Y" ? undefined : 130} />
+        ) : <div className="text-xs text-muted-foreground py-16 text-center">还没有 K 线数据</div>}
       </div>
     </div>
   );

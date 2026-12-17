@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, CandlestickChart, RefreshCw } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Panel, Switch } from "@/components/PageShell";
 import { KLineChart } from "@/components/KLineChart";
 import {
   fetchMarketIndexKline,
@@ -31,8 +30,7 @@ export function MarketIndexKlinePanel({ refreshKey = 0 }: { refreshKey?: number 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [kline, setKline] = useState<IndexKlineBar[]>([]);
-  const [technical, setTechnical] = useState<any[]>([]);
-  const [title, setTitle] = useState(MARKET_INDEX_OPTIONS[0].name);
+  const [title, setTitle] = useState<string>(MARKET_INDEX_OPTIONS[0].name);
   const [asOfDate, setAsOfDate] = useState<string | null>(null);
 
   const days = 250;
@@ -45,18 +43,15 @@ export function MarketIndexKlinePanel({ refreshKey = 0 }: { refreshKey?: number 
       if (res.error && !res.kline?.length) {
         setError(res.error);
         setKline([]);
-        setTechnical([]);
       } else {
         setTitle(res.name || indexCode);
         setKline(res.kline || []);
-        setTechnical(res.technical || []);
         setAsOfDate(res.as_of_trade_date ?? res.kline?.at(-1)?.date ?? null);
         if (res.error) setError(res.error);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载 K 线失败");
       setKline([]);
-      setTechnical([]);
     } finally {
       setLoading(false);
     }
@@ -72,81 +67,23 @@ export function MarketIndexKlinePanel({ refreshKey = 0 }: { refreshKey?: number 
   const indexLabel = MARKET_INDEX_OPTIONS.find((o) => o.code === indexCode)?.name ?? title;
 
   return (
-    <Card>
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pb-2">
-        <div>
-          <CardTitle className="text-base flex items-center gap-2">
-            <CandlestickChart className="h-4 w-4" />
-            大盘 K 线
-          </CardTitle>
-          <p className="text-[10px] text-muted-foreground font-normal mt-0.5">
-            {indexLabel} · {period === "daily" ? "日线" : "周线"} · 近 {days} 根
-            {asOfDate ? ` · 截至 ${asOfDate}` : ""}
-            {loading && kline.length > 0 ? " · 更新中…" : ""}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md border border-border p-0.5 text-xs">
-            {MARKET_INDEX_OPTIONS.map((opt) => (
-              <button
-                key={opt.code}
-                type="button"
-                onClick={() => setIndexCode(opt.code)}
-                className={`px-2.5 py-1 rounded-sm transition-colors ${
-                  indexCode === opt.code
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {opt.name.replace("指数", "").replace("板", "")}
-              </button>
-            ))}
-          </div>
-          <div className="inline-flex rounded-md border border-border p-0.5 text-xs">
-            {(["daily", "weekly"] as const).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPeriod(p)}
-                className={`px-2.5 py-1 rounded-sm transition-colors ${
-                  period === p
-                    ? "bg-muted font-medium"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {p === "daily" ? "日线" : "周线"}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => load(true)}
-            className="p-1.5 text-muted-foreground hover:text-foreground rounded border border-border"
-            aria-label="刷新 K 线"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        {error && chartData.length === 0 ? (
-          <div className="flex items-center gap-2 text-red-500 text-sm py-8 justify-center">
-            <AlertCircle className="h-4 w-4" />
-            {error}
-          </div>
-        ) : chartData.length === 0 && loading ? (
-          <div className="h-[360px] rounded-lg bg-muted/40 animate-pulse" />
-        ) : chartData.length === 0 ? (
-          <p className="text-sm text-muted-foreground text-center py-8">暂无 K 线数据</p>
-        ) : (
-          <div className={loading ? "opacity-60 pointer-events-none" : ""}>
-            <KLineChart data={chartData} height={380} />
-          </div>
-        )}
-        {error && chartData.length > 0 && (
-          <p className="text-[10px] text-amber-600 mt-2">{error}</p>
-        )}
-      </CardContent>
-    </Card>
+    <Panel glass
+      title={`${indexLabel} K 线`}
+      sub={`${period === "daily" ? "每根一天" : "每根一周"}，最近 ${days} 根${asOfDate ? `，到 ${asOfDate}` : ""}`}
+      actions={
+        <span className="ml-auto flex flex-wrap gap-2">
+          <Switch label="哪个指数" value={indexCode} onChange={setIndexCode} options={MARKET_INDEX_OPTIONS.map((o) => ({ id: o.code, label: o.name }))} />
+          <Switch label="日线还是周线" value={period} onChange={setPeriod} options={[{ id: "daily", label: "日线" }, { id: "weekly", label: "周线" }]} />
+        </span>
+      }
+    >
+      {chartData.length ? (
+        <div className={loading ? "opacity-60" : ""}><KLineChart data={chartData} height={400} /></div>
+      ) : loading ? (
+        <div className="h-[400px] animate-pulse rounded-xl bg-[var(--hair)]" />
+      ) : (
+        <p className="py-8 text-center text-sm text-muted-foreground">{error ?? "这个指数还没有 K 线数据。"}</p>
+      )}
+    </Panel>
   );
 }

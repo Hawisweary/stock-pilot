@@ -155,13 +155,11 @@ def query_screener(body: ScreenerQuery):
 
 @router.get("/industries")
 def get_industries():
-    """返回库内所有行业列表（用于筛选器下拉）。"""
+    """申万一级行业列表（用于筛选器下拉）。旧的 industry 列中英文混着，不再给。"""
     conn = _db()
     try:
         rows = conn.execute(
             """
-            SELECT DISTINCT industry FROM stocks WHERE industry IS NOT NULL AND is_active=1
-            UNION
             SELECT DISTINCT industry_sw FROM stocks WHERE industry_sw IS NOT NULL AND is_active=1
             ORDER BY 1
             """
