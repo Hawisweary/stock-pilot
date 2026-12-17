@@ -157,10 +157,15 @@ def main(argv=None) -> None:
     print("── 组合:同一天按旧财报 / 新财报选股 ──")
     for p in pfs:
         o, n = old_picks[p["id"]], new_picks[p["id"]]
-        held = {r[0] for r in conn.execute("SELECT s.code FROM portfolio_positions pp JOIN stocks s ON s.id=pp.stock_id WHERE pp.portfolio_id=? AND pp.shares>0", (p["id"],))}
-        out = [f"{c}{o[c]}" for c in o if c not in n]
-        print(f"{p['id']:>3} {p['name']}:选 {len(o)} → {len(n)} 只,因财报换掉 {len(out)} 只;现有持仓 {len(held)} 只,"
-              f"不在选股里的:旧财报 {len(held - set(o))} 只 / 新财报 {len(held - set(n))} 只")
+        held = {str(r[0]): str(r[1]) for r in conn.execute(
+            "SELECT s.code, s.name FROM portfolio_positions pp JOIN stocks s ON s.id=pp.stock_id WHERE pp.portfolio_id=? AND pp.shares>0", (p["id"],))}
+        ls = lambda src, keep: "、".join(f"{c}{src[c]}" for c in src if c not in keep) or "无"
+        cnt = lambda src, keep: sum(c not in keep for c in src)
+        print(f"{p['id']} {p['name']}:持仓 {len(held)} 只 | 不补财报 卖 {cnt(held, o)} 买 {cnt(o, held)} | 补财报 卖 {cnt(held, n)} 买 {cnt(n, held)} | 两次选股差 {cnt(o, n)} 只(选 {len(o)} → {len(n)})")
+        print(f"   补财报后卖出:{ls(held, n)}")
+        print(f"   补财报后买入:{ls(n, held)}")
+        print(f"   因财报不再入选:{ls(o, n)}")
+        print(f"   因财报新入选:{ls(n, o)}")
     conn.close()
 
 
