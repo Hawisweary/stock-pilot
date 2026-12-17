@@ -169,7 +169,7 @@ def fundamental_quality_day(fin: dict[int, list[dict]], roe: dict[int, list[tupl
         growth_only[code] = q._tier_from_yoy(g["rev_yoy_q"], g["profit_yoy_q"])
         delta[code] = g.get("growth_qoq_delta")
         qrow = q._best_quality_row(series, seen) or g["latest"]
-        qual[code] = q._quality_tier(*q._quality_inputs_from_row(qrow))
+        qual[code] = q._quality_tier_from_row(qrow)
         rr = roe.get(sid)
         if rr:
             i = bisect.bisect_right([x[0] for x in rr], day)

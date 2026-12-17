@@ -78,3 +78,13 @@ def test_valuation_tier_not_shifted_by_writeback():
     assert v5._valuation_pct(c, 2, None) is None
     tier = v5.pct_to_tier(65)
     assert tier == 1 and v5.pct_to_tier(v5.tier_to_pct(tier)) == 2  # 写回再读会抬一档,所以不能先读它
+
+
+def test_loss_company_quality_tier():
+    """亏损公司:现金流为负给最低档(以前负负得正判成好),为正给中间档(以前一律判差)。"""
+    row = lambda np, cfo: {"net_profit": np, "operating_cf": cfo, "revenue": 100.0}
+    assert qm._quality_tier_from_row(row(-1.0, -5.0)) == -2
+    assert qm._quality_tier_from_row(row(-1.0, 5.0)) == 0
+    assert qm._quality_tier_from_row(row(10.0, 20.0)) == 1
+    assert qm._quality_tier_from_row(row(10.0, -20.0)) == -2
+    assert qm._quality_tier_from_row(row(-1.0, None)) is None

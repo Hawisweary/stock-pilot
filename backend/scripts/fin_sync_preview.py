@@ -147,13 +147,18 @@ def main(argv=None) -> None:
 
         keep = cap._lhb_net_20d, qm._growth_series, qm._metric_single_quarter
         cap._lhb_net_20d, qm._growth_series, qm._metric_single_quarter = old_lhb_net, (lambda series, _all: series), old_single_quarter
+        new_rule, qm._quality_tier_from_row = qm._quality_tier_from_row, lambda row: qm._quality_tier(*qm._quality_inputs_from_row(row))
         pre = score_all(conn, qm, v5, ids, day)
         cap._lhb_net_20d, qm._growth_series, qm._metric_single_quarter = keep
+        qm._quality_tier_from_row = new_rule
         stages.append(("现在重算,不含 V5 修复", {p["id"]: picks(conn, p) for p in pfs}))
         df = [abs(pre[i]["composite"] - online[i]) for i in ids if online.get(i) is not None and pre[i]["composite"] is not None]
         print(f"现在重算(不含 V5 修复)和线上存的分:差 0.01 以上 {sum(x >= 0.01 for x in df)} 只,差 5 分以上 {sum(x >= 5 for x in df)} 只")
         for n, k in enumerate(("quality_tier", "growth_tier")):
             print(f"   {k} 和线上存的不一样:{sum(i in online_m and pre[i]['metrics'].get(k) != online_m[i][n] for i in ids)} 只")
+    new_rule = qm._quality_tier_from_row
+    old_rule = lambda row: qm._quality_tier(*qm._quality_inputs_from_row(row))  # 亏损公司的质量分修正之前
+    qm._quality_tier_from_row = old_rule
     old = score_all(conn, qm, v5, ids, day)
     if a.before_v5_fix:
         print(f"V5 修复本身:综合分变 {sum(abs(old[i]['composite'] - pre[i]['composite']) >= 0.01 for i in ids if None not in (old[i]['composite'], pre[i]['composite']))} 只")
@@ -168,8 +173,17 @@ def main(argv=None) -> None:
     new = score_all(conn, qm, v5, ids, day)
     new_picks = {p["id"]: picks(conn, p) for p in pfs}
     stages.append(("补财报", new_picks))
+    fin_only = new
+    qm._quality_tier_from_row = new_rule
+    new = score_all(conn, qm, v5, ids, day)
+    new_picks = {p["id"]: picks(conn, p) for p in pfs}
+    stages.append(("补财报 + 亏损公司质量分修正", new_picks))
+    qd = Counter((fin_only[i]["metrics"].get("quality_tier"), new[i]["metrics"].get("quality_tier")) for i in ids)
+    print("── 亏损公司质量分修正(补完财报之后)──")
+    print("质量档 旧→新:", {f"{k[0]}→{k[1]}": v for k, v in sorted(qd.items(), key=str) if k[0] != k[1]})
+    print(f"综合分变了 {sum(abs((new[i]['composite'] or 0) - (fin_only[i]['composite'] or 0)) >= 0.01 for i in ids)} 只")
 
-    print("── 档位 / 综合分 ──")
+    print("── 档位 / 综合分(两项都做,和都不改比)──")
     for key, name in (("quality_tier", "质量"), ("growth_tier", "基本面")):
         d = Counter((new[i]["metrics"].get(key) or 0) - (old[i]["metrics"].get(key) or 0) for i in ids
                     if None not in (new[i]["metrics"].get(key), old[i]["metrics"].get(key)))
@@ -199,10 +213,10 @@ def main(argv=None) -> None:
             x = pk[p["id"]]
             print(f"   [{name}] 选 {len(x)} 卖 {cnt(held, x)} 买 {cnt(x, held)}" + (f",比上一行换 {cnt(prev, x)} 只" if prev is not None else ""))
             prev = x
-        print(f"   补财报后卖出:{ls(held, n)}")
-        print(f"   补财报后买入:{ls(n, held)}")
-        print(f"   因财报不再入选:{ls(o, n)}")
-        print(f"   因财报新入选:{ls(n, o)}")
+        print(f"   全部上线后卖出:{ls(held, n)}")
+        print(f"   全部上线后买入:{ls(n, held)}")
+        print(f"   和都不改比,不再入选:{ls(o, n)}")
+        print(f"   和都不改比,新入选:{ls(n, o)}")
     conn.close()
 
 

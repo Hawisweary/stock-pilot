@@ -107,6 +107,15 @@ def _quality_tier(cfo_np: float | None, accrual: float | None) -> int | None:
     return _clamp_tier(round(score / 2))
 
 
+def _quality_tier_from_row(row: dict) -> int | None:
+    """一条财报行的质量档。亏损时"经营现金流 ÷ 净利"没有意义(两个都为负时相除得正数,反而成了"好";
+    现金流为正时是负数,一律判差),改看现金流方向:为负给最低档,不为负给中间档。"""
+    np, cfo = row.get("net_profit"), row.get("operating_cf")
+    if np is not None and np < 0 and cfo is not None:
+        return -2 if cfo < 0 else 0
+    return _quality_tier(*_quality_inputs_from_row(row))
+
+
 _SINGLE_TYPES = ("q1", "q2", "q3")
 
 
@@ -371,7 +380,7 @@ def compute_stock_v5_metrics(stock_id: int, calc_date: str | None = None) -> dic
         "cfo_yoy": growth["cfo_yoy"],
         "debt_ratio": debt_ratio,
         "debt_vs_industry": debt_vs_ind,
-        "quality_tier": _quality_tier(cfo_np, accrual),
+        "quality_tier": _quality_tier_from_row(quality_row),
         "growth_tier": growth_tier,
         "source": "computed",
     }
