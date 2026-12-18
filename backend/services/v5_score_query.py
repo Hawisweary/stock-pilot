@@ -166,6 +166,7 @@ def load_composite_snap_mode(
     return snap, stats
 
 
+# 取最近一个有 V5 的评分日:最新一天是半行(只有维度分)时不会一只都选不出来
 def fetch_latest_top_n(
     conn: sqlite3.Connection,
     spec: ScoreSpec,
@@ -177,7 +178,7 @@ def fetch_latest_top_n(
             conn.execute(
                 f"""SELECT s.id AS stock_id, s.code, s.name, cs.{spec.source} AS score
                     FROM comprehensive_scores cs JOIN stocks s ON cs.stock_id = s.id
-                    WHERE s.is_active=1 AND cs.calc_date=(SELECT MAX(calc_date) FROM comprehensive_scores)
+                    WHERE s.is_active=1 AND cs.calc_date=(SELECT MAX(calc_date) FROM comprehensive_scores WHERE composite_v5 IS NOT NULL)
                       AND cs.{spec.source} IS NOT NULL AND cs.{spec.source} >= ?
                     ORDER BY cs.{spec.source} DESC LIMIT ?""",
                 (min_score, top_n),
@@ -187,7 +188,7 @@ def fetch_latest_top_n(
     rows = conn.execute(
         """SELECT s.id AS stock_id, s.code, s.name, cs.v5_breakdown_json
            FROM comprehensive_scores cs JOIN stocks s ON cs.stock_id = s.id
-           WHERE s.is_active=1 AND cs.calc_date=(SELECT MAX(calc_date) FROM comprehensive_scores)
+           WHERE s.is_active=1 AND cs.calc_date=(SELECT MAX(calc_date) FROM comprehensive_scores WHERE composite_v5 IS NOT NULL)
              AND cs.v5_breakdown_json IS NOT NULL""",
     ).fetchall()
     scored: list[dict] = []

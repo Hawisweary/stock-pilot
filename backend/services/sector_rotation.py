@@ -6,7 +6,7 @@ from collections import defaultdict
 from typing import Any
 
 from config import DB_PATH, SECTOR_CROWDING_BLOCK, SECTOR_CROWDING_WARN, latest_trading_date
-from services.score_sql import per_stock_latest_join
+from services.score_sql import per_stock_latest_v5_join
 
 
 def _recent_trade_dates(conn: sqlite3.Connection, n_back: int = 5) -> tuple[str | None, str | None]:
@@ -115,7 +115,7 @@ def compute_sector_rotation_signals(*, window_days: int = 5, force: bool = False
         conn.close()
         return {"error": "行情交易日不足", "all": [], "add": [], "reduce": []}
 
-    join_cs = per_stock_latest_join("cs")
+    join_cs = per_stock_latest_v5_join("cs")  # 最新一天是半行(composite_v5 为空)时用上一天的 V5
     rows = conn.execute(
         f"""
         SELECT s.id AS stock_id, s.code, s.name, s.industry_sw,

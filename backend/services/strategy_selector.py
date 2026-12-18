@@ -19,7 +19,7 @@ from services.strategies.sector_rotation_select import (
     select_sector_rotation,
 )
 from services.strategies.turtle import turtle_score
-from services.score_sql import per_stock_latest_join, per_stock_latest_quality_join
+from services.score_sql import per_stock_latest_quality_join
 from services.strategy_types import SelectedStock
 from services.v5_score_query import fetch_latest_top_n, resolve_score_spec
 
@@ -316,7 +316,8 @@ def _select_reversal(
     if not latest or not latest[0]:
         return []
     dt = latest[0]
-    join_cs = per_stock_latest_join("cs")
+    # 跳过 quality_score 为空的"半行"(评分历史补的空缺日、或当天 V5 没跑完),否则全部按质量 0 筛掉
+    join_cs = per_stock_latest_quality_join("cs")
     rows = conn.execute(
         f"""
         SELECT DISTINCT s.id AS stock_id, s.code, s.name, fv.value AS score

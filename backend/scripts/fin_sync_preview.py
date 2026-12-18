@@ -114,7 +114,7 @@ def picks(conn, pf) -> dict[str, str]:
 
 def reversal_shortfall(conn, min_score: float) -> str:
     """反转策略的候选被哪道条件筛掉:和 strategy_selector._select_reversal 同样的条件,分开数。"""
-    from services.score_sql import per_stock_latest_join
+    from services.score_sql import per_stock_latest_quality_join
 
     dt = conn.execute("SELECT MAX(date) FROM factor_values WHERE factor_id='F020'").fetchone()[0]
     r = conn.execute(
@@ -123,7 +123,7 @@ def reversal_shortfall(conn, min_score: float) -> str:
                    SUM(cs.quality_score IS NOT NULL AND cs.quality_score < 40),
                    SUM(COALESCE(cs.quality_score, 0) >= 40 AND COALESCE(cs.veto_status, '') = 'exclude'),
                    SUM(COALESCE(cs.quality_score, 0) >= 40 AND COALESCE(cs.veto_status, '') != 'exclude')
-            FROM factor_values fv JOIN stocks s ON fv.stock_id = s.id {per_stock_latest_join("cs")}
+            FROM factor_values fv JOIN stocks s ON fv.stock_id = s.id {per_stock_latest_quality_join("cs")}
             WHERE fv.factor_id='F020' AND fv.date=? AND s.is_active=1 AND fv.value IS NOT NULL AND fv.value >= ?""",
         (dt, min_score),
     ).fetchone()
