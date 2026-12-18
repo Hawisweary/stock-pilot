@@ -215,6 +215,12 @@ spawn_keepalive() {
 keepalive_loop() {
     set +e
     local health_fail=0
+    # 保活在跑时不让系统睡眠(接电源时有效),否则睡着就会错过定时任务。系统设置里"闲置 1 分钟睡眠"
+    # 现在靠屏幕常亮才没触发,屏幕设置一改就会睡。-w:保活进程退出(launch.sh stop)时它也跟着退出。
+    if command -v caffeinate >/dev/null 2>&1; then
+        caffeinate -s -w $$ </dev/null >/dev/null 2>&1 &
+        echo "$(date '+%Y-%m-%d %H:%M:%S') 防睡眠已开(caffeinate -s,随保活 $$ 退出)" >> "$PID_DIR/daemon.log"
+    fi
     while true; do
         sleep 20
         if ! is_backend_up; then
