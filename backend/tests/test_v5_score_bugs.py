@@ -88,3 +88,16 @@ def test_loss_company_quality_tier():
     assert qm._quality_tier_from_row(row(10.0, 20.0)) == 1
     assert qm._quality_tier_from_row(row(10.0, -20.0)) == -2
     assert qm._quality_tier_from_row(row(-1.0, None)) is None
+
+
+def test_score_history_keeps_zero_scores():
+    # 估值引擎给 0.0 的股票,以前 `x or 回退` 把 0.0 当成没有值,val_score 写成 NULL、F008 缺行
+    import inspect
+
+    from services import score_history_expand as she
+
+    assert she._first(0.0, lambda: 55.0) == 0.0
+    assert she._first(None, lambda: 55.0) == 55.0
+    assert she._first(None, lambda: None) is None
+    src = inspect.getsource(she.expand_score_history)
+    assert ") or fv.get(" not in src and "or _dim(" not in src

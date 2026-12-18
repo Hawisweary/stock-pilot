@@ -50,6 +50,11 @@ def _forward_fill_score_factors(conn: sqlite3.Connection, trade_dates: list[str]
     return count
 
 
+def _first(value, fallback):
+    """value 不是 None 就用它(0.0 也算有值),否则调用 fallback()。"""
+    return value if value is not None else fallback()
+
+
 def _dim(conn: sqlite3.Connection, table: str, col: str, sid: int, dt: str, date_col: str = "date") -> float | None:
     try:
         row = conn.execute(
@@ -141,14 +146,14 @@ def expand_score_history(days: int = 90, db_path: str = None) -> dict:
             dims = {
                 # 和"维度同步" / F002 定义一致,用五项综合分。以前误用盈利单项:最新一天靠维度同步改回来,
                 # 其它日子和 F002 都是盈利分;周算当天源数据是新的,维度同步不改,连最新一天也会错。
-                "fundamental_score": (fs["composite_score"] if fs else None)
-                or fv.get("fundamental_score"),
-                "technical_score": fv.get("technical_score") or _dim(conn, "tech_analysis_cache", "score", sid, dt, "created_at"),
-                "sentiment_score": fv.get("sentiment_score") or _dim(conn, "sentiment_scores", "composite_score", sid, dt),
-                "capital_score": fv.get("capital_score") or _dim(conn, "capital_scores", "composite_score", sid, dt),
-                "policy_score": fv.get("policy_score") or _dim(conn, "policy_scores", "composite_score", sid, dt),
-                "mood_score": fv.get("mood_score") or _dim(conn, "sentiment_scores", "composite_score", sid, dt),
-                "val_score": _dim(conn, "valuation_scores", "composite_score", sid, dt) or fv.get("val_score"),
+                # 0.0 是有效分数,只有 None 才往下找(以前用 or,估值引擎给 0.0 的股票 val_score 被写成 NULL)。
+                "fundamental_score": _first(fs["composite_score"] if fs else None, lambda: fv.get("fundamental_score")),
+                "technical_score": _first(fv.get("technical_score"), lambda: _dim(conn, "tech_analysis_cache", "score", sid, dt, "created_at")),
+                "sentiment_score": _first(fv.get("sentiment_score"), lambda: _dim(conn, "sentiment_scores", "composite_score", sid, dt)),
+                "capital_score": _first(fv.get("capital_score"), lambda: _dim(conn, "capital_scores", "composite_score", sid, dt)),
+                "policy_score": _first(fv.get("policy_score"), lambda: _dim(conn, "policy_scores", "composite_score", sid, dt)),
+                "mood_score": _first(fv.get("mood_score"), lambda: _dim(conn, "sentiment_scores", "composite_score", sid, dt)),
+                "val_score": _first(_dim(conn, "valuation_scores", "composite_score", sid, dt), lambda: fv.get("val_score")),
             }
 
             if all(v is None for v in dims.values()) and not (fs and fs["composite_score"] is not None) and not fv.get("composite_score"):
