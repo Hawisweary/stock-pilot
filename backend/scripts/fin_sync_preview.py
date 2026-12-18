@@ -107,7 +107,28 @@ def picks(conn, pf) -> dict[str, str]:
                                       combination_id=s.get("default_combination_id"), **kw)
     if err:
         print(f"   {pf['id']} {pf['name']}: {err}")
+    if strat == "reversal" and len(sel or []) < kw["top_n"]:
+        print(f"   {pf['id']} {pf['name']}: 选不满 {kw['top_n']} 只 —— {reversal_shortfall(conn, kw['min_score'])}")
     return {str(x["code"]): str(x["name"]) for x in sel or []}
+
+
+def reversal_shortfall(conn, min_score: float) -> str:
+    """反转策略的候选被哪道条件筛掉:和 strategy_selector._select_reversal 同样的条件,分开数。"""
+    from services.score_sql import per_stock_latest_join
+
+    dt = conn.execute("SELECT MAX(date) FROM factor_values WHERE factor_id='F020'").fetchone()[0]
+    r = conn.execute(
+        f"""SELECT COUNT(*),
+                   SUM(cs.quality_score IS NULL),
+                   SUM(cs.quality_score IS NOT NULL AND cs.quality_score < 40),
+                   SUM(COALESCE(cs.quality_score, 0) >= 40 AND COALESCE(cs.veto_status, '') = 'exclude'),
+                   SUM(COALESCE(cs.quality_score, 0) >= 40 AND COALESCE(cs.veto_status, '') != 'exclude')
+            FROM factor_values fv JOIN stocks s ON fv.stock_id = s.id {per_stock_latest_join("cs")}
+            WHERE fv.factor_id='F020' AND fv.date=? AND s.is_active=1 AND fv.value IS NOT NULL AND fv.value >= ?""",
+        (dt, min_score),
+    ).fetchone()
+    return (f"F020({dt})≥{min_score} 的 {r[0]} 只里:质量分为空 {r[1] or 0},质量分 <40 {r[2] or 0},"
+            f"一票否决 {r[3] or 0},剩 {r[4] or 0}")
 
 
 def main(argv=None) -> None:
