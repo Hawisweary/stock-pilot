@@ -22,6 +22,45 @@ def is_builtin_id(factor_id: str | None) -> bool:
     return bool(m) and int(m.group(1)) < SYNTH_START
 
 
+# ── 因子种类(P2:基础因子和派生因子分开)──────────────────────────────────
+# 种类由编号 + 类别推出来,不另存一列:登记表是十几处代码各自 INSERT 的,多一列就多一处会漏填。
+KIND_BASE, KIND_SCORE, KIND_NEUTRAL, KIND_EXPRESSION, KIND_COMPOSITE = (
+    "base", "score", "neutral", "expression", "composite")
+KIND_LABELS = {KIND_BASE: "基础因子", KIND_SCORE: "评分", KIND_NEUTRAL: "中性化",
+               KIND_EXPRESSION: "表达式", KIND_COMPOSITE: "合成"}
+# F001–F008 是评分系统的分数、F015 是已停用的辩论分:都不是从行情 / 财报直接算的因子
+SCORE_IDS = frozenset([f"F{i:03d}" for i in range(1, 9)] + ["F015"])
+_KIND_BY_CATEGORY = {"合成": KIND_COMPOSITE, "正交": KIND_COMPOSITE, "中性化": KIND_NEUTRAL,
+                     "表达式": KIND_EXPRESSION, "自定义": KIND_EXPRESSION}
+
+
+def factor_kind(factor_id: str, category: str | None = None) -> str:
+    """登记表一行属于哪一种。D3 系统评估只看 base;其余由基础因子派生,单独评估才不会重复计数。
+
+    先看类别:派生因子旧编号落在内置段的(撞号清理前的库)也归到派生。内置段之外、类别认不出的
+    一律当表达式,不混进基础因子。
+    """
+    if category in _KIND_BY_CATEGORY:
+        return _KIND_BY_CATEGORY[category]
+    if (factor_id or "").endswith("_N"):
+        return KIND_NEUTRAL
+    if factor_id in SCORE_IDS:
+        return KIND_SCORE
+    return KIND_BASE if is_builtin_id(factor_id) else KIND_EXPRESSION
+
+
+def list_factors(conn: sqlite3.Connection, kind: str | None = None) -> list[dict]:
+    """登记表全部因子(带 kind / kind_label),可只取一种。"""
+    out = []
+    for fid, name, cat, formula in conn.execute(
+            "SELECT factor_id, name, category, formula FROM factor_registry ORDER BY factor_id"):
+        k = factor_kind(fid, cat)
+        if kind is None or k == kind:
+            out.append({"factor_id": fid, "name": name, "category": cat, "formula": formula,
+                        "kind": k, "kind_label": KIND_LABELS[k]})
+    return out
+
+
 def allocate_synthetic_ids(conn: sqlite3.Connection, count: int = 1) -> list[str]:
     """从 F900 起取 count 个没登记过的编号(取派生段里最大编号 +1 起连续)。"""
     row = conn.execute(

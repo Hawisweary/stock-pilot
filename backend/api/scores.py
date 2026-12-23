@@ -573,13 +573,18 @@ async def debate_scores():
 
 
 @router.get("/factors/list")
-async def factor_list():
-    """因子库列表"""
-    import sqlite3
-    conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
-    factors = [dict(r) for r in conn.execute("SELECT * FROM factor_registry ORDER BY factor_id").fetchall()]
-    conn.close()
-    return {"factors": factors}
+def factor_list(kind: str | None = Query(None, pattern="^(base|score|neutral|expression|composite)$")):
+    """因子库列表。kind:base 基础 / score 评分 / neutral 中性化 / expression 表达式 / composite 合成;不传为全部。"""
+    from services.db_util import connect_db
+    from services.factor_ids import KIND_LABELS, list_factors
+
+    conn = connect_db(ro=True)
+    try:
+        rows = list_factors(conn)
+    finally:
+        conn.close()
+    counts = {k: sum(r["kind"] == k for r in rows) for k in KIND_LABELS}
+    return {"factors": [r for r in rows if kind in (None, r["kind"])], "kind_counts": counts}
 
 
 @router.get("/factors/health")
@@ -815,10 +820,11 @@ class FactorOrthogonalizeRequest(BaseModel):
     factor_ids: list[str]
     name_prefix: str = "ortho"
     max_dates: int | None = 60
+    method: str = Field("lowdin", pattern="^(lowdin|sequential)$")
 
 
 @router.post("/factors/neutralize")
-async def factor_neutralize_api(body: FactorNeutralizeRequest):
+def factor_neutralize_api(body: FactorNeutralizeRequest):
     from config import FACTOR_NEUTRALIZE_ENABLED
     from services.beta_health import attach_meta
     from services.factor_neutralize import neutralize_factor
@@ -836,7 +842,7 @@ async def factor_neutralize_api(body: FactorNeutralizeRequest):
 
 
 @router.post("/factors/orthogonalize")
-async def factor_orthogonalize_api(body: FactorOrthogonalizeRequest):
+def factor_orthogonalize_api(body: FactorOrthogonalizeRequest):
     from services.beta_health import attach_meta
     from services.factor_orthogonal import orthogonalize_factors
 
@@ -845,6 +851,7 @@ async def factor_orthogonalize_api(body: FactorOrthogonalizeRequest):
             body.factor_ids,
             name_prefix=body.name_prefix,
             max_dates=body.max_dates,
+            method=body.method,
         )
     )
 

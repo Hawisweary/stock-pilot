@@ -149,27 +149,50 @@ def test_neutralize_factor(s3_db):
     assert len(rows) == 8
 
 
-def test_orthogonalize_factors(s3_db):
-    conn = sqlite3.connect(s3_db)
-    for sid in range(1, 9):
-        conn.execute("INSERT INTO factor_values VALUES (?, '2026-05-29', 'F009', ?, NULL)", (sid, float(sid)))
-        conn.execute("INSERT INTO factor_values VALUES (?, '2026-05-29', 'F010', ?, NULL)", (sid, float(sid * 2)))
+def _put(db, values: dict):
+    conn = sqlite3.connect(db)
+    for fid, vals in values.items():
+        conn.executemany("INSERT INTO factor_values VALUES (?, '2026-05-29', ?, ?, NULL)",
+                         [(i, fid, float(v)) for i, v in enumerate(vals, 1)])
     conn.commit()
     conn.close()
 
-    import importlib
-    import services.factor_orthogonal as fo
 
-    importlib.reload(fo)
-    r = fo.orthogonalize_factors(["F009", "F010"], max_dates=1)
-    assert len(r["output_factors"]) == 2
-    assert r["cells_written"] >= 16
+def test_orthogonalize_factors(s3_db):
+    from services.factor_orthogonal import orthogonalize_factors
+
+    _put(s3_db, {"F009": [1, 2, 3, 4, 5, 6, 7, 8], "F010": [2, 1, 4, 3, 6, 5, 8, 9]})
+    r = orthogonalize_factors(["F009", "F010"], max_dates=1)
+    assert r["cells_written"] == 16 and len(r["output_factors"]) == 2 and r["vif_before"]["F009"] > 5
+    # 同一组参数重跑沿用编号,换方法另给编号
+    assert orthogonalize_factors(["F009", "F010"], max_dates=1)["output_factors"] == r["output_factors"]
+    seq = orthogonalize_factors(["F009", "F010"], max_dates=1, method="sequential")
+    assert not set(seq["output_factors"]) & set(r["output_factors"])
 
 
-def test_gram_schmidt_orthogonal():
-    from services.factor_orthogonal import _gram_schmidt_columns
+def test_orthogonalize_collinear_registers_nothing(s3_db):
+    from services.factor_orthogonal import orthogonalize_factors
 
-    m = [[1.0, 1.0], [2.0, 2.0], [0.0, 1.0]]
-    q = _gram_schmidt_columns(m)
-    dot = sum(q[i][0] * q[i][1] for i in range(3))
-    assert abs(dot) < 1e-6
+    _put(s3_db, {"F009": range(1, 9), "F010": range(2, 18, 2)})
+    assert "共线" in orthogonalize_factors(["F009", "F010"], max_dates=1)["error"]
+    conn = sqlite3.connect(s3_db)
+    assert conn.execute("SELECT COUNT(*) FROM factor_registry WHERE category='正交'").fetchone()[0] == 0
+    conn.close()
+
+
+def test_orthogonalize_methods():
+    import numpy as np
+
+    from services.factor_orthogonal import orthogonalize
+
+    rng = np.random.default_rng(0)
+    a = rng.normal(size=500)
+    x = np.column_stack([a, 0.8 * a + 0.6 * rng.normal(size=500), rng.normal(size=500) + 3])
+    z = (x - x.mean(0)) / x.std(0)
+    for m in ("lowdin", "sequential"):
+        assert np.allclose(np.corrcoef(orthogonalize(x, m).T), np.eye(3), atol=1e-8)
+    perm = [2, 0, 1]
+    assert np.allclose(orthogonalize(x[:, perm]), orthogonalize(x)[:, perm])           # 对称:和顺序无关
+    seq = orthogonalize(x, "sequential")
+    assert np.allclose(seq[:, 0], z[:, 0])                                             # 顺序法:第一个原样保留
+    assert not np.allclose(orthogonalize(x[:, perm], "sequential"), seq[:, perm])

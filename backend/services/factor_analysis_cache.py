@@ -131,26 +131,34 @@ def factor_health_all(forward_days: int = 20) -> dict:
     """全部注册因子的健康度(读缓存,快)。用于因子库标色/衰减告警。"""
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     try:
-        fids = [r[0] for r in conn.execute("SELECT factor_id FROM factor_registry ORDER BY factor_id")]
+        rows = conn.execute("SELECT factor_id, category FROM factor_registry ORDER BY factor_id").fetchall()
     finally:
         conn.close()
+    from services.factor_ids import factor_kind
+
+    kinds = {fid: factor_kind(fid, cat) for fid, cat in rows}
+    fids = list(kinds)
     out = {}
     n_decayed = 0
+    base_decayed = 0
     for fid in fids:
         r = get_cached(fid, forward_days, latest_factor_date(fid))
         if not r or r.get("error"):
-            out[fid] = {"status": "unknown", "mean_ic": None, "ir": None}
+            out[fid] = {"status": "unknown", "mean_ic": None, "ir": None, "kind": kinds[fid]}
             continue
         st = _health_status(r.get("mean_ic"), r.get("ir"), r.get("ic_significance"))
         if st == "decayed":
             n_decayed += 1
+            base_decayed += kinds[fid] == "base"
         out[fid] = {
             "status": st,
             "mean_ic": r.get("mean_ic"),
             "ir": r.get("ir"),
             "significance": (r.get("ic_significance") or {}).get("significance"),
+            "kind": kinds[fid],
         }
-    return {"factors": out, "decayed_count": n_decayed, "total": len(fids)}
+    return {"factors": out, "decayed_count": n_decayed, "total": len(fids),
+            "base_decayed_count": base_decayed, "base_total": sum(k == "base" for k in kinds.values())}
 
 
 def warm_ic_tabs(forward_days: int = 20) -> None:
