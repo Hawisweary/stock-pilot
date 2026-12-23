@@ -91,7 +91,9 @@ def test_board_of(code, board):
 
 def test_limit_pct_by_board_and_date():
     assert limit_pct("600519") == 10
-    assert limit_pct("600519", is_st=True) == 5
+    assert limit_pct("600519", "2026-07-03", is_st=True) == 5
+    assert limit_pct("600519", "2026-07-06", is_st=True) == 10 and limit_pct("600519", is_st=True) == 10   # 规则放宽
+    assert limit_pct("300750", "2020-08-21", is_st=True) == 5
     assert limit_pct("688981") == 20
     assert limit_pct("830799") == 30
     assert limit_pct("300750", "2026-10-26") == 20

@@ -14,7 +14,7 @@ features/<sh600519>/<字段>.day.bin)。
 - `$volume`:复权股数 = 原始股数 / `$factor`;`$amount`:成交额(元,原样);`$vwap` = 成交额 / 原始股数 × `$factor`
 - `$change`:涨跌幅(Tushare,已按除权调整,小数);`$limit_up` / `$limit_down`:收盘涨停 / 跌停(1/0);
   `$limit_up_open` / `$limit_down_open`:开盘就涨停 / 跌停 —— 开盘成交的回测用这一对(见 services/qlib_bridge.py),
-  用收盘的那对等于开盘时就知道收盘会不会封板。涨跌幅限制:主板 10%、ST 5%(namechange
+  用收盘的那对等于开盘时就知道收盘会不会封板。涨跌幅限制:主板 10%、ST 5%(2026-07-06 起 10%;namechange
   历史区间)、创业板 2020-08-24 起 20%(之前 10%)、科创板 20%、北交所 30%;上市前 5 个交易日不标(无涨跌幅限制)
 股票池 `all`:ArcticDB 里全部股票(含已退市),起止日 = 该股在库里第一天 / 最后一天。
 
@@ -42,6 +42,7 @@ from services import arctic_store as st  # noqa: E402
 FIELDS = ["open", "high", "low", "close", "volume", "amount", "vwap", "change", "factor", "limit_up", "limit_down",
           "limit_up_open", "limit_down_open"]
 CHINEXT_20 = pd.Timestamp("2020-08-24")
+ST_10 = pd.Timestamp("2026-07-06")       # 这天起主板 ST 也是 10%(同 trading_costs.yaml 的 st_as_main_since)
 
 
 def qlib_code(ts_code: str) -> str:
@@ -58,25 +59,11 @@ def limit_pct(ts_codes: pd.Series, dates: pd.Series, is_st: pd.Series) -> pd.Ser
     chinext = code.str.startswith(("300", "301"))
     bj = ex.eq("BJ")
     pct = pd.Series(0.10, index=ts_codes.index)
-    pct[is_st] = 0.05
+    pct[is_st & (pd.DatetimeIndex(dates) < ST_10)] = 0.05
     pct[chinext & (dates >= CHINEXT_20)] = 0.20
     pct[star] = 0.20
     pct[bj] = 0.30
     return pct
-
-
-def load_names(lib, staging: str | None = None) -> tuple[pd.DataFrame, str]:
-    """历史名称区间表 → (表, 来源)。ArcticDB 里没有时读下载目录的原始文件(开发机没导入这张表)。"""
-    from services import cn_reference as ref
-
-    t = ref._table(ref.NAMECHANGE, lib)
-    if not t.empty:
-        return t, "arctic"
-    if staging:
-        t, _ = ref.load_staging_namechange(Path(staging))
-        if not t.empty:
-            return t, "staging"
-    return pd.DataFrame(), "none"
 
 
 def st_mask(df: pd.DataFrame, names: pd.DataFrame) -> pd.Series:
@@ -148,7 +135,9 @@ def write_instrument(feat_dir: Path, part: pd.DataFrame, cal_pos: dict) -> tuple
 def export(out: str, start=None, end=None, lib=None, chunk: int = 500, staging: str | None = None) -> dict:
     t0 = time.time()
     lib = lib or st.get_library(st.LIB_CN, create=False)
-    names, names_src = load_names(lib, staging)
+    from services import cn_reference as ref
+
+    names, names_src = ref.load_names(lib, staging)
     if names_src == "none":
         print("注意:没有历史名称表,ST 股按主板 10% 标涨跌停(应为 5%)", file=sys.stderr)
     outp = Path(out)

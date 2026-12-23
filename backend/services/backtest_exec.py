@@ -76,7 +76,8 @@ class ExecTracker:
         return price * (1 - slip - self.impact(code, di, order_value))
 
     # ── 成交量上限 ──
-    def cap_buy(self, code: str, dt: str, shares: int, exec_price: float) -> int:
+    def cap_buy(self, code: str, dt: str, shares: float, exec_price: float, ratio: float = 1.0) -> float:
+        """shares / exec_price 是复权口径;ratio = 复权价 / 原始价,上限按真实整手取。"""
         if not self.volume_cap_pct or shares <= 0:
             return shares
         amt = (self.quotes.get(code, {}).get(dt) or {}).get("amount")
@@ -84,7 +85,7 @@ class ExecTracker:
             self.amount_missing += 1
             return shares
         lot = max(1, int(getattr(self.cm, "lot_size", 100)))
-        max_sh = int(amt * self.volume_cap_pct / exec_price / lot) * lot
+        max_sh = int(amt * self.volume_cap_pct / exec_price * ratio / lot) * lot / ratio
         if shares > max_sh:
             self.skip("volume_cap", (shares - max_sh) * exec_price)
             return max(0, max_sh)

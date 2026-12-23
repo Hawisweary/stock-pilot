@@ -75,7 +75,7 @@ def trade_allowed(
     """涨跌停 / 停牌过滤。停牌日不允许买卖（持仓不动）。
 
     涨跌停按板块区分(主板 10%、创业板 / 科创板 20%、北交所 30%,见 trading_costs.yaml);
-    不传 code 时按主板处理。历史 ST 状态暂未接入(待 P5 清洗流水线)。
+    不传 code 时按主板处理。quote 带 is_st=True 时按当时的 ST 幅度(主板 2026-07-06 以前 5%)。
     change_pct 缺失时尝试用 prev_close 补算；仍无法确定时保守拒绝并记录 warning。
     """
     import logging
@@ -83,6 +83,9 @@ def trade_allowed(
     vol = float(quote.get("volume") or 0)
     if vol <= 0 or quote.get("is_suspended"):
         return False
+
+    if "at_limit" in quote:                                  # 回测已按真实价格和涨跌停价比过
+        return quote["at_limit"] != ("up" if action == "buy" else "down")
 
     chg = quote.get("change_pct")
     if chg is None and prev_close and prev_close > 0:
@@ -95,4 +98,5 @@ def trade_allowed(
         )
         return False
 
-    return not hits_limit(action, code or quote.get("code"), change_pct=float(chg), trade_date=trade_date)
+    return not hits_limit(action, code or quote.get("code"), change_pct=float(chg), trade_date=trade_date,
+                          is_st=bool(quote.get("is_st")))

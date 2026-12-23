@@ -22,7 +22,7 @@ _FALLBACK = {
     "cn_a": {
         "commission_rate": 0.0003, "min_commission": 5.0, "stamp_tax_rate": 0.0005,
         "transfer_fee_rate": 0.00001, "slippage": 0.001, "lot_size": 100, "t_plus": 1,
-        "price_limits": {"main": 10, "st": 5, "chinext": 20, "chinext_20_since": "2020-08-24",
+        "price_limits": {"main": 10, "st": 5, "st_as_main_since": "2026-07-06", "chinext": 20, "chinext_20_since": "2020-08-24",
                          "star": 20, "bse": 30, "no_limit_first_days": 5},
     },
     "us": {
@@ -158,9 +158,12 @@ def limit_pct(code: str, trade_date=None, is_st: bool = False, listed_days: int 
         return float(lim.get("star", 20))
     if board == "bse":
         return float(lim.get("bse", 30))
+    d = _as_date(trade_date)
+    st_end = _as_date(lim.get("st_as_main_since"))
+    if is_st and st_end and (d is None or d >= st_end):        # 不给日期 = 现在
+        is_st = False
     if board == "chinext":
         since = _as_date(lim.get("chinext_20_since"))
-        d = _as_date(trade_date)
         if since and d and d < since:
             return float(lim.get("st", 5)) if is_st else float(lim.get("main", 10))
         return float(lim.get("chinext", 20))

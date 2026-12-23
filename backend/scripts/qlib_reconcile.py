@@ -40,7 +40,7 @@ def load_own(a) -> tuple[dict, "object"]:
 
 
 def to_qlib_orders(trades: list[dict], start: str, end: str, slippage: float):
-    """自研成交(前复权股数)→ qlib 复权股数:按当天开盘价折算,金额不变。→ (订单, 行情对照)。"""
+    """自研成交(真实股数)→ qlib 复权股数(÷ $factor)。→ (订单, 行情对照)。"""
     import pandas as pd
     from qlib.data import D
 
@@ -49,7 +49,7 @@ def to_qlib_orders(trades: list[dict], start: str, end: str, slippage: float):
     from scripts.export_qlib import qlib_code
 
     codes = sorted({t["code"] for t in trades})
-    q = arctic_quotes(start, end, columns=("open", "close"), codes=codes)
+    q = arctic_quotes(start, end, columns=("open", "close", "adj_ratio"), codes=codes)
     ex = {c.split(".")[0]: qlib_code(c) for c in
           st.read_panel(st.DAILY, end, end, columns=["close"], lib=st.get_library(st.LIB_CN, create=False))
           .index.get_level_values(1)}
@@ -60,7 +60,7 @@ def to_qlib_orders(trades: list[dict], start: str, end: str, slippage: float):
     f = D.features(sorted(ex[c] for c in codes), ["$open", "$close"], start, end).reset_index()
     f["trade_date"] = f["datetime"].dt.strftime("%Y-%m-%d")
     m = q.merge(f, left_on=["q", "trade_date"], right_on=["instrument", "trade_date"], how="outer", indicator=True)
-    px = dict(zip(zip(m["code"], m["trade_date"]), zip(m["open"], m["$open"])))
+    px = set(zip(m["code"], m["trade_date"]))
     ratio = (m["close"] / m["$close"]).groupby(m["code"]).agg(lambda s: s.max() / s.min() - 1)
     rows, pos, real = [], {}, []
     fac = D.features(sorted(ex[c] for c in codes), ["$factor"], start, end)["$factor"]
@@ -74,28 +74,30 @@ def to_qlib_orders(trades: list[dict], start: str, end: str, slippage: float):
                 raise SystemExit(f"{t['code']} {t['date']} 有成交但没有行情:{t}")
             r = last.loc[t["code"]]
             delisted.append(f"{t['code']} {t['date']}→{r.trade_date}")
-            delist_gap += t["shares"] * (r.open - r.close * (1 + slippage))
+            delist_gap += t["shares"] / r.adj_ratio * (r.open - r.close * (1 + slippage))
             t = {**t, "date": r.trade_date}
-        own, ql = px[(t["code"], t["date"])]
-        code, sh = t["code"], t["shares"] * (1 if t["action"] == "BUY" else -1)
-        pos[code] = pos.get(code, 0) + sh
-        amt = t["shares"] * own / ql
-        rows.append((t["date"], ex[code], t["action"], amt, t["action"] == "SELL" and pos[code] == 0))
+        code, f1 = t["code"], float(fac.loc[(ex[t["code"]], pd.Timestamp(t["date"]))])
+        amt = t["shares"] / f1
+        pos[code] = pos.get(code, 0.0) + amt * (1 if t["action"] == "BUY" else -1)
+        clear = t["action"] == "SELL" and pos[code] * f1 < 1             # 剩不到 1 股 = 清仓
+        if clear:
+            pos[code] = 0.0
+        rows.append((t["date"], ex[code], t["action"], amt, clear))
         if t["action"] == "BUY":
-            real.append(amt * float(fac.loc[(ex[code], pd.Timestamp(t["date"]))]))
+            real.append(t["shares"])
     real = pd.Series(real)
     audit = {"only_own": int((m["_merge"] == "left_only").sum()),
              "only_qlib": int(((m["_merge"] == "right_only") & m["$close"].notna()).sum()),
              "max_ratio_dispersion": float(ratio.max()),
              "delisted_sells": delisted, "delist_gap_yuan": round(delist_gap, 2),
-             # 自研按前复权股数取整到 100;折成真实股数还是不是整手、够不够一手
+             # 自研的买单是不是真实整手(2026-12-23 以前按前复权股数取整,不是)
              "buys": len(real), "buys_not_real_lot": int(((real - (real / 100).round() * 100).abs() > 1).sum()),
              "buys_under_one_real_lot": int((real < 99).sum())}
     return pd.DataFrame(rows, columns=["date", "code", "action", "amount", "clear"]), audit
 
 
 def why(bad, start: str, end: str) -> dict:
-    """没成交的订单按原因归类。开盘涨跌不到 9.8% 却被拦的,是 ST 的 5% 限制(自研引擎按 10% 判断)。"""
+    """没成交的订单按原因归类。开盘涨跌不到 9.8% 却被拦的,是 ST 的 5% 限制(2026-12-23 以前自研引擎按 10% 判断)。"""
     from qlib.data import D
 
     out = {"limit_st5": 0, "limit_other": 0, "no_position": 0, "under_one_lot": 0}
@@ -131,6 +133,7 @@ def main(argv=None) -> int:
     os.environ["AFR_RESEARCH_ENGINE"] = "arctic"
     import config
 
+    config.DATA_DIR = a.data_dir
     config.DB_PATH = os.path.join(a.data_dir, "afr.db")
     config.ARCTIC_URI = f"lmdb://{os.path.join(a.data_dir, 'arctic')}?map_size=200GB"
 

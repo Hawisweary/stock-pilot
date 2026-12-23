@@ -19,6 +19,7 @@ from typing import Iterable, Optional
 import pandas as pd
 
 DAILY_COLS = ("open", "high", "low", "close", "pre_close", "change", "change_pct", "volume", "amount")
+RATIO_COL = "adj_ratio"          # 复权价 / 原始价(只在 adjust 不为 None 时有意义)
 BASIC_COLS = {"turnover": "turnover_rate"}  # 调用方列名 → daily_basic 列
 
 
@@ -48,7 +49,7 @@ def arctic_quotes(start: Optional[str] = None, end: Optional[str] = None, column
     from services import arctic_store as st
 
     columns = list(columns)
-    bad = [c for c in columns if c not in DAILY_COLS and c not in BASIC_COLS]
+    bad = [c for c in columns if c not in DAILY_COLS and c not in BASIC_COLS and c != RATIO_COL]
     if bad:
         raise ValueError(f"不支持的列 {bad}")
     lib = lib or st.get_library(st.LIB_CN, create=False)
@@ -57,7 +58,8 @@ def arctic_quotes(start: Optional[str] = None, end: Optional[str] = None, column
     if not codes:
         return pd.DataFrame(columns=out_cols)
     dcols = [c for c in columns if c in DAILY_COLS] or ["close"]
-    df = st.read_daily(start, end, codes=codes, columns=dcols, adjust=adjust, lib=lib)
+    df = st.read_daily(start, end, codes=codes, columns=dcols, adjust=adjust, lib=lib,
+                       with_ratio=RATIO_COL in columns)
     bcols = [BASIC_COLS[c] for c in columns if c in BASIC_COLS]
     if bcols and not df.empty:
         b = st.read_panel(st.BASIC, start, end, codes=codes, columns=bcols, lib=lib)

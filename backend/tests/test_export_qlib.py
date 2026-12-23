@@ -14,6 +14,7 @@ pytest.importorskip("arcticdb")
 
 import scripts.export_qlib as eq  # noqa: E402
 from services import arctic_store as st  # noqa: E402
+from services import cn_reference as ref  # noqa: E402
 
 DAYS = pd.bdate_range("2026-09-01", periods=12)
 
@@ -70,17 +71,19 @@ def test_limit_pct_rules():
     dates = pd.Series(pd.to_datetime(["2026-01-05", "2020-08-21", "2020-08-24", "2026-01-05", "2026-01-05", "2026-01-05"]))
     st_ = pd.Series([False, False, False, False, False, True])
     assert eq.limit_pct(codes, dates, st_).tolist() == [0.10, 0.10, 0.20, 0.20, 0.30, 0.05]
+    late = pd.Series(pd.to_datetime(["2026-07-06"]), index=[5])                    # 这天起主板 ST 也是 10%
+    assert eq.limit_pct(codes[5:], late, st_[5:]).tolist() == [0.10]
 
 
 def test_st_names_fall_back_to_staging(tmp_path):
     """开发机的 ArcticDB 没有 namechange,历史名称从下载目录读;两处都没有时如实写 none。"""
     lib = st.get_library(st.LIB_CN, uri=f"lmdb://{tmp_path / 'arctic'}?map_size=1GB")
-    assert eq.load_names(lib)[1] == "none"
+    assert ref.load_names(lib)[1] == "none"
     (tmp_path / "staging" / "namechange").mkdir(parents=True)
     pd.DataFrame([{"ts_code": "600001.SH", "name": "ST测试", "start_date": "20260903", "end_date": "20260908",
                    "ann_date": "20260902", "change_reason": "ST"}]).to_parquet(
         tmp_path / "staging" / "namechange" / "a.parquet")
-    names, src = eq.load_names(lib, str(tmp_path / "staging"))
+    names, src = ref.load_names(lib, str(tmp_path / "staging"))
     assert src == "staging"
     df = pd.DataFrame({"ts_code": ["600001.SH"] * 3, "trade_date": pd.to_datetime(["2026-09-02", "2026-09-03", "2026-09-09"])})
     assert eq.st_mask(df, names).tolist() == [False, True, False]

@@ -223,8 +223,9 @@ def read_panel(symbol: str, start=None, end=None, codes: Optional[Iterable[str]]
 
 
 def read_daily(start=None, end=None, codes: Optional[Iterable[str]] = None, columns: Optional[list[str]] = None,
-               adjust: Optional[str] = None, lib=None, as_of: Optional[str] = None) -> pd.DataFrame:
-    """日线(原始价)。adjust='hfq' 后复权(价 × 因子);'qfq' 前复权(以区间内每只股票最后一个因子为基准)。"""
+               adjust: Optional[str] = None, lib=None, as_of: Optional[str] = None, with_ratio: bool = False) -> pd.DataFrame:
+    """日线(原始价)。adjust='hfq' 后复权(价 × 因子);'qfq' 前复权(以区间内每只股票最后一个因子为基准)。
+    with_ratio:多给一列 adj_ratio = 复权价 / 原始价(真实股数 = 复权股数 × adj_ratio)。"""
     lib = lib or get_library()
     df = read_panel(DAILY, start, end, codes, columns, lib, as_of)
     if adjust is None or df.empty:
@@ -240,4 +241,6 @@ def read_daily(start=None, end=None, codes: Optional[Iterable[str]] = None, colu
     for c in PRICE_COLS:
         if c in df.columns:
             df[c] = df[c] * f
+    if with_ratio:
+        df["adj_ratio"] = f
     return df

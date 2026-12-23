@@ -265,6 +265,18 @@ def load_staging_namechange(staging: Path) -> tuple[pd.DataFrame, dict]:
     return from_tushare_namechange([pd.read_parquet(p) for p in sorted(root.glob("*.parquet"))] if root.exists() else [])
 
 
+def load_names(lib=None, staging: Optional[str] = None) -> tuple[pd.DataFrame, str]:
+    """历史名称区间表 → (表, 来源 arctic / staging / none)。ArcticDB 里没有时读下载目录的原始文件(开发机没导入这张表)。"""
+    t = _table(NAMECHANGE, lib)
+    if not t.empty:
+        return t, "arctic"
+    if staging:
+        t, _ = load_staging_namechange(Path(staging))
+        if not t.empty:
+            return t, "staging"
+    return pd.DataFrame(), "none"
+
+
 # ── 读(只读查询)────────────────────────────────────────────────────
 
 _cache_lock = threading.Lock()
