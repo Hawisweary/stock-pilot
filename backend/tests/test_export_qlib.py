@@ -58,6 +58,8 @@ def test_export_layout_values_and_flags(tmp_path):
     assert vol[0] == pytest.approx(10000.0) and vol[-1] == pytest.approx(5000.0)    # 股数 / factor
     _, up = read("sh600519", "limit_up")
     assert up[5] == 1.0 and up.sum() == 1                                          # 114.4 = 104 × 1.1
+    _, up_o = read("sh600519", "limit_up_open")
+    assert up_o[5] == 1.0 and up_o.sum() == 1                                      # 这份假数据里开盘价 = 收盘价
     _, c2 = read("sz300750", "close")
     assert np.isnan(c2[3]) and np.isnan(c2[4]) and c2[5] == pytest.approx(10.0)    # 停牌日 NaN,不填前值
     assert not (tmp_path / "qlib" / "cn.tmp").exists()
@@ -68,3 +70,17 @@ def test_limit_pct_rules():
     dates = pd.Series(pd.to_datetime(["2026-01-05", "2020-08-21", "2020-08-24", "2026-01-05", "2026-01-05", "2026-01-05"]))
     st_ = pd.Series([False, False, False, False, False, True])
     assert eq.limit_pct(codes, dates, st_).tolist() == [0.10, 0.10, 0.20, 0.20, 0.30, 0.05]
+
+
+def test_st_names_fall_back_to_staging(tmp_path):
+    """开发机的 ArcticDB 没有 namechange,历史名称从下载目录读;两处都没有时如实写 none。"""
+    lib = st.get_library(st.LIB_CN, uri=f"lmdb://{tmp_path / 'arctic'}?map_size=1GB")
+    assert eq.load_names(lib)[1] == "none"
+    (tmp_path / "staging" / "namechange").mkdir(parents=True)
+    pd.DataFrame([{"ts_code": "600001.SH", "name": "ST测试", "start_date": "20260903", "end_date": "20260908",
+                   "ann_date": "20260902", "change_reason": "ST"}]).to_parquet(
+        tmp_path / "staging" / "namechange" / "a.parquet")
+    names, src = eq.load_names(lib, str(tmp_path / "staging"))
+    assert src == "staging"
+    df = pd.DataFrame({"ts_code": ["600001.SH"] * 3, "trade_date": pd.to_datetime(["2026-09-02", "2026-09-03", "2026-09-09"])})
+    assert eq.st_mask(df, names).tolist() == [False, True, False]

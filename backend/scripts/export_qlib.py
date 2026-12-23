@@ -12,8 +12,9 @@ features/<sh600519>/<字段>.day.bin)。
 - `$open/$high/$low/$close`:复权价 = 原始价 × `$factor`;`$factor` = 复权因子 / 该股第一天的复权因子
   (第一天复权价 = 原始价;Exchange 用它换算交易单位)
 - `$volume`:复权股数 = 原始股数 / `$factor`;`$amount`:成交额(元,原样);`$vwap` = 成交额 / 原始股数 × `$factor`
-- `$change`:涨跌幅(Tushare,已按除权调整,小数);`$limit_up` / `$limit_down`:收盘涨停 / 跌停(1/0),
-  给 `Exchange(limit_threshold=("$limit_up==1", "$limit_down==1"))` 用。涨跌幅限制:主板 10%、ST 5%(namechange
+- `$change`:涨跌幅(Tushare,已按除权调整,小数);`$limit_up` / `$limit_down`:收盘涨停 / 跌停(1/0);
+  `$limit_up_open` / `$limit_down_open`:开盘就涨停 / 跌停 —— 开盘成交的回测用这一对(见 services/qlib_bridge.py),
+  用收盘的那对等于开盘时就知道收盘会不会封板。涨跌幅限制:主板 10%、ST 5%(namechange
   历史区间)、创业板 2020-08-24 起 20%(之前 10%)、科创板 20%、北交所 30%;上市前 5 个交易日不标(无涨跌幅限制)
 股票池 `all`:ArcticDB 里全部股票(含已退市),起止日 = 该股在库里第一天 / 最后一天。
 
@@ -38,7 +39,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config  # noqa: E402
 from services import arctic_store as st  # noqa: E402
 
-FIELDS = ["open", "high", "low", "close", "volume", "amount", "vwap", "change", "factor", "limit_up", "limit_down"]
+FIELDS = ["open", "high", "low", "close", "volume", "amount", "vwap", "change", "factor", "limit_up", "limit_down",
+          "limit_up_open", "limit_down_open"]
 CHINEXT_20 = pd.Timestamp("2020-08-24")
 
 
@@ -63,11 +65,23 @@ def limit_pct(ts_codes: pd.Series, dates: pd.Series, is_st: pd.Series) -> pd.Ser
     return pct
 
 
-def st_mask(df: pd.DataFrame, lib) -> pd.Series:
-    """df(列 ts_code、trade_date)每行当天是否 ST(namechange 区间)。没有 namechange 表时全 False。"""
+def load_names(lib, staging: str | None = None) -> tuple[pd.DataFrame, str]:
+    """历史名称区间表 → (表, 来源)。ArcticDB 里没有时读下载目录的原始文件(开发机没导入这张表)。"""
     from services import cn_reference as ref
 
     t = ref._table(ref.NAMECHANGE, lib)
+    if not t.empty:
+        return t, "arctic"
+    if staging:
+        t, _ = ref.load_staging_namechange(Path(staging))
+        if not t.empty:
+            return t, "staging"
+    return pd.DataFrame(), "none"
+
+
+def st_mask(df: pd.DataFrame, names: pd.DataFrame) -> pd.Series:
+    """df(列 ts_code、trade_date)每行当天是否 ST(namechange 区间)。names 为空时全 False。"""
+    t = names
     out = pd.Series(False, index=df.index)
     if t.empty:
         return out
@@ -91,7 +105,7 @@ def st_mask(df: pd.DataFrame, lib) -> pd.Series:
     return pd.Series(hit, index=df.index)
 
 
-def build_fields(raw: pd.DataFrame, adj: pd.Series, lib) -> pd.DataFrame:
+def build_fields(raw: pd.DataFrame, adj: pd.Series, names: pd.DataFrame) -> pd.DataFrame:
     """一批股票的日线(索引 trade_date, ts_code)→ qlib 字段长表(列 ts_code、trade_date、FIELDS)。"""
     df = raw.join(adj.rename("adj"), how="left").reset_index().sort_values(["ts_code", "trade_date"])
     df = df[df["close"].notna() & df["adj"].notna()].reset_index(drop=True)
@@ -106,14 +120,15 @@ def build_fields(raw: pd.DataFrame, adj: pd.Series, lib) -> pd.DataFrame:
     out["vwap"] = (df["amount"] / vol.where(vol > 0)) * f
     out["change"] = df["change_pct"] / 100.0
     out["factor"] = f
-    pct = limit_pct(df["ts_code"], df["trade_date"], st_mask(df, lib))
+    pct = limit_pct(df["ts_code"], df["trade_date"], st_mask(df, names))
     nth = g.cumcount()
     pc = df["pre_close"]
     up = (pc * (1 + pct)).round(2)
     dn = (pc * (1 - pct)).round(2)
     ok = pc.notna() & (pc > 0) & (nth >= 5)
-    out["limit_up"] = ((df["close"] >= up - 1e-6) & ok).astype("float32")
-    out["limit_down"] = ((df["close"] <= dn + 1e-6) & ok).astype("float32")
+    for col, px in (("", "close"), ("_open", "open")):
+        out[f"limit_up{col}"] = ((df[px] >= up - 1e-6) & ok).astype("float32")
+        out[f"limit_down{col}"] = ((df[px] <= dn + 1e-6) & ok).astype("float32")
     return out
 
 
@@ -130,9 +145,12 @@ def write_instrument(feat_dir: Path, part: pd.DataFrame, cal_pos: dict) -> tuple
     return dates.iloc[0].strftime("%Y-%m-%d"), dates.iloc[-1].strftime("%Y-%m-%d")
 
 
-def export(out: str, start=None, end=None, lib=None, chunk: int = 500) -> dict:
+def export(out: str, start=None, end=None, lib=None, chunk: int = 500, staging: str | None = None) -> dict:
     t0 = time.time()
     lib = lib or st.get_library(st.LIB_CN, create=False)
+    names, names_src = load_names(lib, staging)
+    if names_src == "none":
+        print("注意:没有历史名称表,ST 股按主板 10% 标涨跌停(应为 5%)", file=sys.stderr)
     outp = Path(out)
     tmp = outp.with_name(outp.name + ".tmp")
     if tmp.exists():
@@ -151,7 +169,7 @@ def export(out: str, start=None, end=None, lib=None, chunk: int = 500) -> dict:
         raw = st.read_panel(st.DAILY, start, end, codes=cs,
                             columns=["open", "high", "low", "close", "pre_close", "volume", "amount", "change_pct"], lib=lib)
         adj = st.read_panel(st.ADJ, start, end, codes=cs, columns=["adj_factor"], lib=lib)["adj_factor"]
-        fields = build_fields(raw, adj, lib)
+        fields = build_fields(raw, adj, names)
         rows += len(fields)
         flags["limit_up"] += int(fields["limit_up"].sum())
         flags["limit_down"] += int(fields["limit_down"].sum())
@@ -162,7 +180,7 @@ def export(out: str, start=None, end=None, lib=None, chunk: int = 500) -> dict:
     (tmp / "instruments" / "all.txt").write_text("\n".join(inst_lines) + "\n")
     meta = {"source": "ArcticDB cn_market daily + adj_factor + namechange", "fields": FIELDS,
             "calendar": [cal[0].strftime("%Y-%m-%d"), cal[-1].strftime("%Y-%m-%d")], "days": len(cal),
-            "instruments": len(inst_lines), "rows": rows, "limit_flags": flags,
+            "instruments": len(inst_lines), "rows": rows, "limit_flags": flags, "st_names_from": names_src,
             "exported_at": pd.Timestamp.now(tz="Asia/Shanghai").isoformat(timespec="seconds")}
     (tmp / "export_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
     if outp.exists():
@@ -197,13 +215,14 @@ def main(argv=None) -> int:
     ap.add_argument("--start", default=None)
     ap.add_argument("--end", default=None)
     ap.add_argument("--uri", default=None)
+    ap.add_argument("--staging", default=None, help="ArcticDB 没有 namechange 时从这个下载目录读(如 data/staging/tushare)")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     lib = st.get_library(st.LIB_CN, uri=a.uri, create=False)
     if a.check:
         print(json.dumps(check(a.out, lib=lib), ensure_ascii=False))
         return 0
-    print(json.dumps(export(a.out, a.start, a.end, lib=lib), ensure_ascii=False))
+    print(json.dumps(export(a.out, a.start, a.end, lib=lib, staging=a.staging), ensure_ascii=False))
     return 0
 
 
