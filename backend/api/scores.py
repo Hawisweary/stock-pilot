@@ -575,7 +575,7 @@ async def debate_scores():
 @router.get("/factors/list")
 def factor_list(kind: str | None = Query(None, pattern="^(base|score|neutral|expression|composite)$")):
     """因子库列表。kind:base 基础 / score 评分 / neutral 中性化 / expression 表达式 / composite 合成;不传为全部。"""
-    from services.db_util import connect_db
+    from db_util import connect_db
     from services.factor_ids import KIND_LABELS, list_factors
 
     conn = connect_db(ro=True)
