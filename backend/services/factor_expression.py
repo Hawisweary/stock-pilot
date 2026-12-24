@@ -60,10 +60,10 @@ def validate_expression(formula: str) -> dict:
     formula = formula.strip()
     if not formula:
         return {"valid": False, "error": "空公式"}
-    if formula.startswith("$") or any(fn + "(" in formula for fn in ALLOWED_FUNCS):
+    if "$" in formula or any(fn + "(" in formula for fn in ALLOWED_FUNCS):
         try:
             _parse_ts_formula(formula)
-            return {"valid": True, "kind": "timeseries", "formula": formula}
+            return _static_check(formula)
         except ExpressionError as e:
             return {"valid": False, "error": str(e)}
     try:
@@ -72,6 +72,19 @@ def validate_expression(formula: str) -> dict:
         return {"valid": True, "kind": "cross_section", "formula": formula.upper()}
     except Exception as e:
         return {"valid": False, "error": str(e)}
+
+
+def _static_check(formula: str) -> dict:
+    """算之前拦下用到未来、单位不通的公式(expr_check)。Rank 在这里是当天全市场排名,不改变时间和可比性,去掉外壳再查。"""
+    from services.expr_check import check, to_qlib
+
+    r = check(to_qlib(re.sub(r"\bRank\(", "(", formula)))
+    if not r.ok:
+        return {"valid": False, "error": ";".join(r.errors)}
+    warnings = list(r.warnings)
+    if "$adj_close" in formula and re.search(r"\$(close|open|high|low)\b", formula):
+        warnings.append("$adj_close 是复权价,$close / $open / $high / $low 是不复权价,混在一起算,除权前后会跳")
+    return {"valid": True, "kind": "timeseries", "formula": formula, "warnings": warnings, "lookback": r.lookback}
 
 
 def _tokenize(formula: str) -> List[str]:
@@ -327,6 +340,7 @@ def compute_expression(
         return {"factor_id": fid, "kind": "cross_section", "computed": count, "date": calc_date}
 
     root = _parse_ts_formula(formula)
+    max_days = max(max_days, v["lookback"] + 1)          # 以前固定读 60 天,更长的窗口会悄悄算成 60 天
     stocks = conn.execute("SELECT id FROM stocks WHERE is_active=1").fetchall()
     latest_vals: Dict[int, float] = {}
     latest_date = conn.execute("SELECT MAX(trade_date) FROM stock_daily_quotes").fetchone()[0]
@@ -364,6 +378,7 @@ def compute_expression(
         "kind": "timeseries",
         "computed": len(latest_vals),
         "date": dt,
+        "warnings": v["warnings"],
     }
 
 

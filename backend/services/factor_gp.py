@@ -28,15 +28,14 @@ import pandas as pd
 
 from config import DB_PATH
 
+# 每条都是比值,股票之间能比大小(12/24 改:以前有 4 条算出来是价格或价差,等于在给股价高低排名)
 _TEMPLATES = [
-    "Delta($adj_close, {n})",
-    "Mean($adj_close, {n})",
-    "Std($adj_close, {n}) / Mean($adj_close, {n})",
-    "Delta($volume, {n}) / Mean($volume, {n})",
-    "Mean($adj_close, {n}) - Mean($adj_close, {m})",
-    "Rank(Delta($adj_close, {n}))",
-    "($high - $low) / $adj_close",
-    "Mean($adj_close, 5) / Mean($adj_close, 20) - 1",
+    "Delta($adj_close, {n}) / Ref($adj_close, {n})",
+    "$adj_close / Mean($adj_close, {k}) - 1",
+    "Std($adj_close, {k}) / Mean($adj_close, {k})",
+    "Delta($volume, {n}) / Mean($volume, {k})",
+    "Mean($adj_close, {k}) / Mean($adj_close, {m}) - 1",
+    "($high - $low) / $close",
 ]
 
 _GP_NS = [1, 3, 5, 10, 20]
@@ -46,8 +45,9 @@ HISTORY_DAYS = 750  # 默认读最近 750 个交易日:后 30% 检验段约 225 
 def _random_formula(rng: random.Random) -> str:
     tpl = rng.choice(_TEMPLATES)
     n = rng.choice(_GP_NS)
-    m = rng.choice([x for x in _GP_NS if x != n])  # Mean(x, n) − Mean(x, n) 恒为 0,不抽
-    return tpl.format(n=n, m=m)
+    k = rng.choice(_GP_NS[1:])                             # 1 天的均值就是当天、1 天的波动恒为 0,不抽
+    m = rng.choice([x for x in _GP_NS[1:] if x != k])
+    return tpl.format(n=n, k=k, m=m)
 
 
 # ---------- 面板 ----------
