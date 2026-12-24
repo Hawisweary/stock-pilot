@@ -1,6 +1,7 @@
 """S3 增量计算 + 中性化 + 正交化"""
 from __future__ import annotations
 
+import math
 import sqlite3
 
 import pytest
@@ -120,33 +121,37 @@ def test_incremental_compute(s3_db):
 
 
 def test_neutralize_factor(s3_db):
+    """31 个行业都要去干净(以前按名字只留前 19 个);市值用当天的(以前用最新的);没有市值的不写。"""
     conn = sqlite3.connect(s3_db)
-    for sid in range(1, 9):
-        conn.execute(
-            "INSERT INTO factor_values VALUES (?, '2026-05-29', 'F009', ?, NULL)",
-            (sid, float(sid * 10)),
-        )
-        conn.execute(
-            "INSERT INTO valuation_snapshots VALUES (?, '2026-05-29', ?)",
-            (sid, float(sid * 1e9)),
-        )
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(stocks)")]
+    conn.execute("DELETE FROM factor_values")
+    ind = {}
+    for sid in range(1, 187):
+        ind[sid] = f"行业{sid % 31:02d}"
+        row = {"id": sid, "code": f"{600000 + sid}", "name": f"股{sid}", "industry_sw": ind[sid], "is_active": 1}
+        row = {k: v for k, v in row.items() if k in cols}
+        conn.execute(f"INSERT OR REPLACE INTO stocks ({','.join(row)}) VALUES ({','.join('?' * len(row))})", list(row.values()))
+        size = 1e9 * (1 + sid * 7 % 100)
+        conn.execute("INSERT INTO factor_values VALUES (?, '2026-05-29', 'F009', ?, NULL)",
+                     (sid, 50.0 * (sid % 31) + 20 * math.log(size) + sid % 5))
+        if sid != 7:
+            conn.executemany("INSERT INTO valuation_snapshots VALUES (?, ?, ?)",
+                             [(sid, "2026-05-29", size), (sid, "2026-06-30", 1e9 * (1 + sid * 13 % 97))])
     conn.commit()
     conn.close()
 
-    import importlib
     import services.factor_neutralize as fn
 
-    importlib.reload(fn)
     r = fn.neutralize_factor("F009", max_dates=1)
-    assert r["output_factor_id"] == "F009_N"
-    assert r["cells_written"] >= 8
-
+    assert r["output_factor_id"] == "F009_N" and r["cells_written"] == 185
     conn = sqlite3.connect(s3_db)
-    rows = conn.execute(
-        "SELECT value FROM factor_values WHERE factor_id='F009_N' AND date='2026-05-29'"
-    ).fetchall()
+    v = dict(conn.execute("SELECT stock_id, value FROM factor_values WHERE factor_id='F009_N' AND date='2026-05-29'"))
     conn.close()
-    assert len(rows) == 8
+    assert 7 not in v
+    for k in set(ind.values()):
+        x = [v[i] for i in v if ind[i] == k]
+        assert abs(sum(x) / len(x)) < 0.05
+    assert max(abs(x) for x in v.values()) < 5                                       # 行业和市值的部分都去掉了,只剩 sid % 5
 
 
 def _put(db, values: dict):

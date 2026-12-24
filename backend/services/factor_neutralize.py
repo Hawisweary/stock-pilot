@@ -2,139 +2,57 @@
 from __future__ import annotations
 
 import json
-import math
+import logging
 import sqlite3
-from collections import defaultdict
-from typing import Dict, List, Optional, Tuple
+from typing import Optional
+
+import numpy as np
+import pandas as pd
 
 from config import DB_PATH
+
+logger = logging.getLogger(__name__)
 
 NEUTRAL_SUFFIX = "_N"
 
 
-def _log_mcap(val: Optional[float]) -> float:
-    if val is None or val <= 0:
-        return 0.0
-    return math.log(val)
-
-
-def _load_cross_section(
-    conn: sqlite3.Connection,
-    factor_id: str,
-    calc_date: str,
-) -> Tuple[List[int], List[float], List[str], List[float]]:
-    """stock_ids, values, industries, log_mcaps"""
-    rows = conn.execute(
-        """SELECT fv.stock_id, fv.value, COALESCE(s.industry_sw, s.industry, '') AS ind,
+def _load_cross_section(conn: sqlite3.Connection, factor_id: str, calc_date: str) -> pd.DataFrame:
+    """当天截面:索引 stock_id,列 value / industry / log_mv。市值取当天及以前最近一次(以前取最新的,算历史日期时等于偷看未来)。"""
+    df = pd.read_sql_query(
+        """SELECT fv.stock_id, fv.value, s.code, COALESCE(s.industry_sw, s.industry) AS industry,
                   (SELECT vs.market_cap FROM valuation_snapshots vs
-                   WHERE vs.stock_id=s.id AND vs.market_cap IS NOT NULL
+                   WHERE vs.stock_id=s.id AND vs.market_cap > 0 AND substr(vs.as_of_date, 1, 10) <= ?
                    ORDER BY vs.as_of_date DESC LIMIT 1) AS mcap
-           FROM factor_values fv
-           JOIN stocks s ON fv.stock_id = s.id
+           FROM factor_values fv JOIN stocks s ON fv.stock_id = s.id
            WHERE fv.factor_id=? AND fv.date=? AND fv.value IS NOT NULL""",
-        (factor_id, calc_date),
-    ).fetchall()
-    sids, vals, inds, mcaps = [], [], [], []
-    for sid, val, ind, mcap in rows:
-        sids.append(int(sid))
-        vals.append(float(val))
-        inds.append(str(ind or "未知"))
-        mcaps.append(_log_mcap(mcap))
-    return sids, vals, inds, mcaps
+        conn, params=(calc_date, factor_id, calc_date), index_col="stock_id")
+    df["log_mv"] = np.log(df["mcap"].astype(float))
+    df["industry"] = df["industry"].replace("", None)
+    hist = _industry_then(calc_date)
+    if hist is not None:
+        df["industry"] = df["code"].map(hist).fillna(df["industry"])
+    return df.drop(columns=["mcap"])
 
 
-def _neutralize_ols(
-    y: List[float],
-    industries: List[str],
-    log_mcaps: List[float],
-) -> List[float]:
-    """简易 OLS：y ~ intercept + log_mcap + industry dummies，返回残差。"""
-    n = len(y)
-    if n < 8:
-        return y
+def _industry_then(day: str) -> Optional[pd.Series]:
+    """当时的申万一级行业(6 位代码 → 行业名)。ArcticDB 没有这张表时返回 None,用现在的行业。"""
+    try:
+        from services import arctic_store as st
+        from services.cn_reference import sw_industry_on
 
-    ind_set = sorted(set(industries))
-    if len(ind_set) > 20:
-        top = ind_set[:19]
-        industries = [ind if ind in top else "其他" for ind in industries]
-        ind_set = sorted(set(industries))
-
-    k = 2 + len(ind_set) - 1  # intercept + mcap + dummies (drop first)
-    X: List[List[float]] = []
-    for i in range(n):
-        row = [1.0, log_mcaps[i]]
-        for ind in ind_set[1:]:
-            row.append(1.0 if industries[i] == ind else 0.0)
-        X.append(row)
-
-    if len(X[0]) >= n:
-        return _neutralize_demean(y, industries, log_mcaps)
-
-    # Normal equations with ridge
-    p = len(X[0])
-    xtx = [[0.0] * p for _ in range(p)]
-    xty = [0.0] * p
-    for i in range(n):
-        for a in range(p):
-            xty[a] += X[i][a] * y[i]
-            for b in range(p):
-                xtx[a][b] += X[i][a] * X[i][b]
-    for j in range(p):
-        xtx[j][j] += 1e-6
-
-    beta = _solve_linear(xtx, xty)
-    if beta is None:
-        return _neutralize_demean(y, industries, log_mcaps)
-
-    residuals = []
-    for i in range(n):
-        pred = sum(X[i][j] * beta[j] for j in range(p))
-        residuals.append(y[i] - pred)
-    return residuals
+        d = sw_industry_on(day, lib=st.get_library(st.LIB_CN, create=False))
+        return None if d.empty else pd.Series(d["l1_name"].to_numpy(), index=[c[:6] for c in d.index]).groupby(level=0).last()
+    except Exception:  # noqa: BLE001 — 没有 ArcticDB(测试、开发机)时不影响中性化
+        logger.warning("读不到历史行业,中性化改用当前行业", exc_info=True)
+        return None
 
 
-def _neutralize_demean(
-    y: List[float],
-    industries: List[str],
-    log_mcaps: List[float],
-) -> List[float]:
-    """Fallback：行业内 demean + 市值一元回归。"""
-    ind_sum: Dict[str, float] = defaultdict(float)
-    ind_cnt: Dict[str, int] = defaultdict(int)
-    for val, ind in zip(y, industries):
-        ind_sum[ind] += val
-        ind_cnt[ind] += 1
-    ind_mean = {k: ind_sum[k] / ind_cnt[k] for k in ind_sum}
-    demeaned = [val - ind_mean.get(ind, 0) for val, ind in zip(y, industries)]
+def neutral_section(df: pd.DataFrame) -> pd.Series:
+    """去极值(中位数 ± 5 倍 MAD)→ 对 行业 + ln(市值) 回归取残差,口径同 research_clean。没有市值的为空。"""
+    from services.research_clean import UNKNOWN_IND, clip_mad, neutral_row
 
-    mx = sum(log_mcaps) / len(log_mcaps)
-    my = sum(demeaned) / len(demeaned)
-    num = sum((log_mcaps[i] - mx) * (demeaned[i] - my) for i in range(len(y)))
-    den = sum((log_mcaps[i] - mx) ** 2 for i in range(len(y))) or 1e-9
-    b = num / den
-    a = my - b * mx
-    return [demeaned[i] - (a + b * log_mcaps[i]) for i in range(len(y))]
-
-
-def _solve_linear(a: List[List[float]], b: List[float]) -> Optional[List[float]]:
-    """高斯消元解 Ax=b。"""
-    n = len(a)
-    aug = [row[:] + [b[i]] for i, row in enumerate(a)]
-    for col in range(n):
-        pivot = max(range(col, n), key=lambda r: abs(aug[r][col]))
-        if abs(aug[pivot][col]) < 1e-12:
-            return None
-        aug[col], aug[pivot] = aug[pivot], aug[col]
-        div = aug[col][col]
-        for j in range(col, n + 1):
-            aug[col][j] /= div
-        for row in range(n):
-            if row == col:
-                continue
-            factor = aug[row][col]
-            for j in range(col, n + 1):
-                aug[row][j] -= factor * aug[col][j]
-    return [aug[i][n] for i in range(n)]
+    y = clip_mad(df["value"].astype(float).to_frame().T).to_numpy()[0]
+    return pd.Series(neutral_row(y, df["industry"].fillna(UNKNOWN_IND).to_numpy(str), df["log_mv"].to_numpy(float)), index=df.index)
 
 
 def neutralize_factor(
@@ -166,12 +84,8 @@ def neutralize_factor(
     dates = sorted(dates)
     writes = 0
     for dt in dates:
-        sids, vals, inds, mcaps = _load_cross_section(conn, source_factor_id, dt)
-        if len(sids) < 8:
-            continue
-        residuals = _neutralize_ols(vals, inds, mcaps)
-        for sid, res in zip(sids, residuals):
-            _upsert_factor(conn, sid, dt, out_id, res)
+        for sid, res in neutral_section(_load_cross_section(conn, source_factor_id, dt)).dropna().items():
+            _upsert_factor(conn, int(sid), dt, out_id, float(res))
             writes += 1
 
     conn.commit()
