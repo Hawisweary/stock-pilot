@@ -8,7 +8,10 @@
   ar_gap         −(应收账款 + 应收票据同比 − 营收同比)(应收涨得比收入快是红旗)
   inv_gap        −(存货同比 − 营业成本同比)(存货涨得比成本快是红旗)
   rd_cap         −研发资本化率 = −开发支出同比增加 / (费用化研发 + 开发支出增加)(有研发的才算)
-  quality_eq     上面 5 个当天截面 z 分数的平均(至少 3 个有值)
+  quality_eq     上面 5 个清洗后(去极值 → z 分数)的平均(至少 3 个有值)
+  quality_eq_n   同上,每个指标再去掉行业(申万一级,当天的)和市值的影响
+
+股票池:统一股票池(services/research_clean.py,决策 7)。12/24 以前没有股票池,z 分数也没去极值。
 
 时点:每个信号日只用 known_date(公告日,更正取更正日)≤ 当天的版本;同一报告期取最新版本;每只股票取最新报告期,
 报告期超过 400 天没更新的不算。利润表、现金流量表是年初累计数,同比用上年同期,年化按报告期月数。
@@ -16,7 +19,7 @@
 
 用法:
   cd backend && python scripts/quality_factor_study.py [--start 2016-01-01] [--end …] [--step 20]
-                [--fin-uri lmdb://…](财报所在库,默认 config.ARCTIC_URI) [--report x.json]
+                [--fin-uri lmdb://…](财报所在库,默认 config.ARCTIC_URI) [--staging DIR] [--report x.json]
 """
 from __future__ import annotations
 
@@ -24,7 +27,6 @@ import argparse
 import json
 import sys
 import time
-from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -117,19 +119,33 @@ def metrics_on(snap: pd.DataFrame, day: pd.Timestamp) -> pd.DataFrame:
     return out.replace([np.inf, -np.inf], np.nan)
 
 
-def zscore_row(s: pd.Series) -> pd.Series:
-    sd = s.std()
-    return (s - s.mean()) / sd if sd and sd > 0 else s * np.nan
+def composite(panels: dict[str, pd.DataFrame], s, neutral: bool = False) -> pd.DataFrame:
+    """5 个指标各自清洗(股票池 → 去极值 → z 分数)后取平均,至少 3 个有值。"""
+    z = [s.clean(panels[m], neutral=neutral) for m in METRICS]
+    cnt = sum(x.notna().astype(int) for x in z)
+    return sum(x.fillna(0) for x in z) / cnt.where(cnt >= 3)
+
+
+def metric_panels(v: pd.DataFrame, s) -> dict[str, pd.DataFrame]:
+    rows = {m: {} for m in METRICS}
+    for d in s.dates:
+        day = pd.Timestamp(d)
+        m = metrics_on(pit_snapshot(v, day), day)
+        for k in METRICS:
+            rows[k][d] = m[k]
+    return {k: pd.DataFrame(rows[k]).T.reindex(index=s.dates, columns=s.close.columns) for k in METRICS}
 
 
 def main(argv=None) -> int:
-    from v5_dim_d15 import _wide, d15_report
+    from services.study_inputs import load
+    from v5_dim_d15 import d15_report
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--start", default="2016-01-01")
     ap.add_argument("--end", default=None)
     ap.add_argument("--step", type=int, default=20)
     ap.add_argument("--fin-uri", default=None, help="财报所在 ArcticDB(默认 config.ARCTIC_URI)")
+    ap.add_argument("--staging", default=None, help="库里没有历史名称 / 历史行业时(开发机)从这个 Tushare 下载目录读")
     ap.add_argument("--report", default=None)
     args = ap.parse_args(argv)
     t0 = time.time()
@@ -142,44 +158,20 @@ def main(argv=None) -> int:
     v = load_versions(fin_lib)
     print(f"财报版本 {len(v)} 行,{v['ts_code'].nunique()} 只({time.time() - t0:.0f}s)", flush=True)
 
-    lo = pd.Timestamp(args.start) - timedelta(days=420)
-    hi = pd.Timestamp(args.end) + timedelta(days=110) if args.end else None
-    close = _wide(st.read_daily(lo, hi, columns=["close"], adjust="qfq", lib=lib)["close"])
-    b = st.read_panel(st.BASIC, lo, hi, columns=["total_mv", "turnover_rate", "pe_ttm", "pb"], lib=lib)
-    basic = {c: _wide(b[c]).reindex(index=close.index, columns=close.columns) for c in b.columns}
-    del b
-    from db_util import connect_db
-    from services.industry_normalize import normalize_industry
-
-    conn = connect_db(ro=True)
-    srows = conn.execute("SELECT code, industry_sw, industry_sw2 FROM stocks").fetchall()
-    conn.close()
-    industry = pd.Series({c: (normalize_industry(i2) or i2) if i2 else (normalize_industry(i1) or i1 or "其他")
-                          for c, i1, i2 in srows if c})
-
-    tdates = list(close.index)
-    last_ok = tdates[-61] if len(tdates) > 61 else tdates[-1]
-    end = min(args.end or last_ok, last_ok)
-    dates = [d for d in tdates if args.start <= d <= end][::args.step]
+    s = load(args.start, args.end, step=args.step, basic=("total_mv", "turnover_rate", "pe_ttm", "pb"), staging=args.staging, lib=lib)
+    close, basic, industry, dates = s.close, s.basic, s.industry, s.dates
     print(f"信号日 {len(dates)} 个:{dates[0]} ~ {dates[-1]}(行情 {time.time() - t0:.0f}s)", flush=True)
 
-    rows = {m: {} for m in METRICS}
-    for d in dates:
-        day = pd.Timestamp(d)
-        m = metrics_on(pit_snapshot(v, day), day)
-        for k in METRICS:
-            rows[k][d] = m[k]
-    panels = {k: pd.DataFrame(rows[k]).T.reindex(index=dates).reindex(columns=close.columns) for k in METRICS}
-    z = [p.apply(zscore_row, axis=1) for p in panels.values()]
-    cnt = sum(x.notna().astype(int) for x in z)
-    panels["quality_eq"] = (sum(x.fillna(0) for x in z) / cnt.where(cnt >= 3))
+    raw = metric_panels(v, s)
+    panels = {k: x.where(s.pool.mask) for k, x in raw.items()}
+    panels["quality_eq"], panels["quality_eq_n"] = composite(raw, s), composite(raw, s, neutral=True)
     print(f"指标算完({time.time() - t0:.0f}s)", flush=True)
 
     base, extra = de.baseline_factors(close, basic, industry, dates)
     lag = int(getattr(config, "IC_ENTRY_LAG", 1) or 0)
     out: dict = {"params": {"start": dates[0], "end": dates[-1], "step": args.step, "signal_dates": len(dates),
                             "entry_lag": lag, "fin_uri": "custom" if args.fin_uri else "default",
-                            "industry_for_baseline": "当前分类"}, "results": {}}
+                            **s.meta}, "results": {}}
     for k, p in panels.items():
         r = d15_report(p, close, base, extra, args.step, lag, tiers=5)
         out["results"][k] = r

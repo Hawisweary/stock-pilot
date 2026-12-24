@@ -18,7 +18,6 @@ import json
 import sqlite3
 import sys
 import time
-from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -31,13 +30,6 @@ from services import d2_eval as de  # noqa: E402
 from services import v5_dim_history as vh  # noqa: E402
 
 HORIZONS = (5, 10, 20, 60)
-
-
-def _wide(s: pd.Series) -> pd.DataFrame:
-    w = s.unstack("ts_code")
-    w.columns = [str(c)[:6] for c in w.columns]
-    w.index = [pd.Timestamp(d).strftime("%Y-%m-%d") for d in w.index]
-    return w
 
 
 def build_dims(dims, dates, close, ohlcv, basic, industry, cycle, fin, roe, code_of, log=print) -> dict[str, pd.DataFrame]:
@@ -185,72 +177,36 @@ def main(argv=None) -> int:
     ap.add_argument("--step", type=int, default=20)
     ap.add_argument("--dims", default=",".join(vh.TIER_DIMS))
     ap.add_argument("--check-date", default=None)
-    ap.add_argument("--industry", default="auto", choices=("auto", "current", "pit"),
-                    help="行业归属:pit = 按 ArcticDB sw_member 当天的申万二级(没记录的股票用当前分类);auto = 有表就用 pit")
+    ap.add_argument("--staging", default=None, help="库里没有历史名称 / 历史行业时(开发机)从这个 Tushare 下载目录读")
     ap.add_argument("--report", default=None)
     args = ap.parse_args(argv)
     dims = [d for d in args.dims.split(",") if d in vh.TIER_DIMS]
 
-    from services import arctic_store as st
-    from services.industry_normalize import normalize_industry
-    from services.valuation_engine import _is_cycle_industry
+    from services.study_inputs import load
 
     conn = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True, timeout=30)
-    srows = conn.execute("SELECT id, code, industry_sw, industry_sw2 FROM stocks").fetchall()
-    code_of = {sid: code for sid, code, *_ in srows if code}
-    industry = pd.Series({c: (normalize_industry(i2) or i2) if i2 else (normalize_industry(i1) or i1 or "其他")
-                          for _, c, i1, i2 in srows if c})
-    cycle = pd.Series({c: _is_cycle_industry(i2, i1) for _, c, i1, i2 in srows if c})
+    code_of = {sid: code for sid, code in conn.execute("SELECT id, code FROM stocks") if code}
     fin = vh.load_financials(conn) if {"fundamental", "quality"} & set(dims) else {}
     roe = vh.load_roe(conn) if "fundamental" in dims else {}
 
-    lib = st.get_library(st.LIB_CN, create=False)
-    lo = pd.Timestamp(args.start) - timedelta(days=420)
-    hi = pd.Timestamp(args.end) + timedelta(days=110) if args.end else None
-    cols = ["open", "high", "low", "close", "volume"] if "technical" in dims else ["close"]
-    px = st.read_daily(lo, hi, columns=cols, adjust="qfq", lib=lib)
-    close = _wide(px["close"])
+    ohlc = ("open", "high", "low", "close", "volume")
+    s = load(args.start, args.end, step=args.step, px=ohlc if "technical" in dims else ("close",),
+             basic=("total_mv", "turnover_rate", "pe_ttm", "pb"), staging=args.staging, keep_long="technical" in dims)
+    close, basic, industry, cycle, dates = s.close, s.basic, s.industry, s.cycle, s.dates
     ohlcv = {}
-    if "technical" in dims:
-        for code, g in px.groupby(level="ts_code"):
+    if s.long is not None:
+        for code, g in s.long.groupby(level="ts_code"):
             g = g.droplevel("ts_code")
             g.index = [pd.Timestamp(d).strftime("%Y-%m-%d") for d in g.index]
-            ohlcv[str(code)[:6]] = g[["open", "high", "low", "close", "volume"]]
-    del px
-    b = st.read_panel(st.BASIC, lo, hi, columns=["total_mv", "turnover_rate", "pe_ttm", "pb"], lib=lib)
-    basic = {c: _wide(b[c]).reindex(index=close.index, columns=close.columns) for c in b.columns}
-    del b
+            ohlcv[str(code)[:6]] = g[list(ohlc)]
+        s.long = None
     tdates = list(close.index)
-    industry_mode = "current"
-    if args.industry != "current":
-        from services import cn_reference as ref
-
-        if lib.has_symbol(ref.SW_MEMBER):
-            current = industry
-            cache: dict = {}
-
-            def industry(d, _cur=current):  # noqa: F811
-                if d not in cache:
-                    m = ref.sw_industry_on(d, lib=lib)
-                    pit = pd.Series({str(t)[:6]: (normalize_industry(n) or n) for t, n in m["l2_name"].items() if n})
-                    cache.clear()
-                    cache[d] = pit.combine_first(_cur)
-                return cache[d]
-
-            industry_mode = "pit"
-        elif args.industry == "pit":
-            print("ArcticDB 没有 sw_member,不能按历史行业算")
-            return 1
-    print(f"行业归属:{'当天申万二级(sw_member)' if industry_mode == 'pit' else '当前分类(已知偏差)'}")
-    last_ok = tdates[-61] if len(tdates) > 61 else tdates[-1]  # 留出 60 日前瞻
-    end = min(args.end or last_ok, last_ok)
-    window = [d for d in tdates if args.start <= d <= end]
-    dates = window[::args.step]
+    print(f"股票池中位 {s.meta['pool_median']} 只;行业按当天的申万二级")
     print(f"信号日 {len(dates)} 个:{dates[0]} ~ {dates[-1]},维度 {dims}")
 
     out: dict = {"params": {"start": dates[0], "end": dates[-1], "step": args.step, "signal_dates": len(dates),
                             "entry_lag": int(getattr(config, "IC_ENTRY_LAG", 1) or 0), "dims": dims,
-                            "industry_mode": industry_mode}}
+                            **s.meta}}
     if args.check_date:
         cd = max(d for d in tdates if d <= args.check_date)
         one = build_dims(dims, [cd], close, ohlcv, basic, industry, cycle, fin, roe, code_of, log=lambda *_: None)
@@ -259,6 +215,7 @@ def main(argv=None) -> int:
     conn.close()
 
     panels = build_dims(dims, dates, close, ohlcv, basic, industry, cycle, fin, roe, code_of)
+    panels = {k: v.where(s.pool.mask) for k, v in panels.items()}      # 先在全市场上分档(和线上一致),再只看股票池里的
     base, extra = de.baseline_factors(close, basic, industry, dates)
     lag = out["params"]["entry_lag"]
     out["results"] = {}

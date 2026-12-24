@@ -15,6 +15,7 @@ B. 10 年(2016 起,每 20 个交易日):按当时数据重建的估值维度(D15
    加 / 不加上面两个排除条件 —— 看排除条件在长样本里对"选最高档"有没有用
 排除条件口径同 scripts/momentum_d15.py:低波动 = 24 日日收益标准差,量能平稳 = |当天量 / 25 日均量 − 1|;
 最差一档 = 当天截面五分位最差的 20%。不写库。
+A 部分评的是线上真实记录,保持线上的选股范围;B 部分用统一股票池(services/research_clean.py)和当天的行业。
 """
 from __future__ import annotations
 
@@ -111,27 +112,13 @@ def part_a(a, lib, st) -> dict:
 
 
 def part_b(a, lib, st) -> dict:
-    from scripts.v5_dim_d15 import _wide, build_dims
-    from services.industry_normalize import normalize_industry
-    from services.valuation_engine import _is_cycle_industry
+    from scripts.v5_dim_d15 import build_dims
+    from services.study_inputs import load
 
-    conn = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True, timeout=30)
-    srows = conn.execute("SELECT id, code, industry_sw, industry_sw2 FROM stocks").fetchall()
-    conn.close()
-    industry = pd.Series({c: (normalize_industry(i2) or i2) if i2 else (normalize_industry(i1) or i1 or "其他")
-                          for _, c, i1, i2 in srows if c})
-    cycle = pd.Series({c: _is_cycle_industry(i2, i1) for _, c, i1, i2 in srows if c})
-    lo = pd.Timestamp(a.b_start) - timedelta(days=420)
-    px = st.read_daily(lo, None, columns=["close", "volume"], adjust="qfq", lib=lib)
-    close, vol = _wide(px["close"]), _wide(px["volume"])
-    del px
-    b = st.read_panel(st.BASIC, lo, None, columns=["total_mv", "turnover_rate", "pe_ttm", "pb"], lib=lib)
-    basic = {c: _wide(b[c]).reindex(index=close.index, columns=close.columns) for c in b.columns}
-    del b
-    tdates = list(close.index)
-    dates = [d for d in tdates if a.b_start <= d <= tdates[-61]][::20]
-    panels = build_dims(["valuation"], dates, close, {}, basic, industry, cycle, {}, {}, {}, log=lambda *_: None)
-    val = panels["valuation"]
+    s = load(a.b_start, a.b_end, px=("close", "volume"), basic=("total_mv", "turnover_rate", "pe_ttm", "pb"), staging=a.staging, lib=lib)
+    close, vol, dates = s.close, s.px["volume"], s.dates
+    panels = build_dims(["valuation"], dates, close, {}, s.basic, s.industry, s.cycle, {}, {}, {}, log=lambda *_: None)
+    val = panels["valuation"].where(s.pool.mask)
     m = worst_masks(close, vol)
     lv, vs = (m[k].reindex(index=val.index, columns=val.columns, fill_value=False).astype(bool) for k in m)
     lag = int(getattr(config, "IC_ENTRY_LAG", 1) or 0)
@@ -151,12 +138,12 @@ def part_b(a, lib, st) -> dict:
                 continue
             ex.append(float(f[top].mean() - f[ok].mean()))
             sizes.append(int(top.sum()))
-        s = pd.Series(ex)
-        out[name] = {"periods": len(ex), "excess_20d_mean_pct": round(float(s.mean()) * 100, 3) if len(s) else None,
-                     "nw_t": round(de.nw_t(s.values, 0), 2) if len(s) else None,
-                     "win_rate": round(float((s > 0).mean()), 2) if len(s) else None,
+        e = pd.Series(ex)
+        out[name] = {"periods": len(ex), "excess_20d_mean_pct": round(float(e.mean()) * 100, 3) if len(e) else None,
+                     "nw_t": round(de.nw_t(e.values, 0), 2) if len(e) else None,
+                     "win_rate": round(float((e > 0).mean()), 2) if len(e) else None,
                      "top_size_median": int(np.median(sizes)) if sizes else None}
-    return {"start": dates[0], "end": dates[-1], "signal_dates": len(dates), "results": out}
+    return {"start": dates[0], "end": dates[-1], "signal_dates": len(dates), **s.meta, "results": out}
 
 
 def main(argv=None) -> int:
@@ -167,6 +154,8 @@ def main(argv=None) -> int:
     ap.add_argument("--top-n", type=int, default=20)
     ap.add_argument("--cost-bps", type=float, default=30.0)
     ap.add_argument("--b-start", default="2016-01-01")
+    ap.add_argument("--b-end", default=None)
+    ap.add_argument("--staging", default=None, help="库里没有历史名称 / 历史行业时(开发机)从这个 Tushare 下载目录读")
     ap.add_argument("--report", default=None)
     a = ap.parse_args(argv)
     from services import arctic_store as st

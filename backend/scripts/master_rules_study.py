@@ -12,12 +12,12 @@
              (PE ≤ 15 且 PB ≤ 1.5)或 PE × PB ≤ 22.5
              (原版 10 年数据、20 年分红;按 A 股和 2015 年起的财报长度缩成 6 年窗口;用归母净利不用 EPS,避开股本变动)
   林奇 PEG   PE_TTM / (近 3 年归母净利年化增速 × 100),只看增速 10%–50%、资产负债率 < 60%、PE > 0;越低越好
-股票池:排除银行 / 保险 / 证券、当天是 ST 的(namechange 历史)、总市值最小 20%。不限历史成分(全 A)。
+股票池:统一股票池(services/research_clean.py,决策 7)再去掉银行 / 保险 / 证券。12/24 以前是去 ST、去市值最小 20%。
 组合:信号日收盘定仓,下一交易日收盘成交;等权;单边成本 0.13%(佣金 + 滑点),卖出另加印花税(2023-08-28 前 0.1%,之后 0.05%)。
 
 用法:
   cd backend && python scripts/master_rules_study.py [--start 2016-01-01] [--end …] [--fin-uri lmdb://…]
-                [--namechange-dir ../data/staging/tushare/namechange] [--report x.json]
+                [--staging ../data/staging/tushare] [--report x.json]
 """
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ import argparse
 import json
 import sys
 import time
-from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -138,22 +137,6 @@ def lynch_peg(f: pd.DataFrame, pe: pd.Series) -> pd.Series:
     return (-peg).where(ok)
 
 
-def st_codes_on(nc: pd.DataFrame, day: pd.Timestamp) -> set:
-    m = (nc["start"] <= day) & ((nc["end"].isna()) | (nc["end"] >= day)) & nc["is_st"]
-    return set(nc.loc[m, "code"])
-
-
-def load_namechange(d: str) -> pd.DataFrame:
-    files = sorted(Path(d).glob("*.parquet"))
-    if not files:
-        return pd.DataFrame(columns=["code", "start", "end", "is_st"])
-    x = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True).drop_duplicates()
-    return pd.DataFrame({"code": x["ts_code"].astype(str).str[:6],
-                         "start": pd.to_datetime(x["start_date"], errors="coerce"),
-                         "end": pd.to_datetime(x["end_date"], errors="coerce"),
-                         "is_st": x["name"].astype(str).str.upper().str.contains("ST")})
-
-
 def simulate(scores: pd.DataFrame, close: pd.DataFrame, n: int, every: int, ret: pd.DataFrame | None = None) -> pd.Series:
     """scores:信号日 × 代码(越大越好,NaN = 不可选)。每 every / STEP 个信号日调仓,取前 n 等权。返回扣成本日收益。"""
     k = max(1, every // STEP)
@@ -204,48 +187,30 @@ def perf(r: pd.Series) -> dict:
 
 
 def main(argv=None) -> int:
-    from db_util import connect_db
     from quality_factor_study import load_versions, pit_snapshot
     from services import v5_dim_history as vh
-    from services.industry_normalize import normalize_industry
-    from services.valuation_engine import _is_cycle_industry
-    from v5_dim_d15 import _wide, d15_report
+    from services.study_inputs import load
+    from v5_dim_d15 import d15_report
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--start", default="2016-01-01")
     ap.add_argument("--end", default=None)
     ap.add_argument("--fin-uri", default=None)
-    ap.add_argument("--namechange-dir", default=str(Path(__file__).resolve().parents[2] / "data/staging/tushare/namechange"))
+    ap.add_argument("--staging", default=None, help="库里没有历史名称 / 历史行业时(开发机)从这个 Tushare 下载目录读")
     ap.add_argument("--report", default=None)
     args = ap.parse_args(argv)
     t0 = time.time()
 
-    lib = st.get_library(st.LIB_CN, create=False)
-    fin_lib = st.get_library(st.LIB_CN, uri=args.fin_uri, create=False) if args.fin_uri else lib
+    fin_lib = st.get_library(st.LIB_CN, uri=args.fin_uri, create=False)
     if not fin_lib.has_symbol(cf.symbol_for("income")):
         print("没有 fin_income;用 --fin-uri 指到有财报的库")
         return 1
     v = load_versions(fin_lib, FIELDS)
-    nc = load_namechange(args.namechange_dir)
-    print(f"财报版本 {len(v)} 行;namechange {len(nc)} 行({time.time() - t0:.0f}s)", flush=True)
+    print(f"财报版本 {len(v)} 行({time.time() - t0:.0f}s)", flush=True)
 
-    lo = pd.Timestamp(args.start) - timedelta(days=800)
-    hi = pd.Timestamp(args.end) + timedelta(days=200) if args.end else None
-    close = _wide(st.read_daily(lo, hi, columns=["close"], adjust="qfq", lib=lib)["close"])
-    b = st.read_panel(st.BASIC, lo, hi, columns=["total_mv", "turnover_rate", "pe_ttm", "pb", "dv_ttm"], lib=lib)
-    basic = {c: _wide(b[c]).reindex(index=close.index, columns=close.columns) for c in b.columns}
-    del b
-    conn = connect_db(ro=True)
-    srows = conn.execute("SELECT code, industry_sw, industry_sw2 FROM stocks").fetchall()
-    conn.close()
-    industry = pd.Series({c: (normalize_industry(i2) or i2) if i2 else (normalize_industry(i1) or i1 or "其他")
-                          for c, i1, i2 in srows if c})
-    cycle = pd.Series({c: _is_cycle_industry(i2, i1) for c, i1, i2 in srows if c})
-
-    tdates = list(close.index)
-    last_ok = tdates[-61] if len(tdates) > 61 else tdates[-1]
-    end = min(args.end or last_ok, last_ok)
-    dates = [d for d in tdates if args.start <= d <= end][::STEP]
+    s = load(args.start, args.end, step=STEP, basic=("total_mv", "turnover_rate", "pe_ttm", "pb", "dv_ttm"), lead_days=800,
+             tail_days=200, staging=args.staging)
+    close, basic, dates, tdates = s.close, s.basic, s.dates, list(s.close.index)
     print(f"信号日 {len(dates)} 个:{dates[0]} ~ {dates[-1]}(行情 {time.time() - t0:.0f}s)", flush=True)
 
     panels = {k: {} for k in ("magic", "graham", "peg", "valuation_v5", "universe")}
@@ -256,10 +221,7 @@ def main(argv=None) -> int:
         mv = basic["total_mv"].loc[d]
         f = fundamentals_on(pit_snapshot(v, day), day)
         f = f[~f["comp_type"].isin(FINANCIAL_COMP)]
-        sts = st_codes_on(nc, day)
-        live = mv.dropna()
-        live = live[live >= live.quantile(0.20)]
-        uni = [c for c in f.index if c in live.index and c not in sts]
+        uni = f.index.intersection(s.pool.mask.columns[s.pool.mask.loc[d]])
         f = f.loc[uni]
         pe, pb = basic["pe_ttm"].loc[d], basic["pb"].loc[d]
         panels["magic"][d] = magic_formula(f, mv * 1e4)["score"]
@@ -268,18 +230,17 @@ def main(argv=None) -> int:
         panels["graham"][d] = g["count"]
         graham_parts.append(g.drop(columns="count").mean().rename(d))
         panels["peg"][d] = lynch_peg(f, pe)
-        val = vh.valuation_day(pe, pb, industry, cycle)
+        val = vh.valuation_day(pe, pb, s.industry(d), s.cycle)
         panels["valuation_v5"][d] = val.reindex(uni)
         panels["universe"][d] = pd.Series(1.0, index=uni)
     panels = {k: pd.DataFrame(p).T.reindex(index=dates, columns=close.columns) for k, p in panels.items()}
     print(f"信号算完({time.time() - t0:.0f}s)", flush=True)
 
-    base, extra = de.baseline_factors(close, basic, industry, dates)
+    base, extra = de.baseline_factors(close, basic, s.industry, dates)
     lag = int(getattr(config, "IC_ENTRY_LAG", 1) or 0)
     out: dict = {"params": {"start": dates[0], "end": dates[-1], "step": STEP, "signal_dates": len(dates),
                             "n_list": N_LIST, "freq_list": FREQ_LIST, "buy_cost": BUY_COST, "sell_cost": SELL_COST,
-                            "universe": "全 A 去金融、去 ST、去市值最小 20%(不限历史成分)",
-                            "industry_for_baseline": "当前分类"},
+                            "universe": "统一股票池去金融(不限历史成分)", **s.meta},
                  "graham_pass_rate": pd.DataFrame(graham_parts).mean().round(3).to_dict(),
                  "graham_full_pass_median": int(np.median([(panels["graham"].loc[d] >= 7).sum() for d in dates])),
                  "d15": {}, "portfolios": {}, "overfit": {}}
