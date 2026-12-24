@@ -90,7 +90,7 @@ def regress(r: np.ndarray, ind: np.ndarray, n_ind: int, S: np.ndarray, cap: np.n
 # ── 估计 ──
 
 def estimate(start: str = START, end: Optional[str] = None, lib=None, staging: Optional[str] = None) -> dict:
-    """→ {factors: 日期 × (大盘、行业、风格), stocks: 长表, latest: 最新一天收盘的暴露, r2: 日期 → R², industries, source}。"""
+    """→ {factors: 日期 × (大盘、行业、风格), stocks: 长表, latest: 最新一天收盘的暴露, r2: 日期 → R², industries, source, pool: 股票池}。"""
     lib = lib or st.get_library(st.LIB_CN, create=False)
     begin = (pd.Timestamp(start) - pd.Timedelta(days=15)).strftime("%Y-%m-%d")      # 第一天要用前一天的暴露
     ctx = rc.load_context(begin, end, lib=lib, staging=staging)
@@ -139,7 +139,7 @@ def estimate(start: str = START, end: Optional[str] = None, lib=None, staging: O
     latest = pd.DataFrame({"code": cols[ok].str[:6], "industry": np.array(names)[ind[-1][ok]], "cap": cap[-1][ok],
                            **{k: v[ok] for k, v in zip(keys, exposure_on(-1).T)}}).set_index("code")
     return {"factors": pd.DataFrame(rows, index=idx, columns=[MKT, *names, *keys]), "stocks": pd.concat(stocks, ignore_index=True),
-            "r2": pd.Series(r2), "latest": latest, "industries": names, "source": source}
+            "r2": pd.Series(r2), "latest": latest, "industries": names, "source": source, "pool": pool}
 
 
 # ── 风险 ──
