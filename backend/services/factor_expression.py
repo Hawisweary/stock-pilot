@@ -311,6 +311,12 @@ def compute_expression(
         return {"error": v.get("error", "invalid")}
 
     conn = init_factor_store()
+    if factor_id:                                            # 定义发布后不改:同一编号换公式,历史值就对不上了
+        ensure_expression_tables(conn)
+        r = conn.execute("SELECT formula FROM factor_expressions WHERE factor_id=?", (factor_id,)).fetchone()
+        if r and r[0] != v["formula"]:
+            conn.close()
+            return {"error": f"{factor_id} 已经是「{r[0]}」,不能换公式;请另起一个因子"}
     if v.get("kind") == "cross_section":
         from services.custom_factor import init_custom_factor_tables
 

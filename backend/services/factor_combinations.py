@@ -140,6 +140,7 @@ def materialize_combination(
         wf = walk_forward_weights(ic_by, set(_all_dates) | set(fwd.index), method, FWD)
     from services.factor_ids import is_builtin_id
 
+    snap = None
     out_id = combo.get("output_factor_id")
     if not out_id or is_builtin_id(out_id):  # 旧分配法落在内置段(撞号)的换一个 F900+ 编号
         out_id = _allocate_factor_id(conn)
@@ -153,6 +154,9 @@ def materialize_combination(
         )
     else:
         # 重新计算:先清掉旧值(逐日定权时前面历史不够的日子不写值,不清的话旧的有前视的值会留在那里)
+        from services.factor_snapshot import take
+
+        snap = take(conn, [out_id], f"重新合成 combo#{combination_id}")
         conn.execute("DELETE FROM factor_values WHERE factor_id=?", (out_id,))
 
     ph = ",".join("?" * len(factor_ids))
@@ -227,12 +231,17 @@ def materialize_combination(
         "UPDATE factor_combinations SET weights_json=?, formula_json=?, updated_at=datetime('now') WHERE id=?",
         (json.dumps(wmap, ensure_ascii=False), json.dumps(formula, ensure_ascii=False), combination_id),
     )
+    from services.factor_snapshot import compare
+
     if own:
-        conn.commit()
+        conn.commit()                                        # 先放开写锁再对比
+    changes = compare(conn, snap)
+    if own:
         conn.close()
     return {
         "combination_id": combination_id,
         "output_factor_id": out_id,
+        "changes": changes,
         "materialized_cells": writes,
         "dates": len(dates) - skipped,
         "weights": wmap,

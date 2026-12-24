@@ -82,6 +82,12 @@ def neutralize_factor(
         ).fetchall()
     ]
     dates = sorted(dates)
+    snap = None
+    if len(dates) > 1:                                      # 只算最新一天是每日任务,不留底
+        from services.factor_snapshot import compare, take
+
+        conn.commit()                                       # 留底时不占写锁
+        snap = take(conn, [out_id], f"重新中性化 {source_factor_id}", since=dates[0])
     writes = 0
     for dt in dates:
         for sid, res in neutral_section(_load_cross_section(conn, source_factor_id, dt)).dropna().items():
@@ -89,9 +95,11 @@ def neutralize_factor(
             writes += 1
 
     conn.commit()
+    changes = compare(conn, snap) if snap else None
     conn.close()
     return {
         "source_factor_id": source_factor_id,
+        "changes": changes,
         "output_factor_id": out_id,
         "dates_processed": len(dates),
         "cells_written": writes,

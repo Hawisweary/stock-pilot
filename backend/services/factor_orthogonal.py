@@ -106,6 +106,12 @@ def orthogonalize_factors(factor_ids: List[str], name_prefix: str = "ortho", max
         formulas = [json.dumps({"source": f, "orthogonal_set": factor_ids, "method": method}, ensure_ascii=False)
                     for f in factor_ids]
         out_ids = _output_ids(conn, [f"{name_prefix}_{f}" for f in factor_ids], formulas)
+        snap = None
+        if len(days) > 1:
+            from services.factor_snapshot import compare, take
+
+            conn.commit()                                    # 留底时不占写锁
+            snap = take(conn, out_ids, f"重新正交化 {'+'.join(factor_ids)}", since=days[0][0])
         writes = 0
         for dt, stocks, ortho in days:
             for sid, row in zip(stocks, ortho):
@@ -113,6 +119,7 @@ def orthogonalize_factors(factor_ids: List[str], name_prefix: str = "ortho", max
                     _upsert_factor(conn, sid, dt, fid, float(v))
                     writes += 1
         conn.commit()
+        changes = compare(conn, snap) if snap else None
     finally:
         conn.close()
     v = np.mean(vifs, axis=0)
@@ -120,6 +127,7 @@ def orthogonalize_factors(factor_ids: List[str], name_prefix: str = "ortho", max
         "method": method,
         "input_factors": factor_ids,
         "output_factors": out_ids,
+        "changes": changes,
         "dates_processed": len(days),
         "dates_collinear": collinear,
         "cells_written": writes,

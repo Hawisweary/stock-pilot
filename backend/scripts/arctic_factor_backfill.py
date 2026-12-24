@@ -108,7 +108,10 @@ def write(panel: pd.DataFrame | None, lib, uri=None, snapshot_name=None, parts_d
     import pyarrow.dataset as ds
 
     meta = {**META, "written_at": datetime.now(CN).isoformat(timespec="seconds")}
+    from services.factor_snapshot import compare_symbol, take_symbol
+
     with st.writer_lock(FACTOR_TECH, uri=uri):
+        before = take_symbol(lib, FACTOR_TECH)               # 旧值先钉住,存不成就不写
         if panel is not None:
             lib.write(FACTOR_TECH, panel, metadata=meta, prune_previous_versions=True)
         else:
@@ -125,6 +128,11 @@ def write(panel: pd.DataFrame | None, lib, uri=None, snapshot_name=None, parts_d
                     lib.append(FACTOR_TECH, part, prune_previous_versions=True)
             st.defragment(FACTOR_TECH, lib)
             lib.write_metadata(FACTOR_TECH, meta, prune_previous_versions=True)  # 合并数据段的新版本不带元数据
+    if before:
+        r = compare_symbol(lib, FACTOR_TECH, before)
+        log(f"和重算前({before})对比:" + ("差得多的 " + json.dumps({c: r["factors"][c] for c in r["flagged"]}, ensure_ascii=False)
+                                    if r["flagged"] else "没有差得多的因子")
+            + f";退回:python scripts/factor_snapshot.py restore {before} --apply")
     if snapshot_name:
         if snapshot_name in lib.list_snapshots():
             log(f"快照 {snapshot_name} 已存在,不重打")
