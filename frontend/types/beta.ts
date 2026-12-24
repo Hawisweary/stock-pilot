@@ -43,7 +43,7 @@ export type BacktestParams = {
   apply_costs?: boolean;
   apply_t1?: boolean;
   combination_id?: number;
-  benchmark_mode?: "equal" | "csi300" | "index";
+  benchmark_mode?: "auto" | "csi300" | "csi500" | "csi1000" | "dividend" | "equal" | "index";
   universe?: "all" | "csi300" | "csi500" | "csi800" | "csi1000";
   sector_window?: number;
   initial_cash?: number;

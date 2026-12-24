@@ -4,7 +4,7 @@
   - VaR / ES:1 日和 10 日,95% / 99%;五种算法并列(历史、正态、t、Cornish-Fisher、蒙特卡洛块自助)。
   - 成分 VaR(欧拉分解,正态口径):每只持仓的风险贡献,加总等于组合正态 VaR;按行业汇总。
   - 压力测试:把当前持仓放回 A 股历史情景;情景期没有行情的股票用同行业等权代替并标注。
-  - 主动风险:相对沪深 300 的跟踪误差、信息比率、超额 NW t。
+  - 主动风险:相对组合基准(按策略风格,含分红)的跟踪误差、信息比率、超额 NW t。
   - VaR 回验:模拟盘每日快照的日收益 vs 滚动 120 日历史 VaR(95%),Kupiec 检验。
 
 所有数字是历史统计,不是预测。不依赖因子风险模型(D14 是之后的第二步)。
@@ -245,8 +245,11 @@ def compute_portfolio_risk(portfolio_id: int, lookback: int = LOOKBACK, with_str
                                 "industries": sorted(({**g, "weight_pct": round(g["weight_pct"], 2),
                                                        "risk_pct": round(g["risk_pct"], 2)} for g in ind.values()),
                                                      key=lambda x: -x["risk_pct"])}
-        # 主动风险(沪深 300)
-        out["active"] = _active_risk(pd.Series(rp, index=R.index))
+        # 主动风险(基准按组合的策略定)
+        from services.benchmarks import for_strategy
+
+        st = conn.execute("SELECT default_strategy FROM portfolios WHERE id=?", (portfolio_id,)).fetchone()
+        out["active"] = _active_risk(pd.Series(rp, index=R.index), for_strategy(st[0] if st else None))
         # 压力测试
         if with_stress:
             out["stress"] = _stress(hold, conn)
@@ -258,21 +261,20 @@ def compute_portfolio_risk(portfolio_id: int, lookback: int = LOOKBACK, with_str
         conn.close()
 
 
-def _active_risk(rp: pd.Series) -> dict:
-    try:
-        from services.market_index import fetch_index_kline
+def _active_risk(rp: pd.Series, key: str) -> dict:
+    from services.benchmarks import BENCHMARKS, series
 
-        k = fetch_index_kline("sh000300", days=len(rp) + 40, with_technical=False).get("kline") or []
-        b = pd.Series({pd.Timestamp(x["date"]): float(x["close"]) for x in k if x.get("close")}).sort_index().pct_change()
-    except Exception as e:  # noqa: BLE001
-        return {"error": f"沪深 300 行情取不到:{e}"}
+    name, s = BENCHMARKS[key]["name"], series(key)
+    if s is None:
+        return {"error": f"{name}行情取不到"}
+    b = s.set_axis(pd.to_datetime(s.index)).pct_change()
     d = pd.concat([rp, b], axis=1, keys=["p", "b"]).dropna()
     if len(d) < 60:
-        return {"error": "和沪深 300 对齐后不足 60 天"}
+        return {"error": f"和{name}对齐后不足 60 天"}
     ex = d["p"] - d["b"]
     te = ex.std(ddof=1) * math.sqrt(244)
     beta = float(np.cov(d["p"], d["b"])[0, 1] / d["b"].var(ddof=1))
-    return {"benchmark": "沪深 300", "days": len(d), "tracking_error_pct": round(float(te * 100), 2),
+    return {"benchmark": name, "days": len(d), "tracking_error_pct": round(float(te * 100), 2),
             "excess_ann_pct": round(float(ex.mean() * 244 * 100), 2),
             "information_ratio": round(float(ex.mean() * 244 / te), 2) if te > 0 else None,
             "excess_nw_t": nw_t(ex.values), "beta": round(beta, 2),

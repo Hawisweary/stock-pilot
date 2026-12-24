@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
 from config import BACKTEST_INCLUDE_DELISTED, DB_PATH
+from services.benchmarks import BENCHMARKS, backtest_benchmark, for_strategy
 from services.trading_costs import cost_model, limit_prices
 from services.trading_rules import (
     BACKTEST_COMMISSION,
@@ -132,8 +133,6 @@ def run_backtest(
     """主回测入口。strategy: composite|turtle|sector_rotation|momentum|..."""
     strategy = normalize_strategy_id(strategy)
     bench_mode = (benchmark_mode or "equal").lower()
-    if strategy == "index_enhance" and bench_mode == "equal":
-        bench_mode = "csi300"
     score_strategy = effective_v5_strategy(strategy)
     end_date = date.fromisoformat(str(end_date)[:10]) if end_date else date.today()
     buffer_days = max(days + lookback + 30, 120)
@@ -411,12 +410,14 @@ def run_backtest(
         return {c: v for c, v in avail.items() if c in m}
 
     benchmark, benchmark_curve = None, []
-    if universe != "all" and bench_mode == "index":  # 该指数本身的行情;取不到退回成分等权
-        _, idx_code, idx_name = UNIVERSES[universe]
-        benchmark, benchmark_curve = _compute_index_benchmark(idx_code, idx_name, dates)
-    elif bench_mode == "csi300":
-        benchmark, benchmark_curve = _compute_index_benchmark("sh000300", "沪深300", dates)
-    if not benchmark:
+    # auto:选了指数股票池就和该指数比,否则按策略风格(决策 10);index = 所选股票池的指数
+    bench_key = (universe if universe != "all" else for_strategy(strategy)) if bench_mode in ("auto", "index") else bench_mode
+    if bench_key in BENCHMARKS:
+        benchmark, benchmark_curve = backtest_benchmark(bench_key, dates)
+        bench_missing = None if benchmark else BENCHMARKS[bench_key]["name"]
+    else:
+        bench_missing = None
+    if not benchmark:                                            # 选了等权,或指数取不到
         bq = quotes
         if universe != "all":  # 期初那天的成分等权买入持有
             m0 = membership.members(dates[0])
@@ -772,6 +773,8 @@ def run_backtest(
     )
     if isinstance(result, dict) and "error" not in result:
         result["universe"] = universe
+        if bench_missing:
+            result["benchmark_note"] = f"{bench_missing}这段时间的行情取不到，改成和等权比"
         snap_start = (_snap_first_date(score_snap if (use_factor_scores or strategy == "dual_ma") else None)
                       or _snap_first_date(dividend_snap) or _snap_first_date(eligible_snap))
         execd = ex.summary(daily_values, top_n, initial_cash, result.get("final_value") or initial_cash)
@@ -794,6 +797,8 @@ def run_backtest(
     from services.beta_health import attach_meta
 
     result = attach_meta(result)
+    if isinstance(result, dict) and result.get("benchmark_note") and isinstance(result.get("meta"), dict):
+        result["meta"].setdefault("warnings", []).append(result["benchmark_note"])
     if isinstance(result, dict) and result.get("score_history_start") and isinstance(result.get("meta"), dict):
         tail = ("金叉股按代码顺序选,没有综合分排序" if strategy == "dual_ma" else "空仓或少持仓")
         result["meta"].setdefault("warnings", []).append(
@@ -1166,40 +1171,6 @@ def _compute_benchmark_curve(quotes: dict, dates: List[str]) -> List[dict]:
         val = sum(shares[c] * last[c] for c in shares)
         curve.append({"date": dt, "value": round(val, 2)})
     return curve
-
-
-def _compute_index_benchmark(
-    index_code: str, index_name: str, dates: List[str]
-) -> tuple[Optional[dict], List[dict]]:
-    """沪深300 等指数买入持有基准。"""
-    if len(dates) < 2:
-        return None, []
-    try:
-        from services.market_index import fetch_index_kline
-
-        data = fetch_index_kline(index_code, days=max(len(dates) + 30, 120))
-        kline = {str(b["date"]): float(b["close"]) for b in (data.get("kline") or []) if b.get("close")}
-    except Exception:
-        return None, []
-
-    aligned = [(d, kline[d]) for d in dates if d in kline and kline[d] > 0]
-    if len(aligned) < 2:
-        return None, []
-
-    start_price = aligned[0][1]
-    end_price = aligned[-1][1]
-    curve = [
-        {"date": d, "value": round(100_000 * px / start_price, 2)}
-        for d, px in aligned
-    ]
-    return (
-        {
-            "name": index_name,
-            "code": index_code,
-            "return_pct": round((end_price / start_price - 1) * 100, 2),
-        },
-        curve,
-    )
 
 
 def _compute_benchmark(quotes: dict, dates: List[str]) -> Optional[dict]:

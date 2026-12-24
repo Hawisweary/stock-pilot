@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from services.benchmarks import BENCHMARKS
 from services.v5_scorer import V5_LABELS
 from services.v5_score_query import STRATEGY_ALIASES, resolve_score_spec
 
@@ -22,6 +23,9 @@ class StrategyMeta:
     requires_combination_id: bool = False
     factor_id: str | None = None
     description: str = ""  # 一句话打分说明,模拟盘 / 回测页显示在策略选择框下面
+    # 业绩基准(决策 10,键见 services/benchmarks.py)。12/24 按开发机 2026-04~10 全部买入的市值定:
+    # 一半以上买在 1800 名以外 → 中证 1000;一半以上买在前 300 → 沪深 300;红利 / 低波动 → 中证红利;其余中证 500
+    benchmark: str = "csi500"
 
 
 def _v5_meta(dim: str, label: str | None = None) -> StrategyMeta:
@@ -33,6 +37,7 @@ def _v5_meta(dim: str, label: str | None = None) -> StrategyMeta:
         default_top_n=5 if dim == "composite" else 8,
         default_rebalance="weekly" if dim in ("composite", "fundamental", "quality") else "monthly",
         default_min_score=50.0,
+        benchmark="csi300" if dim == "valuation" else "csi500",
     )
 
 
@@ -50,6 +55,7 @@ STRATEGIES: dict[str, StrategyMeta] = {
     "mood": _v5_meta("mood", "情绪面"),
     "momentum": StrategyMeta(
         id="momentum",
+        benchmark="csi1000",
         label="动量因子",
         kind="momentum",
         portfolio_ready=True,
@@ -62,6 +68,7 @@ STRATEGIES: dict[str, StrategyMeta] = {
     # 2026-12-07 从「动量因子」公式里拆出来的量能平稳项:当天成交量越接近 25 日均量分越高
     "volume_stability": StrategyMeta(
         id="volume_stability",
+        benchmark="csi1000",
         label="量能平稳",
         kind="volume",
         portfolio_ready=True,
@@ -73,6 +80,7 @@ STRATEGIES: dict[str, StrategyMeta] = {
     # 2026-12-08 候选:研究里表现最好的低波动单因子。只开放回测(portfolio_ready=False),要不要上模拟盘等 D15 体检 + Harry 定
     "low_volatility": StrategyMeta(
         id="low_volatility",
+        benchmark="dividend",
         label="低波动(候选)",
         kind="lowvol",
         portfolio_ready=False,
@@ -93,6 +101,7 @@ STRATEGIES: dict[str, StrategyMeta] = {
     ),
     "reversal": StrategyMeta(
         id="reversal",
+        benchmark="csi1000",
         label="反转策略",
         kind="factor",
         portfolio_ready=True,
@@ -104,6 +113,7 @@ STRATEGIES: dict[str, StrategyMeta] = {
     ),
     "dividend_defensive": StrategyMeta(
         id="dividend_defensive",
+        benchmark="dividend",
         label="红利防御",
         kind="defensive",
         portfolio_ready=True,
@@ -123,6 +133,7 @@ STRATEGIES: dict[str, StrategyMeta] = {
     ),
     "index_enhance": StrategyMeta(
         id="index_enhance",
+        benchmark="csi300",
         label="指数增强",
         kind="v5",
         portfolio_ready=True,
@@ -141,6 +152,7 @@ STRATEGIES: dict[str, StrategyMeta] = {
     ),
     "sector_rotation": StrategyMeta(
         id="sector_rotation",
+        benchmark="csi1000",
         label="行业轮动",
         kind="sector",
         portfolio_ready=True,
@@ -283,6 +295,8 @@ def list_strategies(*, portfolio_only: bool = False) -> list[dict]:
                 "requires_combination_id": meta.requires_combination_id,
                 "factor_id": meta.factor_id,
                 "description": meta.description,
+                "benchmark": meta.benchmark,
+                "benchmark_name": BENCHMARKS[meta.benchmark]["name"],
             }
         )
     return out

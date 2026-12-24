@@ -176,6 +176,7 @@ def compare_with_backtest(
         "strategy": strategy_key,
         "pos_style": pos_style,
         "rebalance": rebalance,
+        "benchmark_mode": "auto",
     }
     if strategy_key == "factor_combination":
         return {"error": "对比回测暂不支持 factor_combination，请用单因子或 V5 策略"}

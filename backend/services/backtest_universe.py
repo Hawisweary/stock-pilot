@@ -5,7 +5,7 @@
 成分(ArcticDB `cn_market/index_weight`,Tushare 月度成分和权重,2015 年起;`scripts/arctic_import_ref.py` 导入)。
 
 - `universe='all'`(默认):和以前一样,全市场
-- 等权基准:改为期初那天的成分等权买入持有;`benchmark_mode='index'`:用该指数本身的行情
+- 等权基准:改为期初那天的成分等权买入持有;`benchmark_mode='index'`(或 'auto'):用该指数本身的行情(含分红)
 """
 from __future__ import annotations
 

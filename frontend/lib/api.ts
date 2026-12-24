@@ -1076,7 +1076,7 @@ export const api = {
       `/portfolio/portfolios/${id}/position-perf?code=${encodeURIComponent(code)}`),
 
   portfolioNavSeries: (id: number, days = 90) =>
-    request<{ dates: string[]; nav: number[]; benchmark: (number | null)[]; base_value: number | null }>(
+    request<{ dates: string[]; nav: number[]; benchmark: (number | null)[]; benchmark_name?: string; benchmark_curve?: { date: string; close: number }[]; base_value: number | null }>(
       `/portfolio/portfolios/${id}/nav-series?days=${days}`
     ),
 

@@ -87,8 +87,7 @@ function PortfolioInner() {
   const [scoreAlerts, setScoreAlerts] = useState<{ stock_id: number; code: string; name: string; shares: number; composite_v5: number | null; score_label?: string; veto_status: string; trigger: string }[]>([]);
   const [replacingCode, setReplacingCode] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [hs300, setHs300] = useState<{ date: string; close: number }[]>([]);
-  const [navSeries, setNavSeries] = useState<{ dates: string[]; nav: number[]; benchmark: (number | null)[]; base_value?: number | null } | null>(null);
+  const [navSeries, setNavSeries] = useState<{ dates: string[]; nav: number[]; benchmark: (number | null)[]; benchmark_name?: string; benchmark_curve?: { date: string; close: number }[]; base_value?: number | null } | null>(null);
   const [newName, setNewName] = useState("");
   const [createCash, setCreateCash] = useState(100000);
   const [settingsForm, setSettingsForm] = useState<Partial<PortfolioSettings>>({});
@@ -115,9 +114,6 @@ function PortfolioInner() {
     api.portfolioPricingContext().then(setPricingCtx).catch(() => {});
   };
   useEffect(() => { load(); }, []);
-  useEffect(() => {
-    fetch("/api/market/indices/kline?code=sh000300&period=daily&days=250").then((r) => r.json()).then((d) => setHs300(d.kline ?? [])).catch(() => {});
-  }, []);
 
   useEffect(() => {
     const s = sp.get("strategy");
@@ -421,13 +417,15 @@ function PortfolioInner() {
   const chart = useMemo(() => {
     if (!navSeries?.dates.length || !selected?.initial_cash) return null;
     const k = (navSeries.base_value ?? selected.initial_cash) / selected.initial_cash;
-    const close = new Map(hs300.map((x) => [x.date.slice(0, 10), x.close]));
+    const bench = navSeries.benchmark_curve ?? [];
+    const close = new Map(bench.map((x) => [x.date, x.close]));
     const pts = navSeries.dates.map((d, i) => ({ date: d, value: navSeries.nav[i] * k - 100 })).filter((x) => !close.size || close.has(x.date));
-    const lastBar = hs300.at(-1)?.date.slice(0, 10);
+    const lastBar = bench.at(-1)?.date;
     if (lastBar && pts.length && lastBar > pts[pts.length - 1].date) pts.push({ date: lastBar, value: (selected.total_value / selected.initial_cash - 1) * 100 });
     const b0 = pts.length ? close.get(pts[0].date) : undefined;
     return { a: pts, b: b0 ? pts.map((x) => ({ date: x.date, value: (close.get(x.date)! / b0 - 1) * 100 })) : [] };
-  }, [navSeries, hs300, selected]);
+  }, [navSeries, selected]);
+  const benchName = navSeries?.benchmark_name ?? "基准";
   const endA = chart?.a.at(-1)?.value, endB = chart?.b.at(-1)?.value;
   const gap = endA != null && endB != null ? endA - endB : null;
   const bothDown = endA != null && endB != null && endA < 0 && endB < 0;
@@ -528,10 +526,10 @@ function PortfolioInner() {
               )}
             </section>
           )}
-          <Panel title={gap == null ? "累计收益" : `比大盘${bothDown ? (gap >= 0 ? "少亏" : "多亏") : gap >= 0 ? "多赚" : "少赚"} ${Math.abs(gap).toFixed(1)} 个百分点`}
-            sub={gap == null ? undefined : "从建立那天算起。红色是跑赢沪深 300 的时候，绿色是跑输"}>
+          <Panel title={gap == null ? "累计收益" : `比${benchName}${bothDown ? (gap >= 0 ? "少亏" : "多亏") : gap >= 0 ? "多赚" : "少赚"} ${Math.abs(gap).toFixed(1)} 个百分点`}
+            sub={gap == null ? undefined : `从建立那天算起，和${benchName}（含分红，按策略风格选的）比。红色是跑赢的时候，绿色是跑输`}>
             {!navSeries ? <Skeleton className="h-[300px] w-full" />
-              : chart && chart.a.length > 1 ? <LineCompare a={chart.a} b={chart.b} aName="组合" bName="沪深 300" height={300} />
+              : chart && chart.a.length > 1 ? <LineCompare a={chart.a} b={chart.b} aName="组合" bName={benchName} height={300} />
               : <p className="py-16 text-center text-sm text-muted-foreground">净值记录还不够画图，每天收盘后记一笔</p>}
           </Panel>
 

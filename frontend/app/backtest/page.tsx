@@ -34,7 +34,7 @@ const HINT: Record<Tab, string> = {
   single: "全市场 250 天大约 20 秒", rolling: "大约 20 秒", scan: "每组参数约 1–3 秒", walkforward: "要先在训练段扫一遍参数，大约 20 秒", history: "",
 };
 type Any = Record<string, unknown>;
-type Strat = { v: string; l: string; d?: string; topN?: number; minScore?: number; rebalance?: string };
+type Strat = { v: string; l: string; d?: string; topN?: number; minScore?: number; rebalance?: string; bench?: string };
 /** 反转策略的最低分是"近 20 日至少跌了百分之几",不是 0–100 分 */
 const REVERSAL = "reversal";
 
@@ -77,14 +77,14 @@ function BacktestInner() {
   const [combos, setCombos] = useState<Any[]>([]);
   const [health, setHealth] = useState<BetaHealth | null>(null);
   const [strategies, setStrategies] = useState<Strat[]>([
-    ...FALLBACK_STRATEGIES.map((s) => ({ v: s.id, l: s.label, d: s.description, topN: s.default_top_n, minScore: s.default_min_score, rebalance: s.default_rebalance })),
+    ...FALLBACK_STRATEGIES.map((s) => ({ v: s.id, l: s.label, d: s.description, topN: s.default_top_n, minScore: s.default_min_score, rebalance: s.default_rebalance, bench: s.benchmark_name })),
     { v: "ml_pred", l: "ML 预测(实验)" },
   ]);
   const [params, setParams] = useState<BacktestParams>({
     days: 90, top_n: 5, lookback: 20, pos_style: "equal", strategy: sp.get("strategy") || "composite",
     min_score: sp.get("min_score") ? +sp.get("min_score")! : 50,
     rebalance: "weekly", apply_costs: true, apply_t1: true, engine: "python",
-    benchmark_mode: "equal", sector_window: 5,
+    benchmark_mode: "auto", sector_window: 5,
     combination_id: sp.get("combination_id") ? +sp.get("combination_id")! : undefined,
   });
   const set = (p: Partial<BacktestParams>) => setParams((old) => ({ ...old, ...p }));
@@ -98,10 +98,11 @@ function BacktestInner() {
     api.getBetaHealth().then(setHealth).catch(() => {});
     api.factorCombinationsList().then((d) => setCombos(d.combinations || [])).catch(() => {});
     api.strategyList(false).then((r) => {
-      if (r.strategies?.length) setStrategies([...r.strategies.map((s) => ({ v: s.id, l: s.label, d: s.description, topN: s.default_top_n, minScore: s.default_min_score, rebalance: s.default_rebalance })), { v: "ml_pred", l: "ML 预测(实验)" }]);
+      if (r.strategies?.length) setStrategies([...r.strategies.map((s) => ({ v: s.id, l: s.label, d: s.description, topN: s.default_top_n, minScore: s.default_min_score, rebalance: s.default_rebalance, bench: s.benchmark_name })), { v: "ml_pred", l: "ML 预测(实验)" }]);
     }).catch(() => {});
   }, []);
 
+  const styleBench = strategies.find((s) => s.v === params.strategy)?.bench;
   const labelOf = (id: string) => strategies.find((s) => s.v === id)?.l ?? (id || "—");
   const strat = strategies.find((s) => s.v === params.strategy);
   /** 换策略时带出它自己的默认值:各策略的最低分含义不同,沿用上一个的 50 分会一只都选不出来 */
@@ -189,7 +190,7 @@ function BacktestInner() {
                 <Field label="股票池" hint="指数成分按每个调仓日当时的名单算，不用现在的成分回测过去">
                   <select className={`${CTRL} text-foreground`} value={params.universe || "all"} onChange={(e) => {
                     const u = e.target.value as NonNullable<BacktestParams["universe"]>;
-                    set({ universe: u, benchmark_mode: u === "all" && params.benchmark_mode === "index" ? "equal" : params.benchmark_mode });
+                    set({ universe: u, benchmark_mode: u === "all" && params.benchmark_mode === "index" ? "auto" : params.benchmark_mode });
                   }}>
                     <option value="all">全市场</option><option value="csi300">沪深300</option><option value="csi500">中证500</option>
                     <option value="csi800">中证800</option><option value="csi1000">中证1000</option>
@@ -232,8 +233,8 @@ function BacktestInner() {
                 </Field>
                 <NumField label={scoreLabel} hint={scoreHint} value={params.min_score ?? ""} onChange={(v) => set({ min_score: v })} />
                 <Field label="基准">
-                  <select className={`${CTRL} text-foreground`} value={params.benchmark_mode || "equal"} onChange={(e) => set({ benchmark_mode: e.target.value as NonNullable<BacktestParams["benchmark_mode"]> })}>
-                    <option value="equal">{pool ? "成分等权" : "全市场等权"}</option><option value="csi300">沪深300</option>{pool && <option value="index">该指数</option>}
+                  <select className={`${CTRL} text-foreground`} value={params.benchmark_mode || "auto"} onChange={(e) => set({ benchmark_mode: e.target.value as NonNullable<BacktestParams["benchmark_mode"]> })}>
+                    <option value="auto">{pool ? "跟股票池一致" : `按策略风格${styleBench ? `（${styleBench}）` : ""}`}</option><option value="csi300">沪深300</option><option value="csi500">中证500</option><option value="csi1000">中证1000</option><option value="dividend">中证红利</option><option value="equal">{pool ? "成分等权" : "全市场等权"}</option>
                   </select>
                 </Field>
                 {LOOKBACK_STRATEGIES.has(params.strategy || "") && <NumField label="回看天数" value={params.lookback ?? ""} onChange={(v) => set({ lookback: v })} />}

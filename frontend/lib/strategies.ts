@@ -10,6 +10,7 @@ export type StrategyOption = {
   default_min_score?: number;
   default_rebalance?: string;
   description?: string;
+  benchmark_name?: string;
 };
 
 export const FALLBACK_STRATEGIES: StrategyOption[] = [

@@ -228,7 +228,7 @@ def portfolio_attribution(portfolio_id: int):
 
 @router.get("/portfolios/{portfolio_id}/risk")
 async def portfolio_risk(portfolio_id: int, stress: bool = True):
-    """D29.5 事前风险(只读):VaR / ES 五种算法、成分 VaR(按持仓 / 行业)、历史情景压力测试、相对沪深 300 主动风险。"""
+    """D29.5 事前风险(只读):VaR / ES 五种算法、成分 VaR(按持仓 / 行业)、历史情景压力测试、相对组合基准的主动风险。"""
     from fastapi.concurrency import run_in_threadpool
     from services.portfolio_risk import compute_portfolio_risk
 
@@ -248,8 +248,8 @@ def portfolio_position_perf(portfolio_id: int, code: str):
 
 @router.get("/portfolios/{portfolio_id}/nav-series")
 def portfolio_nav_series(portfolio_id: int, days: int = 90):
-    """B-2：组合历史净值曲线（归一化 100 起点）+ CSI300 基准对照。
-    Response: { dates[], nav[], benchmark[], base_value }
+    """B-2：组合历史净值曲线（归一化 100 起点）+ 基准对照。
+    Response: { dates[], nav[], benchmark[], benchmark_name, benchmark_curve[{date, close}], base_value }
     """
     import sqlite3
     from datetime import date, timedelta
@@ -273,30 +273,21 @@ def portfolio_nav_series(portfolio_id: int, days: int = 90):
         base_val = raw_vals[0]
         nav = [round(v / base_val * 100, 2) if base_val > 0 else 100.0 for v in raw_vals]
 
-        # CSI300 基准（sh000300，从 stock_daily_quotes 不存，试 market_index_daily）
-        benchmark: list[float] = []
-        try:
-            idx_rows = conn.execute(
-                """SELECT trade_date, close FROM market_index_daily
-                   WHERE index_code='sh000300' AND trade_date >= ?
-                   AND trade_date IN ({})
-                   ORDER BY trade_date""".format(",".join("?" * len(dates))),
-                [cutoff] + dates,
-            ).fetchall() if conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_index_daily'"
-            ).fetchone() else []
-            if idx_rows and len(idx_rows) >= 2:
-                bmap = {r["trade_date"]: float(r["close"]) for r in idx_rows}
-                b0 = bmap.get(dates[0])
-                if b0 and b0 > 0:
-                    benchmark = [round(bmap[d] / b0 * 100, 2) if d in bmap else None for d in dates]  # type: ignore
-        except Exception:
-            pass
+        # 基准:按组合的策略风格(决策 10),含分红;从第一天到最新都给,前端按交易日对齐
+        from services.benchmarks import BENCHMARKS, for_strategy, series
+
+        pf = conn.execute("SELECT default_strategy FROM portfolios WHERE id=?", (portfolio_id,)).fetchone()
+        key = for_strategy(pf["default_strategy"] if pf else None)
+        idx = series(key)
+        idx = idx[idx.index >= dates[0]] if idx is not None else {}
+        b0 = float(idx.iloc[0]) if len(idx) else None
 
         return {
             "dates": dates,
             "nav": nav,
-            "benchmark": benchmark,
+            "benchmark": [round(idx[d] / b0 * 100, 2) if d in idx else None for d in dates] if b0 else [],
+            "benchmark_name": BENCHMARKS[key]["name"],
+            "benchmark_curve": [{"date": d, "close": round(float(v), 2)} for d, v in idx.items()],
             "base_value": base_val,
         }
     finally:

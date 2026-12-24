@@ -16,7 +16,7 @@ type RiskResp = {
     positions: { code: string; name: string; industry: string; weight_pct: number; risk_pct: number | null }[];
     industries: { industry: string; weight_pct: number; risk_pct: number; n: number }[];
   };
-  active?: { error?: string; tracking_error_pct?: number; excess_ann_pct?: number; information_ratio?: number | null;
+  active?: { error?: string; benchmark?: string; tracking_error_pct?: number; excess_ann_pct?: number; information_ratio?: number | null;
     excess_nw_t?: number | null; beta?: number; note?: string };
   stress?: { scenario: string; portfolio_return_pct: number; proxied: string[]; missing: string[] }[];
   var_backtest?: { error?: string; n?: number; exceed?: number; expected?: number; p_value?: number; ok?: boolean; method?: string };
@@ -90,7 +90,7 @@ export function PortfolioRiskPanel({ pid }: { pid: number }) {
       )}
 
       <details className="mb-9 border-t border-border pt-3 text-[13px]">
-        <summary className="cursor-pointer select-none text-sm">计算明细：五种算法、和沪深 300 的偏离、算得准不准</summary>
+        <summary className="cursor-pointer select-none text-sm">计算明细：五种算法、和基准的偏离、算得准不准</summary>
         {data.var_es && (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[560px]">
@@ -113,7 +113,7 @@ export function PortfolioRiskPanel({ pid }: { pid: number }) {
         )}
         <div className="mt-2 space-y-1 text-muted-foreground">
           <p>五种算法差得越多，说明极端行情越难估。10 日的历史法只有约 240 个互相重叠的样本，参考为主。</p>
-          {act && <p>和沪深 300 比：跟踪误差 {act.tracking_error_pct}%，年化超额 {act.excess_ann_pct}%（t 值 {act.excess_nw_t ?? "—"}），信息比率 {act.information_ratio ?? "—"}。</p>}
+          {act && <p>和{act.benchmark}比：跟踪误差 {act.tracking_error_pct}%，年化超额 {act.excess_ann_pct}%（t 值 {act.excess_nw_t ?? "—"}），信息比率 {act.information_ratio ?? "—"}。</p>}
           {bt && <p>回头检验：{bt.error ?? `${bt.n} 天里实际超过 ${bt.exceed} 次，按理该有 ${bt.expected} 次，p = ${bt.p_value}，${bt.ok ? "算得准" : "算得不准，上面的数字要打折看"}`}。</p>}
           {data.notes?.map((x) => <p key={x}>{x}</p>)}
         </div>
