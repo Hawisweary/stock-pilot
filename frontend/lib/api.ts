@@ -963,7 +963,7 @@ export const api = {
     }),
 
   validateFactorExpression: (formula: string) =>
-    request<{ valid?: boolean; kind?: string; error?: string }>("/factors/expressions/validate", {
+    request<{ valid?: boolean; kind?: string; error?: string; warnings?: string[] }>("/factors/expressions/validate", {
       method: "POST",
       body: JSON.stringify({ formula }),
     }),

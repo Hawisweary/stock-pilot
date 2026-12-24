@@ -25,7 +25,7 @@ function Formula({ reload }: { reload: () => void }) {
   const toast = useToast();
   const [name, setName] = useState("");
   const [formula, setFormula] = useState("0.5*F002 + 0.3*F008 + 0.2*F009");
-  const [check, setCheck] = useState<{ valid?: boolean; error?: string } | null>(null);
+  const [check, setCheck] = useState<{ valid?: boolean; error?: string; warnings?: string[] } | null>(null);
   const [list, setList] = useState<{ factor_id: string; name: string; formula: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api.customFactorsList().then((d) => setList(d.factors || [])).catch(() => {}), []);
@@ -52,13 +52,14 @@ function Formula({ reload }: { reload: () => void }) {
             <button type="button" onClick={create} disabled={busy} className={btnMain}>{busy ? "在算" : "生成"}</button>
             <button type="button" onClick={() => api.validateFactorExpression(formula).then(setCheck).catch(() => setCheck({ valid: false, error: "检查不了，稍后再试" }))} className={btn}>先检查公式</button>
           </div>
-          {check && <p className={`text-sm ${check.valid ? "text-primary" : "text-destructive"}`}>{check.valid ? "公式没问题" : check.error}</p>}
+          {check && <p className={`text-sm ${check.valid ? "text-primary" : "text-destructive"}`}>{check.valid ? (check.warnings?.length ? "能算，但要注意：" : "公式没问题") : check.error}</p>}
+          {check?.valid && check.warnings?.map((w) => <p key={w} className="text-sm text-muted-foreground">{w}</p>)}
         </div>
       </Panel>
       <Panel title="两种写法">
         <dl className="space-y-3 text-sm">
           <div><dt>把现有因子按比例加起来</dt><dd className="num text-muted-foreground">F001*0.5 + F002*0.5</dd></div>
-          <div><dt>用价格和成交量从头算</dt><dd className="num text-muted-foreground">Mean($adj_close, 20)<br />Rank(Delta($adj_close, 1))</dd></div>
+          <div><dt>用价格和成交量从头算</dt><dd className="num text-muted-foreground">$adj_close / Mean($adj_close, 20) - 1<br />Rank(Delta($adj_close, 5) / Ref($adj_close, 5))</dd></div>
         </dl>
         {list.length > 0 && (
           <ul className="mt-5 text-sm">
