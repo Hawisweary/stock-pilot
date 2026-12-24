@@ -376,3 +376,15 @@ export type OverfitStats = {
   notes: string[];
   warn?: boolean;
 };
+
+export interface FactorCrowding {
+  pending?: boolean;
+  as_of?: string;
+  high?: number;
+  low?: number;
+  factors: {
+    id: string; name: string; desc: string; score: number | null; level: "拥挤" | "正常" | "冷清" | null; month_ago: number | null;
+    parts: Record<"val" | "turn" | "comove", { pct: number | null; ratio: number | null }>;
+    history: { date: string; score: number }[];
+  }[];
+}

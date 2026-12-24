@@ -595,6 +595,14 @@ def factors_health():
     return factor_health_all()
 
 
+@router.get("/factors/crowding")
+def factors_crowding():
+    """D13 因子拥挤度:只读每周算好的文件;还没算过返回 pending。"""
+    from services.factor_crowding import get_crowding
+
+    return get_crowding()
+
+
 @router.get("/factors/quality/status")
 async def factor_quality_status():
     """S0 因子数据质量状态（生命周期/披露日历/宽表）"""

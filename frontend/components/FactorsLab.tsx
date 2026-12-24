@@ -8,6 +8,7 @@ import { BetaShell } from "@/components/BetaShell";
 import { FactorLibrary } from "@/components/factors/FactorLibrary";
 import { DimensionIc } from "@/components/factors/DimensionIc";
 import { FactorCorrelation } from "@/components/factors/FactorCorrelation";
+import { FactorCrowding } from "@/components/factors/FactorCrowding";
 import { FactorMaker } from "@/components/factors/FactorMaker";
 import { ModelBoard } from "@/components/factors/ModelBoard";
 import { btn, rememberFactors, type Factor, type Health } from "@/components/factors/common";
@@ -18,6 +19,7 @@ const TABS = [
   { id: "library", label: "因子库" },
   { id: "ic", label: "V5 各维度" },
   { id: "correlation", label: "哪些重复" },
+  { id: "crowding", label: "拥不拥挤" },
   { id: "make", label: "做新因子" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -70,6 +72,7 @@ function Factors() {
         ))}
       {tab === "ic" && <DimensionIc />}
       {tab === "correlation" && <FactorCorrelation factors={factors} />}
+      {tab === "crowding" && <FactorCrowding />}
       {tab === "make" && <FactorMaker key={raw} start={raw === "merge" ? "merge" : raw === "gp" ? "search" : "formula"} reload={load} />}
     </BetaShell>
   );

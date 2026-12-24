@@ -250,6 +250,9 @@ def compute_portfolio_risk(portfolio_id: int, lookback: int = LOOKBACK, with_str
 
         st = conn.execute("SELECT default_strategy FROM portfolios WHERE id=?", (portfolio_id,)).fetchone()
         out["active"] = _active_risk(pd.Series(rp, index=R.index), for_strategy(st[0] if st else None))
+        from services.factor_crowding import for_strategy as crowding_of
+
+        out["crowding"] = crowding_of(st[0] if st else None)
         # 压力测试
         if with_stress:
             out["stress"] = _stress(hold, conn)

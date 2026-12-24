@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Panel } from "@/components/PageShell";
 import { signed, tone } from "@/components/backtest/fmt";
 
@@ -20,6 +21,7 @@ type RiskResp = {
     excess_nw_t?: number | null; beta?: number; note?: string };
   stress?: { scenario: string; portfolio_return_pct: number; proxied: string[]; missing: string[] }[];
   var_backtest?: { error?: string; n?: number; exceed?: number; expected?: number; p_value?: number; ok?: boolean; method?: string };
+  crowding?: { factor: string; score: number; level: string; as_of: string } | null;
   notes?: string[];
 };
 
@@ -62,6 +64,12 @@ export function PortfolioRiskPanel({ pid }: { pid: number }) {
           一年的波动大约 {data.vol_ann_pct}%，股票占总资产 {data.portfolio?.stock_weight_pct}%。
           {act?.beta != null && <>大盘涨跌 1%，这个组合平均跟着动 {act.beta}%。</>}
         </p>
+        {data.crowding && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            选股靠的{data.crowding.factor}因子，拥挤度 <span className={data.crowding.level === "拥挤" ? "font-medium text-amber-700 dark:text-amber-500" : "text-foreground"}>{data.crowding.score} 分，{data.crowding.level}</span>。
+            <Link href="/factors?tab=crowding" className="ml-1 text-primary hover:underline">看怎么算的</Link>
+          </p>
+        )}
         {data.component_var && (
           <div className="mt-4 grid gap-x-10 gap-y-5 md:grid-cols-2">
             <Share title="风险来自哪些行业" rows={data.component_var.industries.slice(0, 8).map((g) => ({ key: g.industry, name: g.industry, w: g.weight_pct, r: g.risk_pct }))} />

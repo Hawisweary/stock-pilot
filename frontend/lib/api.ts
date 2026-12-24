@@ -917,6 +917,9 @@ export const api = {
   factorsList: () => request<{ factors: Record<string, unknown>[] }>("/factors/list"),
   factorsHealth: () => request<{ factors: Record<string, { status: string; mean_ic: number | null; ir: number | null; significance: string | null }>; decayed_count: number; total: number }>("/factors/health"),
 
+  /** 因子拥挤度:每周算一次,还没算过时 pending */
+  factorsCrowding: () => request<import("@/types/beta").FactorCrowding>("/factors/crowding"),
+
   factorAnalysis: (factorId: string, forwardDays = 20) =>
     request<Record<string, unknown>>(`/factors/${factorId}/analysis?forward_days=${forwardDays}`),
 

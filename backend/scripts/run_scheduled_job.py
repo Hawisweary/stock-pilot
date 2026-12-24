@@ -141,6 +141,8 @@ def main() -> int:
             ("us_etf_sync.py", "us_etf_profile", ["--profiles-only"]),
             # 财报:重新下载最近 4 个报告期 → ArcticDB → 评分用的两张表。要在 V5 主流程之前
             ("fin_sync.py", "fin_sync", ["--weekly"]),
+            # 因子拥挤度(D13):只读 ArcticDB,写 data/cache/factor_crowding.json,约半分钟
+            ("factor_crowding.py", "factor_crowding", []),
         ]
         if config.WEEKLY_ETF_INTROS:
             # ETF 中文简介(DeepSeek)—— 仅补缺;默认关闭(AFR_WEEKLY_ETF_INTROS)
