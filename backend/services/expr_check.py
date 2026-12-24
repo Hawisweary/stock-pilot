@@ -74,7 +74,7 @@ def check(formula: str, extra_fields: Optional[dict[str, tuple]] = None, need_pu
         if "__" in formula or len(formula) > 2000:
             raise _Bad("公式太长或含有双下划线")
         if "$$" in formula:
-            raise _Bad("财务字段($$)还没有导出,暂不支持")
+            raise _Bad("财务字段不用 $$ 写法,用 $fin_ 开头的字段(要导出时加 --fin)")
         tree = ast.parse(_FIELD.sub(r"F__\2", formula.strip()), mode="eval").body
         n = _walk(tree, fields, r)
         r.lookback, r.unit = n.back, _name(n.unit)

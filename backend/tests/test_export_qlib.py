@@ -87,3 +87,23 @@ def test_st_names_fall_back_to_staging(tmp_path):
     assert src == "staging"
     df = pd.DataFrame({"ts_code": ["600001.SH"] * 3, "trade_date": pd.to_datetime(["2026-09-02", "2026-09-03", "2026-09-09"])})
     assert eq.st_mask(df, names).tolist() == [False, True, False]
+
+
+def test_fin_fields_switch_on_announcement_day(tmp_path, monkeypatch):
+    from services import expr_check
+    from services import fin_factors as ff
+
+    lib = st.get_library(st.LIB_CN, uri=f"lmdb://{tmp_path / 'arctic'}?map_size=1GB")
+    tds = [d.strftime("%Y%m%d") for d in DAYS]
+    st.write_days(st.DAILY, st.from_tushare_daily(pd.DataFrame([{"ts_code": "600519.SH", "trade_date": t, "open": 10, "high": 10, "low": 10, "close": 10, "pre_close": 10,
+                                                                "change": 0.0, "pct_chg": 0.0, "vol": 100.0, "amount": 1000.0} for t in tds])), lib)
+    st.write_days(st.ADJ, st.from_tushare_adj(pd.DataFrame([{"ts_code": "600519.SH", "trade_date": t, "adj_factor": 1.0} for t in tds])), lib)
+    cols = dict.fromkeys(("n_income", "n_income_attr_p", "revenue", "oper_cost", "n_cashflow_act", "total_hldr_eqy_exc_min_int"), 1.0)
+    v = pd.DataFrame([{**cols, "ts_code": "600519.SH", "comp_type": "1", "total_assets": 100.0, "total_liab": liab, "end_date": pd.Timestamp(e), "known_date": pd.Timestamp(k)}
+                      for e, k, liab in (("2026-03-31", "2026-04-20", 30.0), ("2026-06-30", "2026-09-05", 50.0))])      # 9 月 5 日是周六
+    monkeypatch.setattr(ff, "load_versions", lambda *a, **k: v)
+    meta = eq.export(str(tmp_path / "q"), lib=lib, fin=True)
+    assert set(ff.QLIB_FIELDS) <= set(meta["fields"])
+    lev = np.fromfile(tmp_path / "q" / "features" / "sh600519" / "fin_lev.day.bin", dtype="<f4")[1:]
+    assert lev[:4] == pytest.approx([-0.3] * 4) and lev[4:] == pytest.approx([-0.5] * 8)                              # 下一个交易日(周一)起生效
+    assert expr_check.check("Rank($fin_lev, 20)", ff.QLIB_FIELDS).ok and not expr_check.check("Rank($fin_lev, 20)").ok
