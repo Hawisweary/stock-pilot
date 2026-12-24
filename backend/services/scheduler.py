@@ -572,6 +572,20 @@ def _arctic_factor_daily(timeout: int = 600) -> str:
     return f"至{s.get('daily_last')},追加{s.get('appended_days', 0)}天"
 
 
+def _risk_model_daily(timeout: int = 600) -> str:
+    """D14:重算风险模型文件 data/cache/risk_model(scripts/risk_model.py,子进程;只读 ArcticDB,不写库)。非 0 退出抛异常。"""
+    import json
+    import subprocess
+    import sys
+
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "risk_model.py")
+    r = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError(f"exit={r.returncode} {(r.stderr or '')[-120:]}")
+    s = json.loads([ln for ln in r.stdout.splitlines() if ln.strip()][-1])
+    return f"至{s['end']},{s['seconds']}秒"
+
+
 def _valuation_snapshot_retry(min_rows: int = 1000, timeout: int = 300) -> str:
     """最新完整交易日的估值快照不到 min_rows 行时,只跑 tushare_bulk_backfill 的估值一步(1–2 次请求)。
     够了返回空串;补拉后返回"N 行"。
@@ -1128,6 +1142,15 @@ def run_daily_tasks():
     except Exception as e:
         _fail("模拟盘", e)
         msg += f"模拟盘:{e} "
+
+    try:
+        _dlog(_fh, "▶ 风险模型")
+        r = _risk_model_daily()
+        _dlog(_fh, f"· {r}")
+        msg += f"风险模型({r}) "
+    except Exception as e:  # 只影响组合页的归因,不影响别的
+        _fail("风险模型", e)
+        msg += f"风险模型:{str(e)[:60]} "
 
     try:
         _dlog(_fh, "▶ 因子分析预热")

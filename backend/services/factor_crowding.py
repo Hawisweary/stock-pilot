@@ -23,6 +23,7 @@ import pandas as pd
 import config
 from services import arctic_store as st
 from services import research_clean as rc
+from services.study_inputs import wide_by_year
 
 CACHE_PATH = os.path.join(config.DATA_DIR, "cache", "factor_crowding.json")
 START = "2016-01-01"
@@ -124,18 +125,6 @@ def score(parts: pd.DataFrame) -> pd.DataFrame:
     return p
 
 
-def _wide(symbol: str, col: str, lo, hi, lib, adjust: bool = False) -> pd.DataFrame:
-    """按年分段读,省内存。adjust:后复权收盘价(后复权不依赖截止日,分段读也一致)。"""
-    a, b = pd.Timestamp(lo), pd.Timestamp(hi) if hi else pd.Timestamp.now()
-    out = []
-    for y in range(a.year, b.year + 1):
-        s, e = max(a, pd.Timestamp(y, 1, 1)), min(b, pd.Timestamp(y, 12, 31))
-        d = st.read_daily(s, e, columns=[col], adjust="hfq", lib=lib) if adjust else st.read_panel(symbol, s, e, columns=[col], lib=lib)
-        if len(d):
-            out.append(d[col].unstack("ts_code").astype("float32"))
-    return pd.concat(out).sort_index()
-
-
 def load(start: str = START, end: Optional[str] = None, lib=None, staging: Optional[str] = None) -> dict:
     lib = lib or st.get_library(st.LIB_CN, create=False)
     lo = pd.Timestamp(start) - pd.Timedelta(days=400)
@@ -147,12 +136,12 @@ def load(start: str = START, end: Optional[str] = None, lib=None, staging: Optio
     pool = pool.loc[at]
     source = ctx.source
     del ctx
-    close = _wide(st.DAILY, "close", lo, end, lib, adjust=True).reindex(columns=cols)
+    close = wide_by_year(st.DAILY, "close", lo, end, lib, adjust=True).reindex(columns=cols)
     ret = close.ffill().pct_change(fill_method=None).where(close.notna())
-    turn = _wide(st.BASIC, "turnover_rate_f", lo, end, lib).reindex(index=close.index, columns=cols)
+    turn = wide_by_year(st.BASIC, "turnover_rate_f", lo, end, lib).reindex(index=close.index, columns=cols)
     turn20 = turn.rolling(TURN_DAYS, min_periods=10).mean()
     del turn
-    basic = {c: _wide(st.BASIC, c, start, end, lib).reindex(index=at, columns=cols) for c in ("pb", "pe_ttm", "dv_ttm", "total_mv")}
+    basic = {c: wide_by_year(st.BASIC, c, start, end, lib).reindex(index=at, columns=cols) for c in ("pb", "pe_ttm", "dv_ttm", "total_mv")}
     return {"pool": pool, "close": close, "ret": ret, "turn20": turn20, "basic": basic, "source": source}
 
 

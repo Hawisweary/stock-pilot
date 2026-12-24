@@ -1066,6 +1066,10 @@ export const api = {
       { method: "POST" },
     ),
 
+  /** 赚亏拆成大盘 / 风格 / 行业 / 个股自己;模型还没算过时只有 pending */
+  portfolioFactorAttribution: (id: number) =>
+    request<import("@/types/beta").FactorAttribution>(`/portfolio/portfolios/${id}/factor-attribution`),
+
   portfolioAttribution: (id: number) =>
     request<{
       initial_cash: number; total_pnl: number; total_contribution_pp: number;

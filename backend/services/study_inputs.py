@@ -63,6 +63,20 @@ def relabel(w: pd.DataFrame) -> pd.DataFrame:
     return w
 
 
+def wide_by_year(symbol: str, col: str, lo, hi, lib, adjust: bool = False) -> pd.DataFrame:
+    """按年分段读,省内存。adjust:后复权收盘价(后复权不依赖截止日,分段读也一致)。"""
+    from services import arctic_store as st
+
+    a, b = pd.Timestamp(lo), pd.Timestamp(hi) if hi else pd.Timestamp.now()
+    out = []
+    for y in range(a.year, b.year + 1):
+        s, e = max(a, pd.Timestamp(y, 1, 1)), min(b, pd.Timestamp(y, 12, 31))
+        d = st.read_daily(s, e, columns=[col], adjust="hfq", lib=lib) if adjust else st.read_panel(symbol, s, e, columns=[col], lib=lib)
+        if len(d):
+            out.append(d[col].unstack("ts_code").astype("float32"))
+    return pd.concat(out).sort_index()
+
+
 def signal_dates(tdates: list, start: str, end: Optional[str], step: int) -> list:
     last_ok = tdates[-FORWARD - 1] if len(tdates) > FORWARD else tdates[-1]
     return [d for d in tdates if start <= d <= min(end or last_ok, last_ok)][::step]

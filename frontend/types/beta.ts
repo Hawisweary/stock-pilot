@@ -388,3 +388,23 @@ export interface FactorCrowding {
     history: { date: string; score: number }[];
   }[];
 }
+
+export interface FactorAttribution {
+  /** 有值 = 还算不出来,写着原因 */
+  pending?: string;
+  start?: string;
+  as_of?: string;
+  days?: number;
+  total_pp?: number;
+  parts?: { id: "market" | "style" | "industry" | "specific" | "trading"; name: string; pp: number }[];
+  trading?: { fees: number; wrong_price: number; intraday: number };
+  specific_t?: number | null;
+  styles?: { id: string; name: string; pp: number }[];
+  industries?: { id: string; name: string; pp: number }[];
+  curve?: { date: string; total: number; specific: number }[];
+  risk?: {
+    vol_ann_pct: number;
+    share_pct: Record<"market" | "style" | "industry" | "specific", number>;
+    styles: { id: string; name: string; z: number }[];
+  } | null;
+}

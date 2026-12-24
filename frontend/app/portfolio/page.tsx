@@ -11,6 +11,7 @@ import { useHashTab } from "@/lib/useHashTab";
 import { BetaDualChart } from "@/components/BetaDualChart";
 import { Skeleton, EmptyState } from "@/components/ui/data-ui";
 import { api } from "@/lib/api";
+import { WhereMoney, WhereRisk } from "@/components/PortfolioFactorPanels";
 import { PortfolioRiskPanel } from "@/components/PortfolioRiskPanel";
 import { useToast } from "@/lib/useToast";
 import type {
@@ -32,7 +33,7 @@ import {
 type Tab = "holdings" | "journal" | "risk" | "perf" | "compare" | "settings";
 const PF_TABS: { id: Tab; label: string }[] = [
   { id: "holdings", label: "持仓" },
-  { id: "perf", label: "哪几只赚的" },
+  { id: "perf", label: "赚在哪" },
   { id: "risk", label: "风险" },
   { id: "journal", label: "交易记录" },
   { id: "compare", label: "和回测比" },
@@ -678,8 +679,8 @@ function PortfolioInner() {
             </Panel>
           )}
 
-          {tab === "risk" && selected && <PortfolioRiskPanel pid={selected.id} />}
-          {tab === "perf" && selected && <PerformanceTab pid={selected.id} />}
+          {tab === "risk" && selected && <><WhereRisk pid={selected.id} /><PortfolioRiskPanel pid={selected.id} /></>}
+          {tab === "perf" && selected && <><WhereMoney pid={selected.id} /><PerformanceTab pid={selected.id} /></>}
 
           {tab === "compare" && (
             <Panel

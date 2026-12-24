@@ -51,7 +51,7 @@ export const NAV: NavSection[] = [
   },
   {
     id: "portfolio", label: "组合", icon: Briefcase, pages: [
-      { href: "/portfolio", label: "模拟组合", question: "每个模拟组合赚了多少、拿着什么、风险多大、钱是哪几只赚的。", keywords: "模拟盘 组合 持仓 交易 调仓 净值 VaR ES 压力测试 跟踪误差 风险 归因 贡献", flag: "portfolio" },
+      { href: "/portfolio", label: "模拟组合", question: "每个模拟组合赚了多少、拿着什么、风险多大、赚在哪、亏在哪。", keywords: "模拟盘 组合 持仓 交易 调仓 净值 VaR ES 压力测试 跟踪误差 风险 归因 贡献", flag: "portfolio" },
     ],
   },
   {

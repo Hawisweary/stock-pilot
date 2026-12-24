@@ -218,6 +218,14 @@ def view_portfolio(portfolio_id: int):
     return _raise_if_error(get_portfolio(portfolio_id))
 
 
+@router.get("/portfolios/{portfolio_id}/factor-attribution")
+def portfolio_factor_attribution(portfolio_id: int):
+    """D14 收益归因:赚亏拆成 大盘 / 风格 / 行业 / 个股自己 / 买卖当天;风险按同样几块拆。只读。"""
+    from services.portfolio_factor_attribution import compute
+
+    return compute(portfolio_id)
+
+
 @router.get("/portfolios/{portfolio_id}/attribution")
 def portfolio_attribution(portfolio_id: int):
     """组合级收益归因:每只持过的股(现持仓未实现+已平仓已实现)对初始资金的贡献(百分点)。"""
