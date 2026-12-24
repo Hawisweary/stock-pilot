@@ -50,7 +50,7 @@ function Formula({ reload }: { reload: () => void }) {
           <label className="block text-sm">公式<input value={formula} onChange={(e) => { setFormula(e.target.value); setCheck(null); }} className={`num ${input} mt-1`} /></label>
           <div className="flex gap-2">
             <button type="button" onClick={create} disabled={busy} className={btnMain}>{busy ? "在算" : "生成"}</button>
-            <button type="button" onClick={() => api.validateFactorExpression(formula).then(setCheck).catch(() => setCheck({ valid: false, error: "检查不了，稍后再试" }))} className={btn}>先检查公式</button>
+            <button type="button" onClick={() => api.validateFactorExpression(formula).then(setCheck).catch((e) => setCheck({ valid: false, error: (e as Error)?.message || "检查不了，稍后再试" }))} className={btn}>先检查公式</button>
           </div>
           {check && <p className={`text-sm ${check.valid ? "text-primary" : "text-destructive"}`}>{check.valid ? (check.warnings?.length ? "能算，但要注意：" : "公式没问题") : check.error}</p>}
           {check?.valid && check.warnings?.map((w) => <p key={w} className="text-sm text-muted-foreground">{w}</p>)}
