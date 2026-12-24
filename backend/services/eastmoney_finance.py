@@ -155,9 +155,10 @@ def fetch_financial_indicators_em(code: str) -> pd.DataFrame:
 def fetch_financial_abstract_sina(code: str) -> pd.DataFrame:
     """新浪关键指标宽表 — akshare stock_financial_abstract 同构 fallback。"""
     num = normalize_code(code)
-    prefix = "sh" if num.startswith(("6", "9")) else "sz"
+    from services.cn_exchange import prefixed
+
     url = "https://quotes.sina.cn/cn/api/openapi.php/CompanyFinanceService.getFinanceReport2022"
-    params = {"paperCode": f"{prefix}{num}", "source": "gjzb", "type": "0", "page": "1", "num": "1000"}
+    params = {"paperCode": prefixed(num), "source": "gjzb", "type": "0", "page": "1", "num": "1000"}
     r = http_get(url, params=params, timeout=15)
     data_json = r.json()
     report_list = data_json.get("result", {}).get("data", {}).get("report_list") or {}

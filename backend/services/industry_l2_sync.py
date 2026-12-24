@@ -39,7 +39,9 @@ def _fetch_hsf10_industry(code: str) -> str:
     """F10 公司概况 — push2/push2his 断连时仍可用。"""
     from services.http_client import get as http_get
 
-    prefix = "SH" if code.startswith("6") else "SZ"
+    from services.cn_exchange import exchange
+
+    prefix = exchange(code)
     url = (
         "https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax"
         f"?code={prefix}{code}"

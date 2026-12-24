@@ -14,9 +14,10 @@ _REFERER = "https://quote.eastmoney.com/"
 
 
 def _to_secid(code: str) -> str:
-    if code.startswith(("6", "9")):
-        return f"1.{code}"
-    return f"0.{code}"
+    """股票代码 → 东财 secid。"""
+    from services.cn_exchange import em_secid
+
+    return em_secid(code)
 
 
 def _parse_kline_row(raw: str) -> dict[str, Any] | None:

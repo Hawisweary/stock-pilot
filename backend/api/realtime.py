@@ -20,7 +20,9 @@ _QUOTE_CONCURRENCY = 8  # 并发批次数
 
 
 def _tencent_prefix(code: str) -> str:
-    return f"sz{code}" if not code.startswith(("6", "9")) else f"sh{code}"
+    from services.cn_exchange import prefixed
+
+    return prefixed(code)
 
 
 def _fetch_tencent_json(urls: list[str]) -> dict:

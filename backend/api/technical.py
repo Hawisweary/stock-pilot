@@ -6,6 +6,7 @@ GET /api/stocks/{id}/technical → MACD/KDJ/RSI/BOLL/ATR/MA/SLOPE
 """
 from fastapi import APIRouter, HTTPException
 from api_utils import execute_sql
+from services.cn_exchange import prefixed
 import numpy as np
 
 router = APIRouter(prefix="/api", tags=["technical"])
@@ -18,7 +19,7 @@ def get_technical(stock_id: int, days: int = KLINE_DISPLAY_DAYS):
 
     code = stock[0]["code"]
     name = stock[0]["name"]
-    ash_code = f"sh{code}" if code.startswith(("6","9")) else f"sz{code}"
+    ash_code = prefixed(code)
 
     try:
         from services.Ashare import get_price
@@ -78,7 +79,7 @@ def get_cached_technical_analysis(stock_id: int):
         stock = execute_sql("SELECT code FROM stocks WHERE id=?", (stock_id,))
         if not stock: raise HTTPException(status_code=404)
         code = stock[0]["code"]
-        ash_code = f"sh{code}" if code.startswith(("6","9")) else f"sz{code}"
+        ash_code = prefixed(code)
 
         df_d = get_price(ash_code, frequency='1d', count=KLINE_DISPLAY_DAYS)
         if df_d is None or df_d.empty:
@@ -126,7 +127,7 @@ def get_weekly_indicators(stock_id: int, weeks: int = 60):
     stock = execute_sql("SELECT code FROM stocks WHERE id=?", (stock_id,))
     if not stock: raise HTTPException(status_code=404)
     code = stock[0]["code"]
-    ash_code = f"sh{code}" if code.startswith(("6","9")) else f"sz{code}"
+    ash_code = prefixed(code)
 
     try:
         from services.Ashare import get_price
@@ -173,7 +174,7 @@ async def analyze_technical_deep(stock_id: int):
     stock = execute_sql("SELECT code, name FROM stocks WHERE id=?", (stock_id,))
     if not stock: raise HTTPException(status_code=404)
     code, name = stock[0]["code"], stock[0]["name"]
-    ash_code = f"sh{code}" if code.startswith(("6","9")) else f"sz{code}"
+    ash_code = prefixed(code)
 
     try:
         from services.Ashare import get_price
@@ -244,7 +245,7 @@ async def analyze_all_technical():
         market_snapshot = fetch_market_index_snapshot()
         for i, s in enumerate(stocks):
             try:
-                ash_code = f"sh{s['code']}" if s['code'].startswith(("6","9")) else f"sz{s['code']}"
+                ash_code = prefixed(s['code'])
                 df_d = get_price(ash_code, frequency='1d', count=KLINE_DISPLAY_DAYS)
                 if df_d is None or df_d.empty:
                     continue

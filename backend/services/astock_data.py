@@ -68,10 +68,10 @@ def sync_ths_hotspots(trade_date: str | None = None) -> dict:
 def _fetch_em_boards(code: str) -> list[dict]:
     """从东财 slist 获取个股概念板块，直连绕代理。slist 有时被封返回空，正常现象。"""
     from services.http_client import get as http_get
-    market = "1" if code.startswith(("6", "9")) else "0"
+    from services.cn_exchange import em_secid
     url = (
         "https://push2.eastmoney.com/api/qt/slist/get"
-        f"?sListType=3&secid={market}.{code}&fields=f12,f14,f62"
+        f"?sListType=3&secid={em_secid(code)}&fields=f12,f14,f62"
     )
     try:
         res = http_get(url).json()
@@ -415,7 +415,9 @@ def sync_mootdx_financials(code: str, stock_id: int | None = None) -> dict:
 # ═══════════════════ 9. 新浪财报 ═══════════════════
 
 def sina_financial_report(code: str, report_type: str = "lrb") -> list:
-    prefix = "sh" if code.startswith(("6","9")) else "sz"; ticker = f"{prefix}{code}"
+    from services.cn_exchange import prefixed
+
+    ticker = prefixed(code)
     ep = {"lrb": "LRB", "fzb": "FZB", "llb": "LLB"}.get(report_type, "LRB")
     url = f"https://money.finance.sina.com.cn/corp/go.php/vFD_{ep}/{ticker}/ctrl/part/displaytype/4.phtml"
     try:

@@ -34,11 +34,9 @@ def ensure_announcements_table(conn: sqlite3.Connection) -> None:
 
 def _cninfo_column(code: str) -> str:
     code = normalize_code(code)
-    if code.startswith(("8", "4")):
-        return "bj"
-    if code.startswith("6"):
-        return "sse"
-    return "szse"
+    from services.cn_exchange import exchange
+
+    return {"BJ": "bj", "SH": "sse", "SZ": "szse"}[exchange(code)]
 
 
 def fetch_announcements_eastmoney(code: str, limit: int = 30) -> list[dict]:

@@ -18,12 +18,10 @@ FIELDS = "f43,f44,f45,f47,f48,f100,f162,f168,f170,f772,f773"
 
 
 def _to_secid(code: str) -> str:
-    """股票代码 → 东财secid格式"""
-    if code.startswith(("6", "9")):
-        return f"1.{code}"
-    elif code.startswith("8"):
-        return f"2.{code}"
-    return f"0.{code}"
+    """股票代码 → 东财 secid。"""
+    from services.cn_exchange import em_secid
+
+    return em_secid(code)
 
 
 def fetch_push2_batch(codes: list[str]) -> list[dict]:

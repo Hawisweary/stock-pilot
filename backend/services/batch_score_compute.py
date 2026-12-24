@@ -99,7 +99,9 @@ def _fetch_price_df(code: str, market: str, *, frequency: str, count: int):
             }
         )
         return hist[["open", "high", "low", "close", "volume"]]
-    ash_code = f"sh{code}" if str(code).startswith(("6", "9")) else f"sz{code}"
+    from services.cn_exchange import prefixed
+
+    ash_code = prefixed(code)
     return _ashare_get_price(ash_code, frequency=frequency, count=count)
 
 

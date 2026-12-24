@@ -26,9 +26,9 @@ _FS_A_SHARE = (
 def _to_secid(code: str, market: str = "A") -> str:
     if market != "A":
         return f"0.{code}"
-    if code.startswith(("6", "9")):
-        return f"1.{code}"
-    return f"0.{code}"
+    from services.cn_exchange import em_secid
+
+    return em_secid(code)
 
 
 def _parse_flow_klines(klines: list[str]) -> list[dict[str, Any]]:

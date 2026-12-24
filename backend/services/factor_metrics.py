@@ -176,8 +176,10 @@ def compute_long_short_curve(
     sections: List[dict],
     top_pct: float = 0.2,
     max_points: int = 60,
+    forward_days: int = 1,
 ) -> dict:
-    """做多 Top / 做空 Bottom 组合累积净值。"""
+    """做多 Top / 做空 Bottom 组合累积净值。每个截面的收益是之后 forward_days 天的,相邻截面大部分重叠:
+    净值按 (1 + 收益)^(1 / forward_days) 累乘,等于把资金分成 forward_days 份错开调仓(以前整段收益每天乘一次,夸大约 forward_days 倍)。"""
     curve: List[dict] = []
     nav = 1.0
 
@@ -192,7 +194,7 @@ def compute_long_short_curve(
         long_ret = sum(top_rets) / len(top_rets)
         short_ret = sum(bot_rets) / len(bot_rets)
         ls_ret = long_ret - short_ret
-        nav *= 1.0 + ls_ret / 100.0
+        nav *= max(1.0 + ls_ret / 100.0, 1e-9) ** (1.0 / max(1, forward_days))
         curve.append(
             {
                 "date": sec["date"],
@@ -240,7 +242,7 @@ def analyze_factor_metrics(
 
     mono = compute_monotonicity(sections, n_groups=n_groups)
     turnover = compute_turnover(sections, top_pct=top_pct)
-    long_short = compute_long_short_curve(sections, top_pct=top_pct, max_points=max_dates or 60)
+    long_short = compute_long_short_curve(sections, top_pct=top_pct, max_points=max_dates or 60, forward_days=forward_days)
 
     return {
         "factor_id": factor_id,

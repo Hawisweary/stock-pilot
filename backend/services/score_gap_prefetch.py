@@ -253,6 +253,8 @@ def execute_prefetch(dimension: str, stock_ids: list[int], *, max_batch: int = 3
         from services.batch_score_compute import _ashare_get_price
         from database import get
 
+        from services.cn_exchange import prefixed
+
         conn = get()
         for sid in target_ids:
             try:
@@ -260,7 +262,7 @@ def execute_prefetch(dimension: str, stock_ids: list[int], *, max_batch: int = 3
                 if not row:
                     continue
                 code = str(row[0])
-                ash = f"sh{code}" if code.startswith(("6", "9")) else f"sz{code}"
+                ash = prefixed(code)
                 df = _ashare_get_price(ash, frequency="1d", count=120)
                 if df is not None and not df.empty:
                     fetched += 1

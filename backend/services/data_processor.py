@@ -25,13 +25,9 @@ def normalize_code(code: str, *, market: str = "A") -> str:
 def to_exchange_code(code: str) -> str:
     """获取带交易所前缀的代码"""
     code = normalize_code(code)
-    if code.startswith(("6", "9")):
-        return f"SH{code}"
-    elif code.startswith(("0", "3")):
-        return f"SZ{code}"
-    elif code.startswith(("4", "8")):
-        return f"BJ{code}"
-    return f"SH{code}"
+    from services.cn_exchange import exchange
+
+    return f"{exchange(code)}{code}" if code[:1] in "034689" else f"SH{code}"
 
 
 def to_yfinance_code(code: str, *, market: str = "A") -> str:
