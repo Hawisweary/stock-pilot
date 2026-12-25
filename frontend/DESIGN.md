@@ -31,6 +31,7 @@
 - **涨跌颜色**:只有美股的列表和详情按美国习惯涨绿跌红(传 `greenUp`),其他页面(含全球)一律涨红跌绿。
 - **后端文字**显示前过一遍 `lib/zh.ts` 的 `zh()`,把半角标点换成全角。
 - **研究结论**:做完一项研究,在 `backend/services/research_registry.py` 加一条(数字照抄 `docs/重构清单.md` 并写出处),页面和测试自动跟上。
+- **实验记录**(`/qlib#log`、`/qlib#baseline`):数据是开发机实验账本的快照 `backend/services/experiment_log.json`。做完新实验,在 `backend/scripts/export_experiments.py` 的 `META` 补一条白话说明再重跑脚本,页面自动跟上;漏写说明脚本会报错。
 - **功能地图**(`/map`)由 `lib/nav.ts` 生成,不用单独维护。
 - **手机**:每页在 375 宽下不能整体横向溢出;宽表格放进 `overflow-x-auto`。状态类页面(如数据健康)关键数字放在操作按钮之前。
 - 下面第 1–N 节的颜色、数字、涨跌规则仍然有效。

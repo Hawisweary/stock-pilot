@@ -10,7 +10,7 @@ import { DimensionIc } from "@/components/factors/DimensionIc";
 import { FactorCorrelation } from "@/components/factors/FactorCorrelation";
 import { FactorCrowding } from "@/components/factors/FactorCrowding";
 import { FactorMaker } from "@/components/factors/FactorMaker";
-import { ModelBoard } from "@/components/factors/ModelBoard";
+import { ModelsTabs } from "@/components/factors/ModelsTabs";
 import { btn, rememberFactors, type Factor, type Health } from "@/components/factors/common";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/useToast";
@@ -79,7 +79,7 @@ function Factors() {
 }
 
 export function FactorsLab({ mode = "factors" }: { mode?: "factors" | "ml" }) {
-  if (mode === "ml") return <BetaShell><ModelBoard /></BetaShell>;
+  if (mode === "ml") return <BetaShell><ModelsTabs /></BetaShell>;
   return (
     <Suspense fallback={<div className="h-64 animate-pulse rounded-xl bg-[var(--hair)]" />}>
       <Factors />

@@ -46,7 +46,7 @@ export const NAV: NavSection[] = [
       { href: "/research", label: "研究结论", question: "做过的研究哪些站得住、哪些没过，现在各用在哪。", keywords: "研究 结论 样本外 验证 t值 森林图 跨资产 XLE 黄金 BDI VIX 质量因子 大师规则 神奇公式 ERP 择时 动量 过拟合 DSR PBO" },
       { href: "/factors", label: "因子", question: "因子有没有用：IC、衰减、单调性、彼此相关。", keywords: "因子 IC 衰减 单调 相关 多空 表达式 遗传规划 F023 F031", match: ["/ic"], flag: "factor_lab" },
       { href: "/backtest", label: "回测", question: "一个策略在历史上表现如何，结论稳不稳。", keywords: "回测 滚动 walk-forward 参数扫描 过拟合 蒙特卡洛 双均线", flag: "backtest" },
-      { href: "/qlib", label: "模型与策略", question: "ML 模型给的股票排序，以及它在验证段有没有用。没合格的只展示，不进选股。", keywords: "qlib 机器学习 ML 模型 策略", flag: "factor_lab" },
+      { href: "/qlib", label: "模型与策略", question: "模型给的股票排序，和做过的选股、因子、仓位实验。没合格的不进选股。", keywords: "qlib 机器学习 ML 模型 策略 实验 账本 Alpha158 基线 止损 仓位", flag: "factor_lab" },
     ],
   },
   {
