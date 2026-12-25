@@ -5,7 +5,7 @@ from config import DB_PATH
 router = APIRouter(prefix="/api", tags=["risk"])
 
 @router.get("/stocks/{stock_id}/risk")
-async def get_stock_risk(stock_id: int):
+def get_stock_risk(stock_id: int):
     """单只股票风险详情"""
     from services.risk_scorer import compute_single_risk
     return compute_single_risk(stock_id)
@@ -18,7 +18,7 @@ async def analyze_all_risk():
     return {"status": "done", "stocks_analyzed": count}
 
 @router.get("/risk/filter")
-async def risk_filter(min_risk_score: float = Query(30, ge=0, le=100),
+def risk_filter(min_risk_score: float = Query(30, ge=0, le=100),
                       max_volatility: float = Query(0.40, ge=0, le=2.0),
                       max_drawdown: float = Query(0.20, ge=0, le=1.0)):
     """风控过滤接口：返回符合风控标准的股票"""
@@ -75,7 +75,7 @@ async def risk_filter(min_risk_score: float = Query(30, ge=0, le=100),
     }
 
 @router.get("/risk/heatmap")
-async def risk_heatmap():
+def risk_heatmap():
     """风险热力图数据"""
     import sqlite3
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row

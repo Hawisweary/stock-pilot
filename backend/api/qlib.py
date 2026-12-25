@@ -19,14 +19,14 @@ class TrainRequest(BaseModel):
 
 
 @router.get("/train-status")
-async def qlib_train_status(horizon: int | None = Query(None)):
+def qlib_train_status(horizon: int | None = Query(None)):
     from services.ml_predictions import get_ml_train_status
 
     return get_ml_train_status(horizon=horizon)
 
 
 @router.get("/predictions")
-async def list_predictions(
+def list_predictions(
     limit: int = Query(10),
     horizon: int | None = Query(None, description="预测周期交易日，默认 20"),
 ):

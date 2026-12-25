@@ -105,7 +105,7 @@ async def sync_v5(body: V5SyncBody | None = None):
 
 
 @router.get("/metrics/{stock_id}")
-async def get_v5_metrics(stock_id: int):
+def get_v5_metrics(stock_id: int):
     from services.quality_metrics_calc import get_stock_v5_metrics
 
     stock = execute_sql("SELECT id FROM stocks WHERE id=? AND is_active=1", (stock_id,))
@@ -116,7 +116,7 @@ async def get_v5_metrics(stock_id: int):
 
 
 @router.get("/fund-flow/{stock_id}")
-async def get_fund_flow(stock_id: int, days: int = Query(20, ge=5, le=60)):
+def get_fund_flow(stock_id: int, days: int = Query(20, ge=5, le=60)):
     from services.fund_flow_sync import get_stock_fund_flow
 
     stock = execute_sql("SELECT id FROM stocks WHERE id=? AND is_active=1", (stock_id,))
@@ -126,14 +126,14 @@ async def get_fund_flow(stock_id: int, days: int = Query(20, ge=5, le=60)):
 
 
 @router.get("/sector-fund-flow")
-async def sector_fund_flow(limit: int = Query(30, ge=5, le=100)):
+def sector_fund_flow(limit: int = Query(30, ge=5, le=100)):
     from services.sector_fund_flow_sync import get_sector_fund_flow
 
     return get_sector_fund_flow(limit=limit)
 
 
 @router.get("/industry-eps-revision")
-async def industry_eps_revision(
+def industry_eps_revision(
     industry: str | None = Query(None, description="申万二级行业名"),
     limit: int = Query(30, ge=5, le=100),
 ):
@@ -144,7 +144,7 @@ async def industry_eps_revision(
 
 
 @router.get("/eps-forecast/{stock_id}")
-async def eps_forecast(stock_id: int):
+def eps_forecast(stock_id: int):
     from services.eastmoney_forecast_sync import get_stock_eps_forecast
 
     stock = execute_sql("SELECT id FROM stocks WHERE id=? AND is_active=1", (stock_id,))
@@ -155,7 +155,7 @@ async def eps_forecast(stock_id: int):
 
 
 @router.get("/risk-flags/{stock_id}")
-async def risk_flags(stock_id: int, limit: int = Query(20, ge=1, le=100)):
+def risk_flags(stock_id: int, limit: int = Query(20, ge=1, le=100)):
     from services.risk_scanner import get_risk_flags, has_veto_risk
 
     stock = execute_sql("SELECT id FROM stocks WHERE id=? AND is_active=1", (stock_id,))
@@ -170,7 +170,7 @@ async def risk_flags(stock_id: int, limit: int = Query(20, ge=1, le=100)):
 
 
 @router.get("/events/{stock_id}")
-async def stock_events(
+def stock_events(
     stock_id: int,
     limit: int = Query(20, ge=5, le=50),
     include_fundamental: bool = Query(False),
@@ -187,7 +187,7 @@ async def stock_events(
 
 
 @router.get("/policy-events")
-async def policy_events(limit: int = Query(30, ge=5, le=100)):
+def policy_events(limit: int = Query(30, ge=5, le=100)):
     from services.policy_event_sync import get_policy_events
 
     rows = get_policy_events(limit=limit)
@@ -195,7 +195,7 @@ async def policy_events(limit: int = Query(30, ge=5, le=100)):
 
 
 @router.get("/policy-score/{stock_id}")
-async def policy_score_v5(stock_id: int):
+def policy_score_v5(stock_id: int):
     from services.policy_event_sync import get_policy_score_v5_for_stock
 
     stock = execute_sql("SELECT id FROM stocks WHERE id=? AND is_active=1", (stock_id,))
@@ -206,7 +206,7 @@ async def policy_score_v5(stock_id: int):
 
 
 @router.get("/mood/{stock_id}")
-async def mood_v5(stock_id: int):
+def mood_v5(stock_id: int):
     from services.mood_scorer import get_stock_mood_v5
 
     stock = execute_sql("SELECT id FROM stocks WHERE id=? AND is_active=1", (stock_id,))
@@ -217,7 +217,7 @@ async def mood_v5(stock_id: int):
 
 
 @router.get("/heatmap")
-async def v5_heatmap():
+def v5_heatmap():
     """V5 十维档位热力图（每只股票最新 calc_date）。"""
     import json
 
@@ -267,7 +267,7 @@ async def v5_heatmap():
 
 
 @router.get("/market-scopes")
-async def v5_market_scopes():
+def v5_market_scopes():
     """V5 批量查询可用的市场 / 板块 scope 列表。"""
     from services.market_filter import MARKET_SCOPES
 
@@ -277,7 +277,7 @@ async def v5_market_scopes():
 
 
 @router.get("/scores/batch")
-async def v5_scores_batch(
+def v5_scores_batch(
     limit: int | None = Query(None, ge=1, le=10000),
     scope: str | None = Query(None, description="ALL/A/SH/SZ/STAR/CHINEXT/MAIN_SH/MAIN_SZ/SME/BJ"),
     market: str | None = Query(None, description="兼容旧参数，等同 scope"),
@@ -315,7 +315,7 @@ async def v5_scores_batch(
 
 
 @router.get("/stocks-with-scores")
-async def stocks_with_scores(
+def stocks_with_scores(
     scope: str | None = Query(None, description="ALL/A/SH/SZ/STAR/CHINEXT/MAIN_SH/MAIN_SZ/SME/BJ"),
     market: str | None = Query(None, description="兼容旧参数，等同 scope"),
 ):
@@ -365,13 +365,13 @@ async def stocks_with_scores(
 
 
 @router.get("/scores/{stock_id}")
-async def v5_scores(stock_id: int):
+def v5_scores(stock_id: int):
     from services.v5_scorer import get_stock_v5_score
 
     stock = execute_sql("SELECT id FROM stocks WHERE id=? AND is_active=1", (stock_id,))
     if not stock:
         raise HTTPException(status_code=404, detail="股票不存在")
-    data = get_stock_v5_score(stock_id)
+    data = get_stock_v5_score(stock_id, persist=False)  # 打开页面不改库里的分
     if not data:
         raise HTTPException(status_code=404, detail="V5 分数不可用")
     return {"stock_id": stock_id, "v5": data}
@@ -386,7 +386,7 @@ async def compute_v5_scores(body: V5SyncBody | None = None):
 
 
 @router.get("/valuation-percentile/{stock_id}")
-async def valuation_percentile(stock_id: int):
+def valuation_percentile(stock_id: int):
     """
     返回单股最新 PE/PB 及其行业内百分位（P1-2）。
     读取 valuation_scores.breakdown_json 中已计算好的 pe_pct / pb_pct。
@@ -458,7 +458,7 @@ async def valuation_percentile(stock_id: int):
 
 
 @router.get("/ic-report")
-async def v5_ic_report(dimension: str = Query("composite_v5")):
+def v5_ic_report(dimension: str = Query("composite_v5")):
     from services.ic_engine import compute_v5_dimension_ic
 
     allowed = {"composite_v5", "quality_score", "industry_score", "market_env_score"}
@@ -495,7 +495,7 @@ async def v5_scores_bulk(body: BulkScoreBody):
 
 
 @router.get("/data-quality/summary")
-async def data_quality_summary(trade_date: str | None = None):
+def data_quality_summary(trade_date: str | None = None):
     """按交易日获取数据质量异常摘要（总数量、分级、TOP20）。"""
     from database import get as get_db_conn
     from services.data_quality import get_summary_for_date
@@ -505,7 +505,7 @@ async def data_quality_summary(trade_date: str | None = None):
 
 
 @router.get("/data-quality/stock/{stock_id}")
-async def data_quality_for_stock(stock_id: int, limit: int = Query(30, ge=1, le=200)):
+def data_quality_for_stock(stock_id: int, limit: int = Query(30, ge=1, le=200)):
     """获取某只股票的历史数据质量告警。"""
     from database import get as get_db_conn
     from services.data_quality import get_alerts_for_stock
@@ -525,16 +525,12 @@ async def data_quality_detect(trade_date: str | None = None):
 
 
 @router.get("/market-regime")
-async def market_regime(trade_date: str | None = None):
+def market_regime(trade_date: str | None = None):
     """获取市场状态分类（双轨：CSI300 + CSI800）。"""
     from database import get as get_db_conn
-    from services.market_regime import get_regime_for_date, sync_regime
+    from services.market_regime import get_regime_for_date
 
-    conn = get_db_conn()
-    row = get_regime_for_date(conn, trade_date)
-    if row.get("regime") and (row.get("regime_csi800") or row.get("indices")):
-        return row
-    return sync_regime(conn, trade_date=trade_date)
+    return get_regime_for_date(get_db_conn(), trade_date)  # 重算走 POST /sync
 
 
 @router.post("/market-regime/sync")
@@ -548,7 +544,7 @@ async def market_regime_sync(trade_date: str | None = None):
 
 
 @router.get("/market-regime/agreement-stats")
-async def market_regime_agreement_stats(days: int = 252):
+def market_regime_agreement_stats(days: int = 252):
     """CSI300 vs CSI800 历史标签一致率。"""
     from database import get as get_db_conn
     from services.market_regime import get_regime_agreement_stats
@@ -558,7 +554,7 @@ async def market_regime_agreement_stats(days: int = 252):
 
 
 @router.get("/market-regime/history")
-async def market_regime_history(
+def market_regime_history(
     days: int = 730,
     primary: str = "csi800",
 ):
@@ -592,7 +588,7 @@ async def market_regime_recompute_persistence(
 
 
 @router.get("/market-regime/validation")
-async def market_regime_validation(
+def market_regime_validation(
     primary: str = "csi800",
     days: int = 365,
     include_strategy: bool = False,
@@ -620,7 +616,7 @@ async def market_regime_validation(
 
 
 @router.get("/strategy-regime-matrix")
-async def strategy_regime_matrix(auto_refresh: bool = False):
+def strategy_regime_matrix(auto_refresh: bool = False):
     """L2：策略×四格状态绩效矩阵 + 当前推荐。"""
     from database import get as get_db_conn
     from services.strategy_regime_performance import get_strategy_regime_matrix
@@ -650,7 +646,7 @@ async def strategy_regime_matrix_refresh(
 
 
 @router.get("/strategy-regime-matrix/drilldown/{strategy_id}")
-async def strategy_regime_drilldown(strategy_id: str, backtest_days: int = 180):
+def strategy_regime_drilldown(strategy_id: str, backtest_days: int = 180):
     """七格 drill-down（单策略）。"""
     from database import get as get_db_conn
     from services.strategy_regime_performance import build_drilldown_7
@@ -665,7 +661,7 @@ async def strategy_regime_drilldown(strategy_id: str, backtest_days: int = 180):
 
 
 @router.get("/recommendations/current")
-async def recommendations_current(refresh: bool = False):
+def recommendations_current(refresh: bool = False):
     """L3：当前策略推荐（市场状态 + 矩阵 + 选股预览）。"""
     from database import get as get_db_conn
     from services.strategy_recommender import generate_current_recommendation, get_current_recommendation
@@ -687,7 +683,7 @@ async def recommendations_generate(refresh_matrix: bool = False):
 
 
 @router.get("/recommendations/monitoring")
-async def recommendations_monitoring(days: int = 365):
+def recommendations_monitoring(days: int = 365):
     """P1：推荐命中率 + regime 切换摘要。"""
     from database import get as get_db_conn
     from services.strategy_recommendation_monitor import get_monitoring_dashboard
@@ -697,7 +693,7 @@ async def recommendations_monitoring(days: int = 365):
 
 
 @router.get("/recommendations/switches")
-async def recommendations_switches(limit: int = 30):
+def recommendations_switches(limit: int = 30):
     """P1：regime / 策略切换日志。"""
     from database import get as get_db_conn
     from services.strategy_recommendation_monitor import get_recent_switches
@@ -707,7 +703,7 @@ async def recommendations_switches(limit: int = 30):
 
 
 @router.get("/market-regime/layers")
-async def market_regime_layers(trade_date: str | None = None):
+def market_regime_layers(trade_date: str | None = None):
     """规则 / Jump / HMM 并列四格标签（Dashboard 对照条）。"""
     from database import get as get_db_conn
     from services.market_regime import get_regime_layers_for_date
@@ -717,7 +713,7 @@ async def market_regime_layers(trade_date: str | None = None):
 
 
 @router.get("/market-regime/hmm/compare")
-async def market_regime_hmm_compare(days: int = 730, persist: bool = False):
+def market_regime_hmm_compare(days: int = 730, persist: bool = False):
     """P3-C：HMM vs 规则 L1 对照（可选落库）。"""
     from database import get as get_db_conn
     from services.regime_hmm import compare_hmm_vs_rules, fit_and_persist_full_sample
@@ -730,7 +726,7 @@ async def market_regime_hmm_compare(days: int = 730, persist: bool = False):
 
 
 @router.get("/market-regime/jump/compare")
-async def market_regime_jump_compare(
+def market_regime_jump_compare(
     days: int = 730,
     persist: bool = False,
     penalties: str = "25,50,75,100",
@@ -782,21 +778,16 @@ async def regime_pipeline_run(
 
 
 @router.get("/volatility-forecast")
-async def volatility_forecast_summary(trade_date: str | None = None):
+def volatility_forecast_summary(trade_date: str | None = None):
     """获取波动率 / 流动性预测摘要（平均值、TOP20 高波动）。"""
     from database import get as get_db_conn
-    from services.volatility_forecast import get_summary_for_date, sync_forecast
+    from services.volatility_forecast import get_summary_for_date
 
-    conn = get_db_conn()
-    if trade_date:
-        row = get_summary_for_date(conn, trade_date)
-        if row.get("total_records"):
-            return row
-    return sync_forecast(conn, trade_date=trade_date)
+    return get_summary_for_date(get_db_conn(), trade_date)  # 不选日期 = 最近一天;重算走 POST /sync
 
 
 @router.get("/volatility-forecast/{stock_id}")
-async def volatility_forecast_stock(stock_id: int, limit: int = Query(30, ge=1, le=365)):
+def volatility_forecast_stock(stock_id: int, limit: int = Query(30, ge=1, le=365)):
     """获取某只股票的历史波动率 / 流动性预测。"""
     from database import get as get_db_conn
     from services.volatility_forecast import get_forecast_for_stock

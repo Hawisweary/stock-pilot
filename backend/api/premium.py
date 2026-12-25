@@ -27,7 +27,7 @@ async def sync_all_financials():
 
 
 @router.get("/financials/{stock_id}")
-async def get_financials(stock_id: int):
+def get_financials(stock_id: int):
     import sqlite3
     conn = connect_db()
     rows = conn.execute("SELECT * FROM financial_statements WHERE stock_id=? ORDER BY report_date DESC LIMIT 4",
@@ -44,7 +44,7 @@ async def generate_review():
 
 
 @router.get("/review/latest")
-async def latest_review():
+def latest_review():
     import sqlite3
     conn = connect_db()
     try:
@@ -59,14 +59,14 @@ async def latest_review():
 
 # ── 舆情热点 ──
 @router.get("/hotspots")
-async def hotspots():
+def hotspots():
     from services.premium import detect_hotspots
     return detect_hotspots()
 
 
 # ── 交易日志（统一 portfolio_svc 流水）──
 @router.get("/portfolio/{portfolio_id}/journal")
-async def trade_journal(portfolio_id: int):
+def trade_journal(portfolio_id: int):
     from services.portfolio_svc import get_portfolio
 
     pf = get_portfolio(portfolio_id)
@@ -151,7 +151,7 @@ async def optimize(portfolio_id: int = None, stock_codes: str = Query(None), cap
 
 # ── 数据导出 ──
 @router.get("/export/scores", response_class=PlainTextResponse)
-async def export_scores(format: str = "csv"):
+def export_scores(format: str = "csv"):
     from services.premium import export_scores_csv
     content = export_scores_csv()
     from fastapi.responses import Response
@@ -160,7 +160,7 @@ async def export_scores(format: str = "csv"):
 
 
 @router.get("/export/backtest")
-async def export_backtest():
+def export_backtest():
     import sqlite3
     conn = connect_db()
     rows = conn.execute("SELECT * FROM comprehensive_scores ORDER BY calc_date DESC LIMIT 500").fetchall()

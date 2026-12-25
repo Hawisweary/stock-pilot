@@ -170,7 +170,7 @@ async def fetch_stock_data(stock_id: int):
 
 
 @router.get("/fetch/{stock_id}/status")
-async def fetch_stock_status(stock_id: int):
+def fetch_stock_status(stock_id: int):
     """查询单股抓取进度"""
     fetch_job.reset_stale_jobs()
     return fetch_job.status_payload(stock_id)
@@ -391,7 +391,7 @@ async def fetch_all_stocks(mode: str = Query(FETCH_DEFAULT_MODE, pattern="^(incr
 
 
 @router.get("/fetch-status")
-async def fetch_status():
+def fetch_status():
     _maybe_reset_stale_fetch()
     total = int(_fetch_all_status.get("total") or 0)
     mode = _fetch_all_status.get("mode", FETCH_DEFAULT_MODE)
@@ -417,7 +417,7 @@ async def fetch_reset():
 
 
 @router.get("/status")
-async def data_status():
+def data_status():
     rows = execute_sql("""
         SELECT
             s.id as stock_id, s.code, s.name,
@@ -431,7 +431,7 @@ async def data_status():
 
 
 @router.get("/logs")
-async def fetch_logs(limit: int = 20, stock_id: int | None = None):
+def fetch_logs(limit: int = 20, stock_id: int | None = None):
     if stock_id:
         return execute_sql(
             """
@@ -448,7 +448,7 @@ async def fetch_logs(limit: int = 20, stock_id: int | None = None):
 
 
 @router.get("/fetch-step-status")
-async def fetch_step_status(stock_id: int | None = None):
+def fetch_step_status(stock_id: int | None = None):
     """每股抓取步骤状态（跳过 / 熔断 / 待修复）— 供数据页叠加展示。"""
     from services.fetch_step_status import get_summary
 
@@ -460,7 +460,7 @@ async def fetch_step_status(stock_id: int | None = None):
 
 
 @router.get("/fetch-logs-summary")
-async def fetch_logs_summary():
+def fetch_logs_summary():
     """每只股票各数据类型最近一次抓取结果（供数据管理页展示）"""
     rows = execute_sql(
         """

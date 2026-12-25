@@ -50,7 +50,7 @@ async def analyze_sentiment(stock_id: int, ai: bool = False):
 
 
 @router.get("/{stock_id}/sentiment")
-async def get_sentiment(stock_id: int):
+def get_sentiment(stock_id: int):
     stock = execute_sql("SELECT code FROM stocks WHERE id=? AND is_active=1", (stock_id,))
     if not stock:
         raise HTTPException(status_code=404)

@@ -83,7 +83,7 @@ async def analyze_stock(stock_id: int, body: AiAnalysisIn = AiAnalysisIn()):
 
 
 @router.get("/history/{stock_id}")
-async def analysis_history(stock_id: int, limit: int = 10):
+def analysis_history(stock_id: int, limit: int = 10):
     """获取历史 AI 分析记录"""
     rows = execute_sql(
         """SELECT * FROM ai_analyses

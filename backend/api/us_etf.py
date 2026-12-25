@@ -25,7 +25,7 @@ def _ro() -> sqlite3.Connection:
 
 
 @router.get("/list")
-async def etf_list(
+def etf_list(
     q: str | None = Query(None),
     sort: str = Query("aum", description="aum|dollar_vol|pct_chg|close|expense"),
     limit: int = Query(300, ge=1, le=1000),

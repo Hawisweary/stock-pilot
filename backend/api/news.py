@@ -20,7 +20,7 @@ async def fetch_news(stock_id: int):
 
 
 @router.get("/{stock_id}/news")
-async def list_news(stock_id: int, limit: int = 20):
+def list_news(stock_id: int, limit: int = 20):
     """获取新闻列表（含情感 + 缓存摘要）"""
     import sqlite3
     from services.news_fetcher import get_news_from_db
@@ -103,7 +103,7 @@ async def analyze_all_news():
     return {"status": "started", "message": "全量新闻分析已启动", "total": len(execute_sql("SELECT id FROM stocks WHERE is_active=1"))}
 
 @router.get("/{stock_id}/announcements")
-async def list_announcements(stock_id: int, limit: int = 30):
+def list_announcements(stock_id: int, limit: int = 30):
     """上市公司公告（东财 + 巨潮）"""
     from services.announcement_fetch import get_announcements_from_db
 

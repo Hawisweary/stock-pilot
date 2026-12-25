@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api", tags=["groups"])
 
 
 @router.get("/groups")
-async def list_groups():
+def list_groups():
     """列出所有分组及其成员（含评分）"""
     groups = execute_sql("SELECT * FROM custom_groups ORDER BY sort_order, id")
     result = []

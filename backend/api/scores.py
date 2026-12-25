@@ -59,7 +59,7 @@ def _recalculate_sync(stock_ids: list[int], benchmark: str) -> list:
 
 
 @router.get("/scores/ranking")
-async def score_ranking(
+def score_ranking(
     limit: int = 20,
     dual: bool = Query(False, description="灰度双轨：同时返回五因子/八维分"),
     client_key: str = Query(None, description="灰度分流键"),
@@ -102,7 +102,7 @@ async def score_ranking(
 
 
 @router.get("/stocks/{stock_id}/scores")
-async def stock_scores(stock_id: int):
+def stock_scores(stock_id: int):
     """获取某只股票的历史因子评分"""
     rows = execute_sql(
         """SELECT * FROM factor_scores
@@ -136,7 +136,7 @@ async def recalculate_scores(
 
 
 @router.get("/scores/factor-weights")
-async def get_factor_weights():
+def get_factor_weights():
     """五因子权重配置"""
     rows = execute_sql("SELECT * FROM factor_weights WHERE id=1")
     if not rows:
@@ -190,7 +190,7 @@ async def update_factor_weights(body: FactorWeightsBody):
 # ── 综合评分（基本面 + 技术面 + 新闻面）──
 
 @router.get("/scores/comprehensive")
-async def get_comprehensive_scores():
+def get_comprehensive_scores():
     """综合评分排名（v3：v_stock_scores / composite_v5 权威分）"""
     import sqlite3
 
@@ -214,7 +214,7 @@ async def get_comprehensive_scores():
 
 
 @router.get("/scores/batch")
-async def scores_batch(limit: int = Query(None, ge=1, le=500)):
+def scores_batch(limit: int = Query(None, ge=1, le=500)):
     """Dashboard 聚合：V5 综合分 + 维度分，一次返回（v3：无 debate_scores）"""
     import sqlite3
 
@@ -262,7 +262,7 @@ async def calculate_comprehensive():
 
 
 @router.get("/scores/gaps")
-async def get_score_gaps(
+def get_score_gaps(
     target_date: str | None = None,
     stock_ids: str | None = Query(None, description="逗号分隔 stock_id"),
     dimensions: str | None = Query(None, description="逗号分隔维度列名"),
@@ -335,7 +335,7 @@ async def batch_fill_scores(request: Request, body: BatchFillBody):
 
 
 @router.get("/scores/gap-history")
-async def score_gap_history(limit: int = 50, target_date: str | None = None):
+def score_gap_history(limit: int = 50, target_date: str | None = None):
     from services.score_gap_log import query_gap_history, sync_rate_trend
 
     return {
@@ -345,20 +345,20 @@ async def score_gap_history(limit: int = 50, target_date: str | None = None):
 
 
 @router.get("/scores/health")
-async def score_health(target_date: str | None = None):
+def score_health(target_date: str | None = None):
     from services.score_health_monitor import check_sync_rate
 
     return check_sync_rate(target_date=target_date)
 
 
 @router.get("/stocks/{stock_id}/comprehensive")
-async def get_stock_comprehensive(stock_id: int):
+def get_stock_comprehensive(stock_id: int):
     from services.comprehensive_store import load_display_scores
 
     return load_display_scores(stock_id)
 
 @router.get("/scores/trend/{stock_id}")
-async def score_trend(stock_id: int, days: int = 30):
+def score_trend(stock_id: int, days: int = 30):
     """单只股票 V5 评分变化追踪（权威分 = composite_v5）"""
     import sqlite3
 
@@ -426,7 +426,7 @@ async def scores_sparkline(body: SparklineBody):
 
 
 @router.get("/scores/trend-overview")
-async def trend_overview():
+def trend_overview():
     """全局评分变化概览：每只股票最新 vs 7天前（v5 权威分）"""
     import sqlite3
 
@@ -461,7 +461,7 @@ async def trend_overview():
 
 
 @router.get("/scores/correlation")
-async def correlation_matrix():
+def correlation_matrix():
     """34只股票综合评分相关性矩阵（批量 SQL）"""
     import math
     import sqlite3
@@ -533,7 +533,7 @@ async def correlation_matrix():
 
 
 @router.get("/scores/heatmap")
-async def score_heatmap():
+def score_heatmap():
     """评分热力图矩阵（v3.0：使用 v_stock_scores，综合分 = composite_v5）"""
     import sqlite3
 
@@ -563,7 +563,7 @@ async def score_heatmap():
 
 
 @router.get("/scores/debate-scores")
-async def debate_scores():
+def debate_scores():
     """v3.0: 辩论链路已移除，返回 410。"""
     from fastapi import HTTPException
     raise HTTPException(
@@ -613,7 +613,7 @@ def factor_admission():
 
 
 @router.get("/factors/quality/status")
-async def factor_quality_status():
+def factor_quality_status():
     """S0 因子数据质量状态（生命周期/披露日历/宽表）"""
     from services.factor_s0_setup import run_factor_s0_setup
     from services.stock_lifecycle import lifecycle_stats
@@ -651,7 +651,7 @@ async def factor_s0_setup_api(migrate_wide: bool = True):
 
 
 @router.get("/factors/{factor_id}/analysis")
-async def factor_analysis(factor_id: str, forward_days: int = 20):
+def factor_analysis(factor_id: str, forward_days: int = 20):
     """因子 IC + 分层 + 单调性/换手/显著性/多空曲线（cache.db按数据日期缓存+每日预热）"""
     from services.factor_analysis_cache import compute_and_cache
 
@@ -659,7 +659,7 @@ async def factor_analysis(factor_id: str, forward_days: int = 20):
 
 
 @router.get("/factors/values")
-async def factor_values(factor_id: str = None):
+def factor_values(factor_id: str = None):
     """获取因子值"""
     import sqlite3
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
@@ -732,7 +732,7 @@ class FactorCombinationCreate(BaseModel):
 
 
 @router.get("/factors/combinations")
-async def list_factor_combinations(limit: int = 50):
+def list_factor_combinations(limit: int = 50):
     from services.factor_combinations import list_combinations
 
     return {"combinations": list_combinations(limit=limit)}
@@ -753,7 +753,7 @@ async def create_factor_combination(body: FactorCombinationCreate):
 
 
 @router.get("/factors/combinations/{combo_id}")
-async def get_factor_combination(combo_id: int):
+def get_factor_combination(combo_id: int):
     from services.factor_combinations import get_combination
 
     combo = get_combination(combo_id)
@@ -813,7 +813,7 @@ def factor_correlation():
 
 
 @router.get("/factors/custom")
-async def list_custom_factors():
+def list_custom_factors():
     from services.custom_factor import list_custom_factors
 
     return {"factors": list_custom_factors()}
@@ -907,7 +907,7 @@ async def validate_factor_expression(body: FactorExpressionValidate):
 
 
 @router.get("/factors/expressions")
-async def list_factor_expressions():
+def list_factor_expressions():
     from services.factor_expression import list_expressions
 
     return {"expressions": list_expressions()}
@@ -973,14 +973,14 @@ def factor_gp_run_api(body: FactorGpRunRequest):
 
 
 @router.get("/factors/gp/runs")
-async def factor_gp_runs(limit: int = 20):
+def factor_gp_runs(limit: int = 20):
     from services.factor_gp import list_gp_runs
 
     return {"runs": list_gp_runs(limit=limit)}
 
 
 @router.get("/scores/industry-trend")
-async def industry_score_trend(stock_id: int, days: int = Query(30, ge=7, le=90)):
+def industry_score_trend(stock_id: int, days: int = Query(30, ge=7, le=90)):
     """
     P2-1: 返回与指定股票同行业的近 N 天平均综合分（用于趋势图基准线）。
     同行业 = 相同 industry_sw 字段。
@@ -1020,7 +1020,7 @@ async def industry_score_trend(stock_id: int, days: int = Query(30, ge=7, le=90)
 
 
 @router.get("/scores/percentile-ranks")
-async def percentile_ranks():
+def percentile_ranks():
     """A-3：返回全池最新 composite_v5 的百分位排名。
     Response: { pool_size, calc_date, ranks: { "<stock_id>": { raw, percentile, code, name } } }
     percentile = 0~100，越高越好（前 X% 表示击败了 X% 的股票）。
@@ -1064,7 +1064,7 @@ async def percentile_ranks():
 # ─── M1：Profile 衍生分 API（opt-in only）────────────────────────────────────
 
 @router.get("/scores/profiles/ranking")
-async def profile_ranking(
+def profile_ranking(
     profile: str = Query(..., description="momentum | dividend"),
     limit: int = Query(default=50, ge=1, le=500),
 ):
@@ -1121,7 +1121,7 @@ async def profile_ranking(
 
 
 @router.get("/scores/profiles/{stock_id}")
-async def stock_profile_scores(stock_id: int):
+def stock_profile_scores(stock_id: int):
     """
     单股 profile 分（momentum + dividend）+ 与 composite_v5 对比。
     数据来源：stock_score_profiles（opt-in展示，不影响任何决策链）。

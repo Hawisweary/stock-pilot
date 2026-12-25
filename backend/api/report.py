@@ -227,7 +227,7 @@ li{{margin:4px 0}}
 
 
 @router.get("/{stock_id}/report", response_class=HTMLResponse)
-async def stock_report(stock_id: int):
+def stock_report(stock_id: int):
     data = _fetch_all_data(stock_id)
     if "error" in data:
         raise HTTPException(status_code=404, detail="股票不存在")
@@ -235,7 +235,7 @@ async def stock_report(stock_id: int):
 
 
 @router.get("/{stock_id}/report/export", response_class=HTMLResponse)
-async def export_stock_report(stock_id: int):
+def export_stock_report(stock_id: int):
     """下载 HTML 研报（浏览器可打印为 PDF）"""
     data = _fetch_all_data(stock_id)
     if "error" in data:

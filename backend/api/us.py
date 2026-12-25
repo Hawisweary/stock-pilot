@@ -469,7 +469,7 @@ def _aggregate(daily: list[dict], freq: str) -> list[dict]:
 
 
 @router.get("/list")
-async def us_list(
+def us_list(
     q: str | None = Query(None, description="按 ticker/名称模糊搜索"),
     sort: str = Query("dollar_vol", description="dollar_vol|pct_chg|close|volume"),
     limit: int = Query(200, ge=1, le=3000),

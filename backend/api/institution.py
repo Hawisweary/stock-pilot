@@ -16,7 +16,7 @@ async def analyze_institution(stock_id: int):
 
 
 @router.get("/{stock_id}/institution")
-async def get_institution(stock_id: int):
+def get_institution(stock_id: int):
     import sqlite3, json
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
     row = conn.execute(

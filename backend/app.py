@@ -283,7 +283,7 @@ register_blueprints(app)
 
 
 @app.get("/api/version")
-async def version():
+def version():
     """API 版本信息"""
     from migrations import CURRENT_SCHEMA_VERSION
     return {
@@ -303,13 +303,13 @@ async def version():
 
 
 @app.get("/api/health")
-async def health():
+def health():
     """健康检查"""
     return {"status": "ok", "db_initialized": db.is_initialized()}
 
 
 @app.get("/api/scheduler/status")
-async def scheduler_status():
+def scheduler_status():
     """调度器状态"""
     global _scheduler_state
     return _scheduler_state

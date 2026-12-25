@@ -19,7 +19,7 @@ async def sync_hotspots():
 
 
 @router.get("/signals/hotspots")
-async def get_hotspots(force: bool = Query(False, description="跳过热点读缓存")):
+def get_hotspots(force: bool = Query(False, description="跳过热点读缓存")):
     import sqlite3
     from services.market_data_cache import cached_ths_hotspots
 
@@ -50,7 +50,7 @@ async def get_hotspots(force: bool = Query(False, description="跳过热点读�
 
 # ── 龙虎榜 ──
 @router.get("/signals/dragon-tiger")
-async def dragon_tiger_daily(
+def dragon_tiger_daily(
     date: str | None = None,
     limit: int = 80,
     force: bool = Query(False, description="跳过龙虎榜缓存并重新拉取"),
@@ -62,7 +62,7 @@ async def dragon_tiger_daily(
 
 
 @router.get("/signals/dragon-tiger/{code}")
-async def dragon_tiger(code: str, date: str | None = None, days: int = 60, limit: int = 10):
+def dragon_tiger(code: str, date: str | None = None, days: int = 60, limit: int = 10):
     """单股龙虎榜；date=YYYY-MM-DD 时返回该日席位明细"""
     from services.lhb_fetch import fetch_lhb_stock
 
@@ -71,35 +71,35 @@ async def dragon_tiger(code: str, date: str | None = None, days: int = 60, limit
 
 # ── 限售解禁 ──
 @router.get("/signals/unlock/{code}")
-async def unlock_alert(code: str, days: int = 90):
+def unlock_alert(code: str, days: int = 90):
     from services.astock_data import unlock_calendar
     return {"code": code, "unlocks": unlock_calendar(code, days)}
 
 
 # ── 融资融券 ──
 @router.get("/signals/margin/{code}")
-async def margin_detail(code: str):
+def margin_detail(code: str):
     from services.astock_data import margin_trading
     return {"code": code, "history": margin_trading(code)}
 
 
 # ── 大宗交易 ──
 @router.get("/signals/block-trade/{code}")
-async def block_trades(code: str):
+def block_trades(code: str):
     from services.astock_data import block_trade
     return {"code": code, "trades": block_trade(code)}
 
 
 # ── 股东户数 ──
 @router.get("/signals/shareholders/{code}")
-async def shareholders(code: str):
+def shareholders(code: str):
     from services.astock_data import shareholder_change
     return {"code": code, "history": shareholder_change(code)}
 
 
 # ── 分红历史 ──
 @router.get("/signals/dividends/{code}")
-async def dividends(code: str):
+def dividends(code: str):
     from services.astock_data import dividend_history
     return {"code": code, "history": dividend_history(code)}
 
@@ -129,7 +129,7 @@ async def sync_mootdx_single(code: str):
 
 # ── 新浪财报 ──
 @router.get("/financials/sina/{code}")
-async def sina_report(code: str, report_type: str = "lrb"):
+def sina_report(code: str, report_type: str = "lrb"):
     """report_type: lrb(利润表) | fzb(负债表) | llb(现金流)"""
     from services.astock_data import sina_financial_report
     return {"code": code, "type": report_type, "data": sina_financial_report(code, report_type)}
@@ -137,7 +137,7 @@ async def sina_report(code: str, report_type: str = "lrb"):
 
 # ── 概念板块归属 ──
 @router.get("/concept-boards/{code}")
-async def concept_boards(code: str):
+def concept_boards(code: str):
     """个股所属全部板块（行业/概念/地域）+ BK码 + 涨跌幅。本地缓存优先，无则东财直连。"""
     from services.astock_data import concept_boards as _boards
     boards = _boards(code)
@@ -156,7 +156,7 @@ async def sync_concept_boards():
 
 # ── 同花顺一致预期 EPS ──
 @router.get("/consensus-eps/{code}")
-async def consensus_eps(code: str):
+def consensus_eps(code: str):
     """同花顺分析师一致预期 EPS（近3年）。"""
     from services.astock_data import consensus_eps as _eps
     return {"code": code, **_eps(code)}

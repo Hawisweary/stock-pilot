@@ -29,14 +29,12 @@ async def analyze_policy(stock_id: int, ai: bool = False):
 
 
 @router.get("/{stock_id}/policy")
-async def get_policy(stock_id: int):
-    import json
-    from services.policy_scorer import compute_policy_score
-    stock = execute_sql("SELECT code FROM stocks WHERE id=? AND is_active=1", (stock_id,))
-    if not stock: raise HTTPException(status_code=404)
-    result = compute_policy_score(stock_id, stock[0]["code"])
-    val = result.get("composite_score", result) if isinstance(result, dict) else result
-    return {"stock_id": stock_id, "composite_score": val}
+def get_policy(stock_id: int):
+    """最近一次存下的政策分;重算走 POST /{stock_id}/policy/analyze。"""
+    if not execute_sql("SELECT code FROM stocks WHERE id=? AND is_active=1", (stock_id,)):
+        raise HTTPException(status_code=404)
+    row = execute_sql("SELECT composite_score, date FROM policy_scores WHERE stock_id=? ORDER BY date DESC LIMIT 1", (stock_id,))
+    return {"stock_id": stock_id, "composite_score": row[0]["composite_score"] if row else None, "date": row[0]["date"] if row else None}
 
 
 @router.post("/policy/analyze-all")

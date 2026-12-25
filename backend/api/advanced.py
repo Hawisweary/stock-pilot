@@ -71,7 +71,7 @@ async def lhb_sync(
 
 
 @router.get("/eastmoney/margin/{stock_id}")
-async def get_margin(stock_id: int):
+def get_margin(stock_id: int):
     """获取个股融资融券"""
     import sqlite3
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
@@ -88,7 +88,7 @@ async def get_margin(stock_id: int):
 # v3.0: 辩论链路已移除。以下路由统一返回 410 Gone，保留注册避免客户端硬错误。
 
 @router.get("/debate/batch/plan")
-async def debate_batch_plan(**_):
+def debate_batch_plan(**_):
     raise _DEBATE_GONE
 
 
@@ -98,7 +98,7 @@ async def batch_debate(body: DebateBatchBody | None = None):
 
 
 @router.get("/debate/batch/history")
-async def debate_batch_history(**_):
+def debate_batch_history(**_):
     raise _DEBATE_GONE
 
 
@@ -108,7 +108,7 @@ async def run_debate(stock_id: int):
 
 
 @router.get("/debate/{stock_id}")
-async def get_debate(stock_id: int):
+def get_debate(stock_id: int):
     raise _DEBATE_GONE
 
 
@@ -132,7 +132,7 @@ async def run_fusion():
 
 
 @router.get("/fusion/quality")
-async def data_quality():
+def data_quality():
     """数据质量概览"""
     import sqlite3
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
@@ -168,14 +168,14 @@ async def sync_macro():
 
 
 @router.get("/macro/score")
-async def macro_score():
+def macro_score():
     """宏观环境评分"""
     from services.macro_sync import get_macro_score
     return get_macro_score()
 
 
 @router.get("/macro/indicators")
-async def macro_indicators(force: bool = Query(False, description="跳过宏观读缓存")):
+def macro_indicators(force: bool = Query(False, description="跳过宏观读缓存")):
     """宏观指标历史（读库，10 分钟内存缓存）"""
     import sqlite3
     from services.market_data_cache import cached_macro_indicators

@@ -1283,11 +1283,13 @@ def compute_and_persist_profiles(
     return written
 
 
-def get_stock_v5_score(stock_id: int) -> dict | None:
-    """实时计算 V5 并写入该股最新 comprehensive_scores 行。"""
+def get_stock_v5_score(stock_id: int, *, persist: bool = True) -> dict | None:
+    """实时计算 V5;persist=True 时写入该股最新 comprehensive_scores 行(抓完数据后用),只看不写传 False。"""
     result = compute_stock_v5_tiers(stock_id)
     if not result:
         return None
+    if not persist:
+        return _format_v5_response(result)
     conn = _db_connect()
     try:
         from services.comprehensive_store import resolve_calc_date

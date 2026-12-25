@@ -30,7 +30,7 @@ def track_error(module: str, error: str, context: dict = None):
 
 
 @router.get("/errors")
-async def list_errors(limit: int = 50):
+def list_errors(limit: int = 50):
     try:
         conn = sqlite3.connect(DB_PATH)
         conn.row_factory = sqlite3.Row
@@ -74,7 +74,7 @@ async def fix_policy_industry():
 
 
 @router.get("/features")
-async def feature_flags():
+def feature_flags():
     """前端模块开关（与 backend config 一致）"""
     from config import (
         ENABLE_ADVANCED,
@@ -128,7 +128,7 @@ async def feature_flags():
 
 
 @router.get("/gray-status")
-async def gray_status_api(client_key: str = None):
+def gray_status_api(client_key: str = None):
     from services.gray_release import gray_status
 
     return gray_status(client_key)
@@ -189,7 +189,7 @@ async def ml_sync_comprehensive_api(ml_weight: float = 0.08):
 
 
 @router.get("/jobs/{job_id}")
-async def job_status(job_id: str):
+def job_status(job_id: str):
     from services.job_queue import get_job
 
     job = get_job(job_id)
@@ -222,7 +222,7 @@ async def cancel_job_api(job_id: str):
 
 
 @router.get("/jobs")
-async def list_jobs(limit: int = 20):
+def list_jobs(limit: int = 20):
     from services.job_queue import list_jobs as _list
 
     jobs = _list(limit=limit)
@@ -241,7 +241,7 @@ async def list_jobs(limit: int = 20):
 
 
 @router.get("/upgrade-metrics")
-async def upgrade_metrics():
+def upgrade_metrics():
     """方案书 §4.1 — 行业覆盖率、利息保障缺失率、迁移进度"""
     from services.upgrade_monitor import get_upgrade_dashboard
 
@@ -249,14 +249,14 @@ async def upgrade_metrics():
 
 
 @router.get("/migration-progress")
-async def migration_progress():
+def migration_progress():
     from services.upgrade_monitor import get_migration_progress
 
     return get_migration_progress()
 
 
 @router.get("/pilot/summary")
-async def pilot_summary():
+def pilot_summary():
     import os
     import json
     from config import DATA_DIR
@@ -275,14 +275,14 @@ async def pilot_summary():
 
 
 @router.get("/pilot/score-compare")
-async def pilot_score_compare():
+def pilot_score_compare():
     from services.score_compare import run_compare
 
     return run_compare(pilot_only=True)
 
 
 @router.get("/status")
-async def system_status():
+def system_status():
     """系统健康检查（v3.0：加入 V5 覆盖率、schema 版本、scoring_mode）"""
     import config
     from migrations import CURRENT_SCHEMA_VERSION
