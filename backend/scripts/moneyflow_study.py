@@ -50,7 +50,7 @@ def _read(ids: tuple) -> pd.DataFrame:
         return pd.read_sql(
             "SELECT s.code, m.trade_date, m.buy_lg_amount + m.buy_elg_amount - m.sell_lg_amount - m.sell_elg_amount AS main, m.buy_elg_amount - m.sell_elg_amount AS elg, m.net_mf_amount AS net, "
             "m.buy_sm_amount + m.buy_md_amount + m.buy_lg_amount + m.buy_elg_amount AS buy, m.sell_sm_amount + m.sell_md_amount + m.sell_lg_amount + m.sell_elg_amount AS sell "
-            "FROM stocks s JOIN stock_moneyflow_l2_daily m ON m.stock_id = s.id WHERE s.market = 'A' AND s.id % 4 = ? AND m.trade_date BETWEEN ? AND ?", conn, params=ids)
+            "FROM stocks s JOIN stock_moneyflow_l2_daily m ON m.stock_id = s.id WHERE length(s.code) = 6 AND s.id % 4 = ? AND m.trade_date BETWEEN ? AND ?", conn, params=ids)
     finally:
         conn.close()
 
@@ -112,6 +112,8 @@ def main(argv=None) -> int:
     si.FORWARD = 22
     fl = flows(a.cache, "2016-01-01", P["valid"][1])
     s = si.load(P["train"][0], P["valid"][1], step=SPEC["step"], px=("open", "close"), basic=("total_mv", "turnover_rate", "pe_ttm"), staging=a.staging, tail_days=0)
+    if (n := int(fl["amt"].loc[P["train"][0]:].notna().sum(axis=1).median())) < 1500:
+        raise SystemExit(f"资金流每天只有 {n} 只,取数不对")
     fl = {c: x.reindex(index=s.close.index, columns=s.close.columns) for c, x in fl.items()}
     raw = {k: ratio(fl[c["col"]], fl["amt"], c["w"]).reindex(index=s.dates) for k, c in V.items()}
     z = {k: s.clean(x, neutral=True) for k, x in raw.items()}
