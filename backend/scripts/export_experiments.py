@@ -39,8 +39,18 @@ VIEWS = {
 BY_NAME = {"factor_admission": [("t", "单独看的检验值", "", 1.645, lambda m: m.get("t")),
                                 ("resid", "去掉已有因子后还剩", "", 1.645, lambda m: (m.get("resid") or {}).get("t"))]}
 BY_NAME["factor_merged"] = BY_NAME["factor_admission"]
+_ONE_T = [("t", "检验值", "", 1.645, lambda m: m.get("t"))]
+BY_NAME |= {k: _ONE_T for k in ("us_factor_admission", "us_factor_admission_fund", "us_alpha158_admission")}
+BY_NAME["us_composite"] = [*_ONE_T, ("excess", "每年多赚", "%", None, lambda m: m.get("net_ann_pct"))]
+BY_NAME["forecast_exclude"] = BY_NAME["worst_exclude"] = [
+    ("t", "策略平均的检验值", "", 1.645, lambda m: m["策略平均"]["t"]),
+    ("excess", "策略平均每年多赚", "%", None, lambda m: m["策略平均"]["diff_ann_pct"]),
+    ("pool", "整个股票池每年多赚", "%", None, lambda m: m["股票池"]["diff_ann_pct"])]
+BY_NAME["delay_cost"] = [(f"d{k}", f"晚 {k} 天,每年差多少", "%", None, lambda m, k=k: m[f"晚{k}天"]["diff_ann_pct"]) for k in (1, 2, 5)]
+FLIP = ("factor_admission", "factor_merged", "us_factor_admission", "us_factor_admission_fund", "us_alpha158_admission")   # 越低越好的翻过来看
+SHOW = {"us_alpha158_admission": 20}                # 做法太多的只列前一段最强的几种,总数记在 tried
 
-# 每个实验的白话说明。outcome:没通过 / 通过 / 部分通过
+# 每个实验的白话说明。outcome:没通过 / 通过 / 部分通过 / 只测量(没有门槛的)
 META = {
     "reversal_a": {
         "title": "买最近跌得最多的股票", "group": "选股", "outcome": "没通过",
@@ -107,6 +117,48 @@ META = {
         "rule": "扣掉费用后要比整个股票池平均买多赚,不算费用时还要比同样只数随便挑的强。两段都要做到",
         "result": "8 个都没过。追涨的动量和行业轮动差得最多,只有买高股息的两段都没输给股票池,但也可能是运气。",
         "next": "这些策略只当学习和对照,不拿来真买。要不要停掉在用的模拟组合,由你定。"},
+    "worst_exclude": {
+        "title": "财报最差的、刚涨太多的不买", "group": "选股", "outcome": "部分通过",
+        "rule": "选股前先去掉,扣掉手续费后跟不去掉时比。三种去法一起校正,两段都要多赚,而且不像是运气",
+        "result": "近 20 日涨得最多的 5% 不买,过了:整个股票池每年多赚 0.9% 和 1.8%。策略那边的好处主要来自双均线一个。只去掉财报质量最差的两成,后一段没站住。",
+        "next": "当作以后新选股方法的默认条件。现有策略去掉以后大多仍输给股票池平均,不为它改。"},
+    "forecast_exclude": {
+        "title": "业绩预告最差的不买", "group": "选股", "outcome": "没通过",
+        "rule": "预告排在最差两成的公司 60 个交易日内不买,跟不去掉时比。两段都要多赚,而且不像是运气",
+        "result": "方向是对的,但每年只多赚 0.2% 到 0.6%,分不清是不是运气。",
+        "next": "不采用。业绩公布这条线到此为止。"},
+    "delay_cost": {
+        "title": "晚一天成交会少赚多少", "group": "仓位和风控", "outcome": "只测量",
+        "rule": "同一份名单,正常是次日开盘买,这里再晚 1、2、5 个交易日。只对晚 1 天下结论,八种策略一起校正",
+        "result": "没有哪种策略明显怕晚一天。买高股息和财报质量好的,晚几天几乎没差别。动量和行业轮动晚了反而亏得少,因为它们刚买进的头几天跌得最多。",
+        "next": "不用为了抢时间改执行方式。"},
+    "earnings_drift": {
+        "title": "财报公布后会不会继续涨", "group": "因子", "outcome": "没通过",
+        "rule": "公布后 20 个交易日,超预期最多的一组扣掉手续费后还要多赚。两段都要过",
+        "result": "能排出好坏,但最好的一组 20 天只多赚 0.1% 到 0.3%,不够付手续费。",
+        "next": "不拿来选股。"},
+    "earnings_alerts": {
+        "title": "业绩预告公布后会不会继续涨", "group": "因子", "outcome": "没通过",
+        "rule": "和财报那次同一套,加上预告和快报",
+        "result": "效果比正式财报大,但扣掉手续费后,后一段还是亏的。",
+        "next": "不拿来选股。"},
+    "us_factor_admission": {
+        "title": "美股:13 个价格和成交类因子", "group": "美股", "outcome": "没通过",
+        "rule": "标普 500 里,能不能排出之后 20 个交易日的好坏。一起校正,两段都要过",
+        "result": "一个都没留下。", "next": "先放下美股选股。"},
+    "us_factor_admission_fund": {
+        "title": "美股:15 个财报因子", "group": "美股", "outcome": "没通过",
+        "rule": "和价格类那次同一套。财报用首次公布的数,公布后的下一个交易日才能用",
+        "result": "一个都没留下,其中一个因为数据不够没法判。", "next": "先放下美股选股。"},
+    "us_alpha158_admission": {
+        "title": "美股:Alpha158 逐个看", "group": "美股", "outcome": "没通过",
+        "rule": "和前两批同一套,157 个一起校正",
+        "result": "单独看前一段有 41 个像是有用,一起校正后一个不剩,最靠前的几个后一段多数反过来。",
+        "next": "先放下美股选股。"},
+    "us_composite": {
+        "title": "美股:把因子合起来", "group": "美股", "outcome": "没通过",
+        "rule": "七种合法,每年重新训练,只预测没见过的年份。排序和扣掉手续费后的收益两段都要过",
+        "result": "七种都没过。", "next": "先放下美股选股。以后要做,改看中小盘,配合财报事件。"},
 }
 
 
@@ -130,6 +182,17 @@ def label(experiment: str, variant: str) -> str:
     if experiment == "factor_admission":
         from scripts.factor_admission import LABEL
         return LABEL[variant]
+    if experiment == "delay_cost":
+        from scripts.strategy_checkup import LABEL
+        return {"质量前50": "财报质量最好的 50 只"}.get(variant) or LABEL[variant]
+    if experiment == "us_factor_admission":
+        from services.us_factors import FACTORS
+        return FACTORS[variant][0]
+    if experiment == "us_factor_admission_fund":
+        from services.us_fundamentals import FACTORS
+        return FACTORS[variant][0]
+    if experiment in ("worst_exclude", "forecast_exclude"):
+        return {"质量最差两成": "财报质量最差的两成", "涨最多的5%": "近 20 日涨最多的 5%", "净利最差两成": "预告净利最差的两成", "跳空最差两成": "公布当天跌得最多的两成"}.get(variant, variant)
     if experiment == BASELINE:
         return variant.replace("前", "预测最好的前 ") + " 只"
     return FIN.get(variant, variant) if experiment == "fin_factors" else variant
@@ -146,7 +209,7 @@ def _mul(a, k):
 def _passed(trial: dict, runs: Path) -> bool:
     """框架跑的实验,判定在 result.json;单独脚本跑的,判定写在账本的 conclusion 里。"""
     if trial["conclusion"]:
-        return trial["conclusion"].startswith("通过")
+        return trial["conclusion"].startswith(("通过", "收下"))
     return bool(json.loads((runs / trial["run_id"] / "result.json").read_text())["verdict"][trial["variant"]]["pass"])
 
 
@@ -174,15 +237,18 @@ def build(root: Path) -> dict:
         variants = []
         for v, seg in mine.items():
             m = {k: json.loads(t["metrics_json"]) for k, t in seg.items()}
-            if name in ("factor_admission", "factor_merged") and m["train"]["ic"] < 0:       # 方向由前一段定:越低越好的翻过来看
+            if name in FLIP and m["train"].get("ic") is not None and m["train"]["ic"] < 0:       # 方向由前一段定
                 for x in m.values():
-                    x["t"] = -x["t"]
+                    x["t"] = None if x.get("t") is None else -x["t"]
                     if x.get("resid"):
                         x["resid"]["t"] = -x["resid"]["t"]
             variants.append({"name": label(name, v), "passed": _passed(seg["valid"], runs) and _passed(seg["train"], runs),
-                             "values": {key: [get(m["train"]), get(m["valid"])] for key, _, _, _, get in views}})
+                             "values": {key: [x if x is None else round(x, 3) for x in (get(m["train"]), get(m["valid"]))] for key, _, _, _, get in views}})
+        tried = len(variants)
+        if name in SHOW:
+            variants = sorted(variants, key=lambda v: -abs(v["values"]["t"][0] or 0))[:SHOW[name]]
         out.append({
-            "id": name, "version": s["version"], "date": s["registered_at"][:10], **META[name], "question": spec["question"],
+            "id": name, "tried": tried, "version": s["version"], "date": s["registered_at"][:10], **META[name], "question": spec["question"],
             "periods": {k: spec["periods"][k] for k in ("train", "valid")},
             "views": [{"key": k, "label": lb, "unit": u, "threshold": spec["rule"].get(th) if isinstance(th, str) else th}
                       for k, lb, u, th, _ in views],

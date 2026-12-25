@@ -12,9 +12,9 @@ def test_snapshot_is_complete():
     d = load()
     assert {e["id"] for e in d["experiments"]} == set(ex.META)
     for e in d["experiments"]:
-        assert e["outcome"] in ("通过", "部分通过", "没通过") and e["variants"]
+        assert e["outcome"] in ("通过", "部分通过", "没通过", "只测量") and 0 < len(e["variants"]) <= e["tried"]
         n = sum(v["passed"] for v in e["variants"])
-        assert (n > 0) == (e["outcome"] != "没通过"), e["id"]           # 说明里的结论要和账本的判定一致
+        assert (n > 0) == (e["outcome"] not in ("没通过", "只测量")), e["id"]           # 说明里的结论要和账本的判定一致
         for v in e["variants"]:
             assert set(v["values"]) == {w["key"] for w in e["views"]}
             assert all(len(x) == 2 for x in v["values"].values())

@@ -15,5 +15,5 @@ PATH = Path(__file__).with_name("experiment_log.json")
 def load() -> dict:
     d = json.loads(PATH.read_text(encoding="utf-8"))
     vs = [v for e in d["experiments"] for v in e["variants"]]
-    d["totals"] = {"experiments": len(d["experiments"]), "variants": len(vs), "passed": sum(v["passed"] for v in vs)}
+    d["totals"] = {"experiments": len(d["experiments"]), "variants": sum(e["tried"] for e in d["experiments"]), "passed": sum(v["passed"] for v in vs)}
     return d

@@ -9,7 +9,7 @@ import { zh } from "@/lib/zh";
 type View = { key: string; label: string; unit: string; threshold: number | null };
 type Variant = { name: string; passed: boolean; values: Record<string, (number | null)[]> };
 export type Experiment = {
-  id: string; version: number; date: string; title: string; group: string; outcome: "通过" | "部分通过" | "没通过";
+  id: string; version: number; date: string; title: string; group: string; outcome: "通过" | "部分通过" | "没通过" | "只测量"; tried: number;
   rule: string; result: string; next: string; periods: { train: string[]; valid: string[] }; views: View[]; variants: Variant[];
 };
 export type Pick = { name: string; segment: "train" | "valid"; net_excess_ann_pct: number; net_excess_t: number; by_start_min: number; by_start_max: number; turnover: number; ic: number };
@@ -19,7 +19,7 @@ export type Log = {
   baseline: { id: string; deciles: Record<"train" | "valid", { start: string; end: string; excess_ann_pct: number[]; t: number[] }>; picks: Pick[] };
 };
 
-const GROUPS = ["选股", "因子", "仓位和风控"];
+const GROUPS = ["选股", "因子", "仓位和风控", "美股"];
 const color = (ok: boolean) => (ok ? "var(--primary)" : "var(--muted-foreground)");
 export const signed = (v: number | null | undefined, digits = 1) => {
   if (v == null) return "—";
@@ -84,7 +84,7 @@ function Detail({ e }: { e: Experiment }) {
   const view = e.views.find((v) => v.key === key) ?? e.views[0];
   const n = e.variants.filter((v) => v.passed).length;
   return (
-    <Panel title={`${zh(e.title)}：${e.variants.length} 种做法，${n ? `${n} 种过了门槛` : "都没过门槛"}`} sub={`${zh(e.rule)}。`}>
+    <Panel title={`${zh(e.title)}：${e.tried} 种${e.outcome === "只测量" ? "策略" : `做法，${n ? `${n} 种过了门槛` : "都没过门槛"}`}`} sub={`${zh(e.rule)}。`}>
       <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2">
         {e.views.length > 1
           ? <Switch label="看哪个数" options={e.views.map((v) => ({ id: v.key, label: zh(v.label) + (v.unit ? `（${v.unit}）` : "") }))} value={view.key} onChange={setKey} />
@@ -92,6 +92,7 @@ function Detail({ e }: { e: Experiment }) {
         <SegLegend />
       </div>
       <SegDots e={e} view={view} />
+      {e.tried > e.variants.length && <p className="mt-2 text-xs text-muted-foreground">只列前一段最强的 {e.variants.length} 种，共试了 {e.tried} 种。</p>}
       <dl className="mt-5 grid grid-cols-[5.5em_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm leading-relaxed">
         <dt className="text-muted-foreground">结果</dt><dd>{zh(e.result)}</dd>
         <dt className="text-muted-foreground">现在怎么办</dt><dd>{zh(e.next)}</dd>
@@ -104,7 +105,7 @@ function Detail({ e }: { e: Experiment }) {
 
 export function ExperimentLog({ d, picked, onPick }: { d: Log; picked: string | null; onPick: (id: string) => void }) {
   const cur = d.experiments.find((e) => e.id === picked) ?? d.experiments[0];
-  const good = d.experiments.filter((e) => e.outcome !== "没通过");
+  const good = d.experiments.filter((e) => e.outcome.endsWith("通过") && e.outcome !== "没通过");
   const pick = (id: string) => {
     onPick(id);
     if (window.innerWidth < 1024) document.getElementById("exp-detail")?.scrollIntoView({ behavior: "smooth" });
@@ -128,7 +129,7 @@ export function ExperimentLog({ d, picked, onPick }: { d: Log; picked: string | 
                   <button key={e.id} type="button" aria-pressed={e.id === cur.id} onClick={() => pick(e.id)}
                     className="block w-full rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-[var(--glass-sel)] aria-pressed:bg-[var(--glass-sel)] aria-pressed:font-medium">
                     {zh(e.title)}
-                    <span className="mt-1 flex items-center gap-[3px]" aria-label={`${e.variants.length} 种做法，${e.variants.filter((v) => v.passed).length} 种过了门槛`}>
+                    <span className="mt-1 flex items-center gap-[3px]" aria-label={`${e.tried} 种做法，${e.variants.filter((v) => v.passed).length} 种过了门槛`}>
                       {e.variants.map((v) => <i key={v.name} className="h-1.5 w-3 min-w-0 shrink rounded-full" style={{ background: v.passed ? "var(--primary)" : "color-mix(in srgb, var(--muted-foreground) 35%, transparent)" }} />)}
                       <span className="ml-1.5 shrink-0 whitespace-nowrap text-xs font-normal text-muted-foreground">{e.outcome}</span>
                     </span>
