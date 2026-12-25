@@ -28,6 +28,10 @@ ArcticDB(阶段 2 / D7)建好之前先把原始数据落盘,之后由导入脚�
 业绩预告 / 快报(--sets alerts):
   alerts/{forecast,express}/YYYYMMDD.parquet   按报告期整市场拉;ann_date 是这次公告日,first_ann_date 是首次公告日
 
+指数日线(--sets index_daily,D25 市场状态研究用;每次整段重拉,文件很小):
+  index_daily/{指数}.parquet              宽基指数,2005 年起
+  sw_daily/{行业指数}.parquet             申万 2021 版一级行业指数,接口有多早取多早
+
 主机上运行时避让调度任务:有调度子进程(run_scheduled_job)在跑,或临近开盘 / 每日 / 夜间 / 技术面重试
 任务的开始时刻,就暂停,不和它们抢 Tushare 每分钟额度。原始数据只在本地使用,不外发(Tushare 条款)。
 """
@@ -50,8 +54,9 @@ import config  # noqa: E402
 CN = ZoneInfo("Asia/Shanghai")
 DEFAULT_OUT = Path(config.DATA_DIR) / "staging" / "tushare"
 DAILY_SETS = ("daily", "adj_factor", "daily_basic")
-ALL_SETS = ("base", "fin", "sw", "index_weight", "namechange", "alerts")
+ALL_SETS = ("base", "fin", "sw", "index_weight", "namechange", "alerts", "index_daily")
 INDEXES = ("000300.SH", "000905.SH", "000906.SH", "000852.SH")  # 沪深 300、中证 500、中证 800、中证 1000
+BROAD = ("000001.SH", "399001.SZ", "000016.SH", "000300.SH", "000905.SH", "000906.SH", "000852.SH", "399006.SZ")  # 上证、深成、上证 50、沪深 300、中证 500 / 800 / 1000、创业板
 
 # 默认不返回的字段(Tushare 文档"默认显示 = N",2026-12-02 核对);请求时与默认列合并成全字段
 FIN_EXTRA = {
@@ -326,6 +331,26 @@ def download_index_weight(pro, out: Path, end: str, respect: bool) -> dict:
     return stats
 
 
+def download_index_daily(pro, out: Path, end: str, respect: bool) -> dict:
+    """宽基指数和申万一级行业指数日线,整段取;行数比已有文件少就不覆盖。"""
+    import pandas as pd
+
+    sw = pd.read_parquet(out / "sw" / "classify_SW2021.parquet")
+    jobs = [("index_daily", pro.index_daily, c) for c in BROAD] + [("sw_daily", pro.sw_daily, c) for c in sw.loc[sw["level"] == "L1", "index_code"]]
+    stats = {"index_daily": {}, "sw_daily": {}}
+    for name, fn, code in jobs:
+        df = fetch_all(fn, respect, ts_code=code, start_date="20050101", end_date=end)
+        path = out / name / f"{code}.parquet"
+        if df.empty or (path.exists() and len(df) < len(pd.read_parquet(path, columns=["trade_date"]))):
+            stats[name][code] = "空或变少,没写"
+            continue
+        df = df.drop_duplicates("trade_date").sort_values("trade_date")
+        write_parquet(df, path)
+        stats[name][code] = [len(df), str(df["trade_date"].iloc[0]), str(df["trade_date"].iloc[-1])]
+    log(f"[指数日线] {stats}")
+    return stats
+
+
 def download_namechange(pro, out: Path, end: str, respect: bool) -> dict:
     res = {}
     for y in range(2015, int(end[:4]) + 1):
@@ -416,6 +441,8 @@ def main() -> int:
     if "fin" in sets:
         st = download_fin(pro, out, end, respect)
         summary["fin"] = {k: {**v, "n_empty": len(v["empty"])} for k, v in st.items()}
+    if "index_daily" in sets:
+        summary["index_daily"] = download_index_daily(pro, out, end, respect)
     if "sw" in sets:
         summary["sw"] = download_sw(pro, out, respect)
     if "index_weight" in sets:
