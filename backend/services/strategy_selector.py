@@ -362,13 +362,13 @@ def _select_dividend_defensive(
         {join_cs}
         LEFT JOIN (
             SELECT stock_id,
-                   COALESCE(dividend_yield, dividend_yield_ttm) AS dividend_yield
+                   COALESCE(dividend_yield_ttm, dividend_yield) AS dividend_yield
             FROM valuation_snapshots v1
-            WHERE COALESCE(v1.dividend_yield, v1.dividend_yield_ttm) IS NOT NULL
+            WHERE COALESCE(v1.dividend_yield_ttm, v1.dividend_yield) IS NOT NULL
               AND v1.as_of_date = (
                 SELECT MAX(v2.as_of_date) FROM valuation_snapshots v2
                 WHERE v2.stock_id = v1.stock_id
-                  AND COALESCE(v2.dividend_yield, v2.dividend_yield_ttm) IS NOT NULL
+                  AND COALESCE(v2.dividend_yield_ttm, v2.dividend_yield) IS NOT NULL
               )
         ) vs ON vs.stock_id = s.id
         WHERE s.is_active=1
@@ -642,11 +642,11 @@ def load_dividend_yield_snap(
     snap: dict[str, dict[str, float]] = {}
     rows = conn.execute(
         """SELECT s.code, vs.as_of_date,
-                  COALESCE(vs.dividend_yield, vs.dividend_yield_ttm) AS dy
+                  COALESCE(vs.dividend_yield_ttm, vs.dividend_yield) AS dy
            FROM valuation_snapshots vs
            JOIN stocks s ON s.id = vs.stock_id AND s.is_active = 1
            WHERE vs.as_of_date BETWEEN ? AND ?
-             AND COALESCE(vs.dividend_yield, vs.dividend_yield_ttm) IS NOT NULL""",
+             AND COALESCE(vs.dividend_yield_ttm, vs.dividend_yield) IS NOT NULL""",
         (start_str, end_str),
     ).fetchall()
     for code, as_of, dy in rows:

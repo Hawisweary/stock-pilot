@@ -202,6 +202,8 @@ def test_impute_v5_tables():
         pe2 = conn.execute("SELECT pe_ttm FROM valuation_snapshots WHERE stock_id=2 AND as_of_date=?", (today,)).fetchone()[0]
         cfo2 = conn.execute("SELECT cfo_np FROM stock_v5_metrics WHERE stock_id=2 AND calc_date=?", (today,)).fetchone()[0]
         assert pe1 == 15.0  # forward fill
+        dy = conn.execute("SELECT dividend_yield FROM valuation_snapshots WHERE stock_id=1 AND as_of_date=?", (today,)).fetchone()[0]
+        assert dy is None and "dividend_yield" not in result["valuation_snapshots"]      # 股息率空 = 没分红,不填
         assert pe2 == 15.0  # industry median
         assert cfo2 == 0.5  # industry median
 

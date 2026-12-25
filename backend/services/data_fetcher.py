@@ -844,7 +844,8 @@ class DataFetcher:
                        VALUES (?, ?, ?, ?, ?, ?, 'tencent')
                        ON CONFLICT(stock_id, as_of_date) DO UPDATE SET
                          pe_ttm=excluded.pe_ttm, pb=excluded.pb,
-                         market_cap=excluded.market_cap, dividend_yield=excluded.dividend_yield""",
+                         market_cap=excluded.market_cap,
+                         dividend_yield=COALESCE(valuation_snapshots.dividend_yield, excluded.dividend_yield)""",
                     (
                         stock_id,
                         as_of,
@@ -862,12 +863,15 @@ class DataFetcher:
             return 0
 
     def _calc_dividend_yield(self, code: str, price: float) -> float | None:
-        """从分红历史计算股息率"""
+        """近 12 个月已除息的现金分红 ÷ 股价(%)。取不到分红记录返回 None,有记录但近 12 个月没分红返回 0。"""
         try:
             from services.data_sources import dividend_history
-            divs = dividend_history(code, page_size=1)
+            divs = dividend_history(code, page_size=20)
             if divs and price > 0:
-                return round(divs[0]["bonus_rmb"] / price * 100, 2)
+                today = datetime.now().date()
+                lo, hi = (today - timedelta(days=365)).isoformat(), today.isoformat()
+                per10 = sum(float(d["bonus_rmb"] or 0) for d in divs if lo < str(d["date"]) <= hi)   # 东财给的是每 10 股派多少
+                return round(per10 / 10 / price * 100, 2)
         except Exception:
             pass
         return None

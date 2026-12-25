@@ -181,7 +181,7 @@ def impute_v5_tables(conn: sqlite3.Connection, days: int = 90) -> dict[str, dict
         industries,
         "valuation_snapshots",
         "as_of_date",
-        ["pe_ttm", "pb", "dividend_yield"],
+        ["pe_ttm", "pb"],          # 股息率不填:空的意思是没分红,填旧值或行业中位数会让不分红的股票进红利防御
         days,
     )
     result["stock_v5_metrics"] = _impute_table(

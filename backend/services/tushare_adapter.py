@@ -286,8 +286,9 @@ def _parse_daily_basic_row(r: Any) -> dict[str, Any]:
         "turnover_rate": _f(r.get("turnover_rate")),
         "turnover_rate_f": _f(r.get("turnover_rate_f")),
         "volume_ratio": _f(r.get("volume_ratio")),
-        "dividend_yield": _f(r.get("dv_ratio")),
-        "dividend_yield_ttm": _f(r.get("dv_ttm")),
+        # Tushare 对没分红的股票留空 = 0。dv_ratio 按上一年度的分红算,dv_ttm 按近 12 个月
+        "dividend_yield": _f(r.get("dv_ratio")) or 0.0,
+        "dividend_yield_ttm": _f(r.get("dv_ttm")) or 0.0,
         "total_share": _f(r.get("total_share")),
         "float_share": _f(r.get("float_share")),
         "free_share": _f(r.get("free_share")),
