@@ -129,6 +129,7 @@ REGIME_GUIDANCE: dict[str, dict[str, Any]] = {
 
 CORR_SAMPLE_SIZE = 120
 REGIME_MIN_BARS = 65
+PERSISTENCE_WARMUP = 30  # 重算确认状态时往前多读的天数
 
 
 @dataclass(frozen=True)
@@ -1305,35 +1306,19 @@ def apply_regime_persistence(
     min_days_for: Optional[Any] = None,
     default: str = "oscillation",
 ) -> list[str]:
-    """连续 N 天相同 raw 状态才确认；N 可全局或按状态不对称；短 run 继承前一已确认状态。"""
+    """连续 N 天相同 raw 状态才确认,从确认那天起生效;N 可全局或按状态不对称;没确认的日子沿用前一个已确认状态。
+
+    2026-12-26 前会把整段倒填成新状态,等于提前 N − 1 天知道(历史上 16% 的日子受影响,择时收益虚高约一倍,见 D25)。
+    """
     if min_days_for is None and min_days <= 1:
         return list(raw_states)
-    n = len(raw_states)
-    if n == 0:
-        return []
-
-    def _required(state: str) -> int:
-        if min_days_for is not None:
-            return max(1, int(min_days_for(state)))
-        return max(1, min_days)
-
-    confirmed = [default] * n
-    i = 0
-    while i < n:
-        state = raw_states[i]
-        j = i + 1
-        while j < n and raw_states[j] == state:
-            j += 1
-        need = _required(state)
-        if j - i >= need:
-            for k in range(i, j):
-                confirmed[k] = state
-        elif i > 0:
-            prev = confirmed[i - 1]
-            for k in range(i, j):
-                confirmed[k] = prev
-        i = j
-    return confirmed
+    out, cur, run = [], default, 0
+    for i, state in enumerate(raw_states):
+        run = run + 1 if i and raw_states[i - 1] == state else 1
+        if run >= max(1, int(min_days_for(state) if min_days_for is not None else min_days)):
+            cur = state
+        out.append(cur)
+    return out
 
 
 def persistence_min_days_for_regime(regime: str) -> int:
@@ -1389,16 +1374,19 @@ def recompute_regime_persistence(
 
     rows = conn.execute(
         """SELECT trade_date, regime_raw, regime_csi800_raw,
-                  price_vs_ma60, price_vs_ma60_csi800
+                  price_vs_ma60, price_vs_ma60_csi800, regime, regime_csi800
            FROM market_regime_daily
            WHERE regime_csi800 IS NOT NULL OR regime IS NOT NULL
            ORDER BY trade_date DESC LIMIT ?""",
-        (days,),
+        (days + PERSISTENCE_WARMUP,),
     ).fetchall()
     if not rows:
         return {"updated_rows": 0, "min_days": symmetric_days}
 
     ordered = list(reversed(rows))
+    skip = max(0, len(ordered) - days)  # 多读的这段只用来接上前面的状态,不写回
+    seed300 = str(ordered[0][5] or "oscillation") if skip else "oscillation"
+    seed800 = str(ordered[0][6] or ordered[0][5] or "oscillation") if skip else "oscillation"
     dates = [r[0] for r in ordered]
     raw300 = [str(r[1] or "oscillation") for r in ordered]
     raw800 = [str(r[2] or r[1] or "oscillation") for r in ordered]
@@ -1407,11 +1395,13 @@ def recompute_regime_persistence(
 
     conf300 = apply_regime_persistence(
         raw300,
+        default=seed300,
         min_days=symmetric_days,
         min_days_for=persist_fn if use_asymmetric else None,
     )
     conf800 = apply_regime_persistence(
         raw800,
+        default=seed800,
         min_days=symmetric_days,
         min_days_for=persist_fn if use_asymmetric else None,
     )
@@ -1420,6 +1410,8 @@ def recompute_regime_persistence(
     after_dist: dict[str, int] = {}
     updated = 0
     for i, td in enumerate(dates):
+        if i < skip:
+            continue
         b300_raw = regime_bucket(raw300[i], pv300[i])
         b800_raw = regime_bucket(raw800[i], pv800[i])
         before_dist[b800_raw] = before_dist.get(b800_raw, 0) + 1
@@ -1465,7 +1457,7 @@ def recompute_regime_persistence(
             "oscillation": config.REGIME_OSC_CONFIRM_DAYS,
         } if use_asymmetric else None,
         "min_days": symmetric_days,
-        "start_date": dates[0],
+        "start_date": dates[skip],
         "end_date": dates[-1],
         "bucket_distribution_raw_csi800": before_dist,
         "bucket_distribution_confirmed_csi800": after_dist,

@@ -38,7 +38,7 @@ def test_asymmetric_keeps_short_trend_down():
         id="asymmetric", label="asym", asymmetric=True, down_days=2,
     )
     buckets = confirmed_buckets_for_variant(series, variant)
-    assert buckets.count("trend_down") == 2
+    assert buckets == ["oscillation"] + ["trend_down"] * 3 + ["oscillation"] * 3  # 第 2 天确认下跌,第 3 天震荡才确认切走
 
 
 def test_score_prefers_adequate_trend_down_sample():

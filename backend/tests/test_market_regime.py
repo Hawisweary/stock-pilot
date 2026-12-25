@@ -250,8 +250,8 @@ def test_sync_regime_dual_writes_both(monkeypatch):
 def test_apply_regime_persistence_merges_short_runs():
     raw = ["oscillation"] * 3 + ["strong_trend_up"] * 8 + ["oscillation"] * 2
     confirmed = apply_regime_persistence(raw, min_days=5)
-    assert confirmed[:3] == ["oscillation"] * 3
-    assert confirmed[3:11] == ["strong_trend_up"] * 8
+    assert confirmed[:7] == ["oscillation"] * 7  # 第 5 天才确认,之前几天不倒填
+    assert confirmed[7:11] == ["strong_trend_up"] * 4
     # 末尾 2 日震荡不足 5 天，继承前段趋势
     assert confirmed[11:] == ["strong_trend_up"] * 2
 
@@ -276,9 +276,10 @@ def test_apply_regime_persistence_asymmetric_down_faster():
         min_days=5,
         min_days_for=lambda r: 2 if regime_bucket(r) == "trend_down" else 5,
     )
-    assert confirmed[5:7] == ["weak_trend_down"] * 2
-    assert confirmed[12:15] == ["weak_trend_down"] * 3
-    assert confirmed.count("weak_trend_down") == 5
+    assert confirmed[5:7] == ["oscillation", "weak_trend_down"]
+    assert confirmed[7:11] == ["weak_trend_down"] * 4  # 震荡没满 5 天,沿用
+    assert confirmed[11:13] == ["oscillation"] * 2
+    assert confirmed[13:15] == ["weak_trend_down"] * 2
     th = default_regime_thresholds()
     regime = classify_regime_state(
         rsi=62,
@@ -425,3 +426,31 @@ def test_get_regime_layers_for_date():
     assert layers["layers"]["hmm"]["bucket"] == "oscillation"
     assert layers["all_aligned"] is False
     assert "hmm" in layers["diverged_layers"]
+
+
+def test_daily_recompute_equals_one_pass_and_never_looks_ahead():
+    """每天滚动重算最近一段 = 一次性整段重算;当天写下的标签以后不会再变。"""
+    import random
+    import sqlite3
+
+    from services.market_regime import persistence_min_days_for_regime
+
+    rng, raw = random.Random(3), []
+    while len(raw) < 160:
+        raw += [rng.choice(["oscillation", "strong_trend_up", "weak_trend_down", "high_volatility"])] * rng.randint(1, 12)
+    raw = raw[:160]
+    want = apply_regime_persistence(raw, min_days_for=persistence_min_days_for_regime)
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        """CREATE TABLE market_regime_daily (trade_date TEXT PRIMARY KEY, regime TEXT, regime_label TEXT, regime_csi800 TEXT, regime_csi800_label TEXT,
+           regime_bucket_csi300 TEXT, regime_bucket_csi800 TEXT, regime_label_agreement INT, regime_bucket_agreement INT, regime_raw TEXT, regime_csi800_raw TEXT,
+           regime_bucket_csi300_raw TEXT, regime_bucket_csi800_raw TEXT, price_vs_ma60 REAL, price_vs_ma60_csi800 REAL, updated_at TEXT)"""
+    )
+    live = []
+    for i, s in enumerate(raw):
+        conn.execute("INSERT INTO market_regime_daily (trade_date, regime, regime_csi800, regime_raw, regime_csi800_raw) VALUES (?,?,?,?,?)", (f"d{i:04d}", s, s, s, s))
+        out = recompute_regime_persistence(conn, days=20)
+        assert out["updated_rows"] == min(i + 1, 20)
+        live.append(conn.execute("SELECT regime FROM market_regime_daily ORDER BY trade_date DESC LIMIT 1").fetchone()[0])
+    assert live == want
+    assert [r[0] for r in conn.execute("SELECT regime_csi800 FROM market_regime_daily ORDER BY trade_date")] == want

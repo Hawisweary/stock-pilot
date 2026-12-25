@@ -19,7 +19,7 @@ def test_confirm_starts_on_confirmation_day():
     need = mr.persistence_min_days_for_regime("strong_trend_up")
     got = rs.confirm(raw)
     assert got == ["oscillation"] * (3 + need - 1) + ["strong_trend_up"] * (7 - need + 1)
-    assert mr.apply_regime_persistence(raw, min_days_for=mr.persistence_min_days_for_regime)[3] == "strong_trend_up"   # 线上的会倒填
+    assert rs.backfilled(raw) == raw                                # 旧写法:第一天就知道
 
 
 def test_features_match_production_and_short_window_is_enough():

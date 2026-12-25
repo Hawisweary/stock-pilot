@@ -67,14 +67,21 @@ def features(px: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame.from_dict(rows, orient="index")[["regime", *MORE]]
 
 
-def confirm(raw: list[str], need=mr.persistence_min_days_for_regime, default: str = "oscillation") -> list[str]:
-    """连续 need 天才确认,从确认那天起生效。线上的 apply_regime_persistence 会把整段倒填成新状态。"""
-    out, cur, run = [], default, 0
-    for i, s in enumerate(raw):
-        run = run + 1 if i and raw[i - 1] == s else 1
-        if run >= need(s):
-            cur = s
-        out.append(cur)
+def confirm(raw: list[str]) -> list[str]:
+    """连续几天才确认,从确认那天起生效。"""
+    return mr.apply_regime_persistence(raw, min_days_for=mr.persistence_min_days_for_regime)
+
+
+def backfilled(raw: list[str], default: str = "oscillation") -> list[str]:
+    """线上 2026-12-26 前的写法:够天数的整段都算新状态(倒填),只用来量它虚高多少。"""
+    out: list[str] = []
+    i = 0
+    while i < len(raw):
+        j = i
+        while j < len(raw) and raw[j] == raw[i]:
+            j += 1
+        out += [raw[i] if j - i >= mr.persistence_min_days_for_regime(raw[i]) else out[-1] if out else default] * (j - i)
+        i = j
     return out
 
 
@@ -224,7 +231,7 @@ def signals(px: pd.DataFrame, every: int) -> tuple[pd.DataFrame, pd.DataFrame]:
     X, start = f[FEATS].to_numpy(float), SPEC["models"]["min_days"] + 21
     raw = f["regime"].tolist()
     st = pd.DataFrame({"规则": [mr.regime_bucket(s) for s in confirm(raw)], "跳跃": jump_states(X, start, every), "HMM": hmm_states(X, start), "聚类": cluster_states(X, start)}, index=f.index)
-    st["规则(倒填)"] = [mr.regime_bucket(s) for s in mr.apply_regime_persistence(raw, min_days_for=mr.persistence_min_days_for_regime)]
+    st["规则(倒填)"] = [mr.regime_bucket(s) for s in backfilled(raw)]
     st["HMM(回看)"] = hindsight_hmm(X)
     st.iloc[:start] = None
     pos = st.apply(lambda c: c.map(SPEC["position"])).astype(float)
