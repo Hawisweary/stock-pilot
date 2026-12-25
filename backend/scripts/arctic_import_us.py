@@ -146,9 +146,12 @@ def assemble(inst: str, wins, windows: list[tuple[str, str | None]], staging: Pa
         return pd.DataFrame(), notes
     df = pd.concat(parts).reset_index().sort_values(["date", "prio"])
     df = df.drop_duplicates("date", keep="first").set_index("date").drop(columns="prio")
-    for i, day, col, v in uu.YF_EVENT_FIXES:
+    for i, day, col, v in uu.EVENT_FIXES:
         t = pd.Timestamp(day)
-        if i == inst and t in df.index and str(df.at[t, "src"]).startswith("yf:"):
+        # 分红清零只在"同一天也记了拆股"时做;比例记反的只在原比例对得上时改(换了数据源、已经是对的就不动)
+        wrong = i == inst and t in df.index and (
+            df.at[t, "split"] != 1 and df.at[t, "dividend"] > 0 if col == "dividend" else abs(df.at[t, col] * v - 1) < 1e-3)
+        if wrong:
             notes.append(f"{day} {col} {float(df.at[t, col]):g} → {v:g}(分拆记录错误)")
             df.at[t, col] = v
     return df, notes
@@ -228,6 +231,43 @@ def build(staging: Path) -> dict:
     uni = u.assign(end=u["end"].fillna("")).astype(str)
     return {"universe": uni, "instruments": inst_df, "calendar": cal,
             "daily": pd.concat(daily).sort_index(), "adj": pd.concat(adj).sort_index()}
+
+
+def graft(b: dict, lib) -> dict:
+    """整表重导时保住原始文件末日之后每日追加进来的行:原样接在后面,复权因子按接头那天的比例换算。"""
+    od, oa = lib.read(st.DAILY).data, lib.read(st.ADJ).data["adj_factor"]
+    last = b["daily"].index.get_level_values(0).max()
+    d0, codes = od.index.get_level_values(0), set(b["instruments"]["instrument"])
+    ext = od[(d0 > last) & od.index.get_level_values(1).isin(codes)]
+    joint = pd.concat([b["adj"]["adj_factor"].rename("new"), oa.rename("old")], axis=1, join="inner")
+    k = joint.groupby(level=1).last()                       # 每只最后一个两边都有的日子
+    ratio = pd.Series(ext.index.get_level_values(1), index=ext.index).map(k["new"] / k["old"])
+    lost = sorted(set(ratio[ratio.isna()].index.get_level_values(1)))
+    ext, ratio = ext[ratio.notna()], ratio.dropna()
+    adj = pd.DataFrame({"adj_factor": oa.reindex(ext.index) * ratio, "adj_src": np.nan, "src": "每日追加"})
+    inst = b["instruments"].set_index("instrument")
+    g = pd.Series(ext.index.get_level_values(0), index=ext.index.get_level_values(1)).groupby(level=0)
+    for c, n in g.size().items():
+        inst.loc[c, "rows"] = int(inst.loc[c, "rows"]) + int(n)
+        inst.loc[c, "last"] = f"{g.max()[c]:%Y-%m-%d}"
+    return {**b, "daily": pd.concat([b["daily"], ext[COLS]]).sort_index(), "adj": pd.concat([b["adj"], adj]).sort_index(),
+            "instruments": inst.reset_index(), "calendar": b["calendar"].union(ext.index.get_level_values(0).unique()),
+            "grafted": {"rows": len(ext), "days": int(ext.index.get_level_values(0).nunique()), "lost": lost}}
+
+
+def diff(b: dict, lib) -> dict:
+    """和现有库比(只读):哪些股票多了 / 少了 / 原始行情变了 / 复权涨跌变了。"""
+    od, oa = lib.read(st.DAILY).data, lib.read(st.ADJ).data["adj_factor"]
+    code = lambda x: set(x.index.get_level_values(1))  # noqa: E731
+    j = b["daily"][COLS].join(od[COLS], how="outer", rsuffix="_old")
+    same = np.logical_and.reduce([np.isclose(j[c], j[c + "_old"], rtol=1e-9, equal_nan=True) for c in COLS])
+    f = pd.concat([b["adj"]["adj_factor"].rename("new"), oa.rename("old")], axis=1, join="inner")
+    q = (f["new"] / f["old"]).groupby(level=1)
+    adj = sorted(q.max().index[(q.max() / q.min() - 1) > 1e-9])
+    both = code(b["daily"]) & code(od)
+    return {"only_new": sorted(code(b["daily"]) - code(od)), "only_old": sorted(code(od) - code(b["daily"])),
+            "daily_changed": sorted(set(j.index.get_level_values(1)[~same]) & both), "adj_changed": adj,
+            "rows": [len(od), len(b["daily"])]}
 
 
 def write(b: dict, lib, uri=None, snapshot_name: str | None = None) -> dict:
@@ -355,6 +395,8 @@ def main() -> int:
     ap.add_argument("--us-sqlite", default=getattr(config, "US_DB_PATH", None))
     ap.add_argument("--report", default=None, help="结果另存 JSON")
     ap.add_argument("--dry-run", action="store_true", help="只构建和汇总,不写库")
+    ap.add_argument("--keep-appended", action="store_true", help="库已在用:重导时接上每日追加的行,并先列出和现有库的差别")
+    ap.add_argument("--backup", default=None, help="写之前先给现有库打快照(名字)")
     args = ap.parse_args()
     staging = Path(args.staging)
     if args.check or args.reconcile:
@@ -378,8 +420,20 @@ def main() -> int:
     b = build(staging)
     s = summarize(b["instruments"], b["universe"], b["daily"].index)
     print_summary(s)
+    if args.keep_appended:
+        old = st.get_library(st.LIB_US, args.uri, create=False)
+        b = graft(b, old)
+        s["grafted"], s["diff"] = b["grafted"], diff(b, old)
+        print(f"接上每日追加:{s['grafted']}")
+        print(f"和现有库的差别:{json.dumps(s['diff'], ensure_ascii=False)}")
+    elif not args.dry_run and args.uri is None and st.get_library(st.LIB_US).has_symbol(st.DAILY):
+        log("库里已有美股行情,整表覆盖会丢掉每日追加的行:请加 --keep-appended")
+        return 1
     if not args.dry_run:
         lib = st.get_library(st.LIB_US, args.uri)
+        if args.backup:
+            lib.snapshot(args.backup)
+            log(f"写之前已打快照 {args.backup}")
         s["written"] = write(b, lib, args.uri, args.snapshot)
     s["secs"] = round(time.time() - t0)
     if args.report:

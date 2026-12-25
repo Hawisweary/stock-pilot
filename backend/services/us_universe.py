@@ -25,11 +25,11 @@ import pandas as pd
 FJA_LAST = "2026-08-18"
 SINCE = "2016-01-01"
 
-# yfinance 在公司分拆日的记录错误(2026-12-25 按前后收盘价推算,没有对公司公告:看了同一天既有拆股又有分红的 5 次、
+# 公司分拆日的记录错误(DHR / XRX / VTR 来自 yfinance,K / HBI 来自 Tiingo)(2026-12-25 按前后收盘价推算,没有对公司公告:看了同一天既有拆股又有分红的 5 次、
 # 只有拆股但当天相对大盘涨跌超过 8% 的 10 次)。后一类里 DD 2019-06-03(+18%)、AIV 2020-12-15(+16%)、HPQ 2015-11-02(+13%)说不清对错,没改。
 # 前四次把分拆同时记成拆股和分红,同一件事算了两遍,后复权价凭空多涨;VTR 的分拆比例记反了。原始价没错,只改复权因子用的两列。
 # DXC 2015-11-30 同一天也两样都有,但那笔 10.5 美元特别分红是真的,不改。(股票, 日期, 列, 改成)
-YF_EVENT_FIXES: list[tuple[str, str, str, float]] = [
+EVENT_FIXES: list[tuple[str, str, str, float]] = [
     ("DHR", "2016-07-05", "dividend", 0.0),        # 分拆 Fortive:原来当天 +61%,改后 +3.6%
     ("XRX", "2017-01-03", "dividend", 0.0),        # 分拆 Conduent:+38% → +20%
     ("K", "2023-10-02", "dividend", 0.0),          # 分拆 WK Kellogg:+0.6% → −6.0%
@@ -49,6 +49,7 @@ RENAMES: list[tuple[str, str, str]] = [
     ("PEAK", "DOC", "2024-03-04"),
     ("SYMC", "NLOK", "2019-11-05"),
     ("NLOK", "GEN", "2022-11-08"),
+    ("BBT", "TFC", "2019-12-09"),    # BB&T 合并 SunTrust 后改名 Truist;现在的 BBT 是另一家(Beacon,原 Berkshire Hills)
     ("CBS", "VIAC", "2019-12-05"),   # CBS 吸收合并维亚康姆后改名
     ("VIAC", "PARA", "2022-02-17"),
     ("PARA", "PSKY", "2025-08-08"),  # 并入 Skydance,1:1 换股;yfinance SKYD 历史从 CBS 连续下来

@@ -216,7 +216,7 @@ def test_drop_stale_rows():
 
 
 def test_yf_spinoff_double_count_fixed(tmp_path):
-    """分拆日同时记了拆股和分红:分红清零,后复权涨跌只剩真实的;同一天的 Tiingo 数据不动。"""
+    """分拆日同时记了拆股和分红:分红清零,后复权涨跌只剩真实的;不管来自哪个数据源。"""
     idx = pd.to_datetime(["2016-06-30", "2016-07-01", "2016-07-05"])
     raw = pd.DataFrame({"Date": idx, "Open": 1.0, "High": 1.0, "Low": 1.0, "Close": [68.0, 68.77, 71.28], "Adj Close": 1.0, "Volume": 1e6,
                         "Dividends": [0, 0, 24.56], "Stock Splits": [0, 0, 1.319]})
@@ -226,3 +226,57 @@ def test_yf_spinoff_double_count_fixed(tmp_path):
     df, notes = imp.assemble("DHR", [("DHR", None)], [("2016-01-01", None)], tmp_path)
     adj = df["close"] * imp.adj_factor(df)
     assert adj.iloc[-1] / adj.iloc[-2] - 1 == pytest.approx(71.28 / 68.77 - 1) and "分拆记录错误" in notes[-1]
+
+
+def test_reimport_keeps_appended_rows(staging, monkeypatch):
+    """重导要保住每日追加的行,收益率接得上;差别只列真变了的股票;重导两次结果一样。"""
+    uri = "mem://us_graft"
+    lib = st.get_library(st.LIB_US, uri=uri)
+    imp.write(imp.build(staging), lib, uri=uri)
+    f0 = lib.read(st.ADJ).data["adj_factor"]
+    day = pd.Timestamp("2019-07-01")
+    key = pd.MultiIndex.from_tuples([(day, "AAA"), (day, "QQQ")], names=st.INDEX)
+    row = pd.DataFrame([[62.0] * 4 + [9.0, 0.0, 1.0], [121.0] * 4 + [9.0, 0.0, 1.0]], index=key, columns=imp.COLS)
+    fl = [f0.xs(c, level=1).iloc[-1] for c in ("AAA", "QQQ")]
+    lib.append(st.DAILY, row)
+    lib.append(st.ADJ, pd.DataFrame({"adj_factor": fl}, index=key))
+    hist = st.read_daily(codes=["AAA"], adjust="hfq", lib=lib)["close"].pct_change()
+    # AAA 的分红记录被更正:前面的复权因子变了,接上的那天收益率不变
+    src = staging / "prices_yf" / "AAA.parquet"
+    raw = pd.read_parquet(src)
+    raw.loc[500, "Dividends"] = 0.0
+    raw.to_parquet(src)
+    b = imp.graft(imp.build(staging), lib)
+    assert b["grafted"] == {"rows": 2, "days": 1, "lost": []}
+    d = imp.diff(b, lib)
+    assert d["adj_changed"] == ["AAA"] and d["daily_changed"] == ["AAA"] and not d["only_new"] and not d["only_old"]
+    assert d["rows"][0] == d["rows"][1]
+    imp.write(b, lib, uri=uri)
+    new = st.read_daily(codes=["AAA"], adjust="hfq", lib=lib)["close"].pct_change()
+    assert new.iloc[-1] == pytest.approx(hist.iloc[-1]) and new.iloc[500] != pytest.approx(hist.iloc[500])
+    assert imp.check(lib) == 0
+    again = imp.diff(imp.graft(imp.build(staging), lib), lib)
+    assert not again["adj_changed"] and not again["daily_changed"]
+
+
+def test_bbt_is_truist():
+    """BB&T 2019-12 改名 Truist(TFC);现在的 BBT 是另一家公司,不能混。"""
+    assert uu.resolve("BBT", "2016-01-04") == "TFC"
+
+
+def test_event_fixes_apply_to_tiingo_and_only_when_wrong(tmp_path):
+    for d in ("prices_yf", "prices_tiingo"):
+        (tmp_path / d).mkdir()
+    ds = ["2023-09-28", "2023-09-29", "2023-10-02"]
+    k = _tiingo(ds, [59.0, 59.51, 52.5])
+    k.loc[2, ["splitFactor", "divCash"]] = [1.065, 3.67]
+    k.to_parquet(tmp_path / "prices_tiingo" / "K.parquet")
+    df, _ = imp.assemble("K", [("K", None)], [("2016-01-01", None)], tmp_path)
+    adj = df["close"] * imp.adj_factor(df)
+    assert adj.iloc[-1] / adj.iloc[-2] == pytest.approx(52.5 * 1.065 / 59.51)
+    # 换了数据源、比例已经是对的:不再动
+    v = _tiingo(["2015-08-17", "2015-08-18"], [68.5, 59.8])
+    v.loc[1, "splitFactor"] = 1.142
+    v.to_parquet(tmp_path / "prices_tiingo" / "VTR.parquet")
+    df, notes = imp.assemble("VTR", [("VTR", None)], [("2015-01-01", None)], tmp_path)
+    assert df["split"].iloc[-1] == 1.142 and not notes
