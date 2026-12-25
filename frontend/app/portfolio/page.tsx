@@ -237,7 +237,7 @@ function PortfolioInner() {
     const c = code || tradeCode;
     const sh = shares ?? tradeShares;
     if (!c) { toast.error("请输入股票代码"); return; }
-    if (sh < 100 || sh % 100 !== 0) { toast.error("数量须为 100 的整数倍"); return; }
+    if (sh < 1 || (action === "buy" && sh % 100 !== 0)) { toast.error("数量须为 100 的整数倍"); return; }
     try {
       const r = await api.portfolioTrade(selected.id, { code: c, action, shares: sh });
       const fee = (Number(r.commission) || 0) + (Number(r.tax) || 0);

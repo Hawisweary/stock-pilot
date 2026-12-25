@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 class TradeRequest(BaseModel):
     code: str
     action: Literal["buy", "sell"]
-    shares: int = Field(ge=100)
+    shares: int = Field(ge=1)  # 整手和零股规则在 trade() 里判断
     skip_risk: bool = False
     reason: str | None = None
 

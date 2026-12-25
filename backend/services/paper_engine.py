@@ -123,8 +123,8 @@ class Account:
     def sell(self, code: str, shares: int, price: float, day: str) -> Fill:
         self._check_order(shares, price)
         can, held = self.sellable(code, day), self.shares(code)
-        if shares % self.rules.lot and shares != can:            # 零股只能一次卖完
-            raise Rejected(f"数量须为 {self.rules.lot} 的整数倍，零股只能一次卖完")
+        if shares % self.rules.lot and shares % self.rules.lot != can % self.rules.lot:   # 零股要一次卖掉,可以和整手一起
+            raise Rejected(f"数量须为 {self.rules.lot} 的整数倍，零股要一次卖掉")
         if shares > can:
             raise Rejected(f"T+{self.rules.t_plus}：今天可卖 {can} 股" if held >= shares else f"持仓不足（持有 {held} 股）")
         delta, fee, tax = self.rules.cost.split(shares * price, "sell")

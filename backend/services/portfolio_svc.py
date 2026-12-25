@@ -925,7 +925,8 @@ def trade(
         reason = f"[SKIP_RISK] {reason.strip()}"
 
     err = validate_shares(shares)
-    if err:
+    odd_sell = bool(err) and action == "sell" and shares > 0  # 送股后的零股:下面看零头是不是一次卖掉
+    if err and not odd_sell:
         _close(conn, external)
         return {"error": err}
 
@@ -999,6 +1000,9 @@ def trade(
             if apply_t1 and held >= shares:
                 return {"error": f"T+1：可卖 {sellable} 股（当日买入不可卖）"}
             return {"error": f"持仓不足（持有 {held} 股，要卖 {shares} 股）"}
+        if odd_sell and shares % LOT_SIZE != sellable % LOT_SIZE:
+            _close(conn, external)
+            return {"error": f"{err}，零股要一次卖掉（可卖 {sellable} 股）"}
         try:
             _sell_from_lots(conn, portfolio_id, sid, shares, apply_t1)
         except ValueError:
