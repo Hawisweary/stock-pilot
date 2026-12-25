@@ -129,8 +129,8 @@ export function ExperimentLog({ d, picked, onPick }: { d: Log; picked: string | 
                     className="block w-full rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-[var(--glass-sel)] aria-pressed:bg-[var(--glass-sel)] aria-pressed:font-medium">
                     {zh(e.title)}
                     <span className="mt-1 flex items-center gap-[3px]" aria-label={`${e.variants.length} 种做法，${e.variants.filter((v) => v.passed).length} 种过了门槛`}>
-                      {e.variants.map((v) => <i key={v.name} className="h-1.5 w-3 rounded-full" style={{ background: v.passed ? "var(--primary)" : "color-mix(in srgb, var(--muted-foreground) 35%, transparent)" }} />)}
-                      <span className="ml-1.5 text-xs font-normal text-muted-foreground">{e.outcome}</span>
+                      {e.variants.map((v) => <i key={v.name} className="h-1.5 w-3 min-w-0 shrink rounded-full" style={{ background: v.passed ? "var(--primary)" : "color-mix(in srgb, var(--muted-foreground) 35%, transparent)" }} />)}
+                      <span className="ml-1.5 shrink-0 whitespace-nowrap text-xs font-normal text-muted-foreground">{e.outcome}</span>
                     </span>
                   </button>
                 ))}
