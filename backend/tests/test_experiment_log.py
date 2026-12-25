@@ -21,7 +21,7 @@ def test_snapshot_is_complete():
         assert e["periods"]["valid"][1] < d["final_from"]               # 没有哪个实验看过最终检验段
     assert d["final_uses"] == 0
     assert all(len(s["excess_ann_pct"]) == 10 for s in d["baseline"]["deciles"].values())
-    assert len(PATH.read_bytes()) < 60_000
+    assert len(PATH.read_bytes()) < 100_000
 
 
 def test_api():

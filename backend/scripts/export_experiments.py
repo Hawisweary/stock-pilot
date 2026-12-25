@@ -46,6 +46,8 @@ BY_NAME["forecast_exclude"] = BY_NAME["worst_exclude"] = [
     ("t", "策略平均的检验值", "", 1.645, lambda m: m["策略平均"]["t"]),
     ("excess", "策略平均每年多赚", "%", None, lambda m: m["策略平均"]["diff_ann_pct"]),
     ("pool", "整个股票池每年多赚", "%", None, lambda m: m["股票池"]["diff_ann_pct"])]
+BY_NAME["moneyflow"] = [("t", "检验值", "", 1.645, lambda m: m.get("resid_ic_t")),
+                        ("best", "最好一组扣费后,每次多赚", "%", None, lambda m: m.get("best_net_pct"))]
 BY_NAME["delay_cost"] = [(f"d{k}", f"晚 {k} 天,每年差多少", "%", None, lambda m, k=k: m[f"晚{k}天"]["diff_ann_pct"]) for k in (1, 2, 5)]
 FLIP = ("factor_admission", "factor_merged", "us_factor_admission", "us_factor_admission_fund", "us_alpha158_admission")   # 越低越好的翻过来看
 SHOW = {"us_alpha158_admission": 20}                # 做法太多的只列前一段最强的几种,总数记在 tried
@@ -132,6 +134,11 @@ META = {
         "rule": "同一份名单,正常是次日开盘买,这里再晚 1、2、5 个交易日。只对晚 1 天下结论,八种策略一起校正",
         "result": "没有哪种策略明显怕晚一天。买高股息和财报质量好的,晚几天几乎没差别。动量和行业轮动晚了反而亏得少,因为它们刚买进的头几天跌得最多。",
         "next": "不用为了抢时间改执行方式。"},
+    "moneyflow": {
+        "title": "主力资金净流入有没有用", "group": "因子", "outcome": "没通过",
+        "rule": "资金流先去掉同期涨跌和市值这些,再看能不能排出之后 1、5、20 个交易日的好坏。方向由前一段定,15 种一起校正,扣掉手续费后两段都要赚",
+        "result": "大单加超大单净流入,2022 年以前流入多的略好,2023 年起反过来,流入多的更差。按主动买卖算的净流入两段方向一致,但最好的一组 20 天只多赚约 0.15%,付不起手续费。",
+        "next": "不拿来选股。V5 的资金面用了这个指标,留给以后裁决 V5 时参考。"},
     "earnings_drift": {
         "title": "财报公布后会不会继续涨", "group": "因子", "outcome": "没通过",
         "rule": "公布后 20 个交易日,超预期最多的一组扣掉手续费后还要多赚。两段都要过",
@@ -191,6 +198,10 @@ def label(experiment: str, variant: str) -> str:
     if experiment == "us_factor_admission_fund":
         from services.us_fundamentals import FACTORS
         return FACTORS[variant][0]
+    if experiment == "moneyflow":
+        n, h = variant.split("·")
+        k = {"主力1日": "主力当天", "主力5日": "主力近 5 日", "主力20日": "主力近 20 日", "超大单5日": "超大单近 5 日", "主动净流入5日": "主动买卖近 5 日"}[n]
+        return f"{k},看之后 {h[:-1]} 天"
     if experiment in ("worst_exclude", "forecast_exclude"):
         return {"质量最差两成": "财报质量最差的两成", "涨最多的5%": "近 20 日涨最多的 5%", "净利最差两成": "预告净利最差的两成", "跳空最差两成": "公布当天跌得最多的两成"}.get(variant, variant)
     if experiment == BASELINE:
