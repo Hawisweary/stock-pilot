@@ -678,6 +678,22 @@ def _quotes_incomplete(target: str, today=None) -> int | None:
         conn.close()
 
 
+def _scores_missing(day: str, limit: float = 0.5) -> str | None:
+    """当天的评分残缺 → 一句说明;够用 → None。残缺时选股会退回上一个完整的评分日(20261222),这里让它当天就被看到。"""
+    from db_util import connect_db
+
+    conn = connect_db(ro=True)
+    try:
+        n, empty = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(composite_v5 IS NULL), 0) FROM comprehensive_scores WHERE calc_date=?", (day,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if n == 0:
+        return f"{day} 一行评分都没有"
+    return f"{day} 有 {empty}/{n} 只没有 V5 综合分" if empty / n > limit else None
+
+
 def _open_daily_log():
     """分步日志落盘 → 子进程被 kill/超时后仍能看到卡在哪一步(stdout 被 capture 吞掉)。"""
     from datetime import date as dt_date
@@ -825,6 +841,17 @@ def run_daily_tasks():
     except Exception as e:
         _fail("同花顺热点", e)
         msg += f"同花顺热点:{str(e)[:40]} "
+
+    # 龙虎榜:以前只有周度任务拉,周中评分最多少 5 个交易日。当天的榜常在晚上才出,往回看 5 天,漏的次日补上
+    try:
+        _dlog(_fh, "▶ 龙虎榜")
+        from services.lhb_sync import sync_lhb_recent_days
+
+        r = sync_lhb_recent_days(days=5)
+        msg += f"龙虎榜({r.get('days_with_data', 0)}/{r.get('days_scanned', 0)}天,{r.get('rows_written', 0)}行) "
+    except Exception as e:
+        _fail("龙虎榜", e)
+        msg += f"龙虎榜:{str(e)[:40]} "
 
     # 目标日期必须在行情同步之后解析，否则全流程按旧交易日计算。
     # latest_trading_date 只认行情完整的日子:当天行情不全时下游退回上一个完整交易日,
@@ -1143,6 +1170,15 @@ def run_daily_tasks():
     except Exception as e:
         _fail("维度同步", e)
         msg += f"维度同步:{e} "
+
+    try:
+        bad = _scores_missing(today)
+        if bad:
+            _fail("V5评分残缺", bad)
+            msg += f"⚠️V5评分残缺({bad},选股会用上一个完整的评分日) "
+    except Exception as e:
+        _fail("评分检查", e)
+        msg += f"评分检查:{str(e)[:60]} "
 
     try:
         _dlog(_fh, "▶ 除权除息")
