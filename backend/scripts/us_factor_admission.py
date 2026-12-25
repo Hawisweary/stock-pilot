@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""D1 第一批:美股价量因子过 D15 准入。只读,不写库;只读到 2025-06-30,最终检验段不碰。
+"""D1:美股因子过 D15 准入。只读,不写库;行情只读到 2025-06-30,最终检验段不碰。
 
-    python scripts/us_factor_admission.py --uri lmdb://<目录>?map_size=4GB --out x.json
+    python scripts/us_factor_admission.py --uri lmdb://<目录>?map_size=4GB --out x.json                      # 第一批:价量
+    python scripts/us_factor_admission.py --set fund --sec data/staging/us/sec --uri … --out y.json          # 第二批:财报
 
 判定规则和 A 股同一套(services/factor_admission.py)。SPEC 要先登记到试验账本再跑。
 """
@@ -19,6 +20,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from services import factor_admission as fa  # noqa: E402
 from services import us_factors as uf  # noqa: E402
+from services import us_fundamentals as ff  # noqa: E402
 
 STEP, LAG, MIN_STOCKS, COST_BPS = 5, 3, 300, 20.0
 SPEC = {
@@ -39,7 +41,50 @@ SPEC = {
 }
 
 
-def study(p: uf.Panel) -> dict:
+SPEC_FUND = {
+    **SPEC, "name": "us_factor_admission_fund", "version": 1,
+    "question": "标普 500 里,15 个财报类经典因子(价值、质量、成长、投资、股本变化、规模),过同一套准入还剩几个?",
+    "rule": {**SPEC["rule"], "test": SPEC["rule"]["test"] + ";财报用首次公布的值,申报日的下一个交易日起可用;银行、券商、保险不算毛利、应计和现金流类"},
+    "variants": {k: {"factor": k, "expected_direction": d} for k, (_, d) in ff.FACTORS.items()},
+    "limits": [x for x in SPEC["limits"] if "SEC 财报" not in x] + [
+        "行业用 SEC 现在登记的行业代码前两位,不是历史行业", "只用机器可读财报里的合计数,多类股票的公司股本用摊薄加权股数代替",
+        "FRC、SBNY 不向 SEC 申报,没有财报"],
+}
+
+
+def _company(job) -> tuple:
+    from services import us_sec
+
+    inst, files, sub, split, dates = job
+    fs = [us_sec.read_gz(f) for f in files if f.exists()]
+    sic = (us_sec.read_gz(sub).get("sic") or 0) if sub.exists() else 0
+    return inst, (ff.company(fs, split, dates) if fs else None), int(sic)
+
+
+def fund_panels(p: uf.Panel, lib, sec_dir: Path, workers: int = 4) -> tuple[dict, dict]:
+    """→ (因子, 覆盖说明)。只在信号日上算。"""
+    from concurrent.futures import ProcessPoolExecutor
+
+    from services import arctic_store as st
+
+    cm = json.loads((sec_dir / "cik_map.json").read_text())
+    d = st.read_panel(st.DAILY, None, p.close.index[-1], columns=["close", "split"], lib=lib)
+    sp, px = d["split"].unstack("ts_code"), d["close"].unstack("ts_code")
+    dates = p.close.index[p.close.index >= pd.Timestamp(SPEC["periods"]["train"][0])]
+    f = lambda k, c: sec_dir / k / f"{c:010d}.json.gz"  # noqa: E731
+    jobs = [(i, [f("facts", c) for c in cs], f("submissions", cs[0]), sp[i].dropna(), dates) for i, cs in cm.items() if i in sp]
+    with ProcessPoolExecutor(workers) as ex:
+        got = list(ex.map(_company, jobs, chunksize=8))
+    sic = pd.Series({i: s for i, _, s in got})
+    ok = {i: v for i, v, _ in got if v}
+    raw = {k: pd.DataFrame({i: v[k] for i, v in ok.items()}, index=dates).reindex(columns=px.columns) for k in next(iter(ok.values()))}
+    later = pd.DataFrame({i: (x := ff.share_split(sp[i].dropna())[::-1].cumprod()[::-1]) / ff.share_split(sp[i].dropna()) for i in px.columns})
+    now = (px / later.reindex(index=px.index)).reindex(index=dates)
+    return ff.factors(raw, now, sic, uf.pool(p).reindex(index=dates)), {"companies": len(ok), "no_facts": sorted(set(px.columns) - set(ok))}
+
+
+def study(p: uf.Panel, SPEC: dict = SPEC, given: dict | None = None, names: dict = uf.FACTORS) -> dict:
+    """given:算好的因子面板(财报类);不给就从行情算,并做截断重算的未来数据检查。"""
     P, days = SPEC["periods"], p.close.index
     seg = {}
     for g in ("train", "valid"):                                    # 前瞻收益要整段落在本段里
@@ -50,17 +95,17 @@ def study(p: uf.Panel) -> dict:
     mask = uf.pool(p).reindex(index=dates)
     fwd = {h: uf.forward_returns(p, h).reindex(index=dates).where(mask) for h in (5, 20, 60)}
     at = lambda x: x.reindex(index=dates).where(mask).replace([np.inf, -np.inf], np.nan)  # noqa: E731
-    panels = {k: at(v) for k, v in uf.compute(p).items()}
+    panels = {k: at(v) for k, v in (given or uf.compute(p)).items()}
     size = at(uf.size_proxy(p))
     res = fa.judge(panels, fwd[20], seg["train"], seg["valid"], LAG, size=size, min_stocks=MIN_STOCKS)
     # 查有没有用到未来:截到某一天重算,当天的值必须一样
     leak = []
-    for d in (seg["train"][len(seg["train"]) // 2], seg["valid"][len(seg["valid"]) // 2]):
+    for d in (() if given else (seg["train"][len(seg["train"]) // 2], seg["valid"][len(seg["valid"]) // 2])):
         part = uf.compute(p.until(d))
         leak += [f"{k}@{d:%Y-%m-%d}" for k in panels if not np.allclose(part[k].loc[d].where(mask.loc[d]), panels[k].loc[d], equal_nan=True, rtol=1e-6)]
     corr = fa.corr_matrix(panels, seg["train"])
     for k, r in res.items():
-        r["name"], r["expected"] = uf.FACTORS[k]
+        r["name"], r["expected"] = names[k]
         if r["verdict"] != "数据不够":
             r["profile"] = fa.profile(panels[k], fwd, dates, r["direction"], STEP, COST_BPS, 252)
     return {"spec": SPEC, "periods": {g: [str(d[0].date()), str(d[-1].date()), len(d)] for g, d in seg.items()},
@@ -75,10 +120,19 @@ def main(argv=None) -> int:
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--uri", help="美股库地址,默认 config.ARCTIC_URI")
+    ap.add_argument("--set", choices=["price", "fund"], default="price")
+    ap.add_argument("--sec", type=Path, help="SEC 财报目录(--set fund)")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
     t0 = time.time()
-    out = study(uf.load("2015-01-01", SPEC["periods"]["valid"][1], st.get_library(st.LIB_US, uri=a.uri, create=False)))
+    lib = st.get_library(st.LIB_US, uri=a.uri, create=False)
+    p = uf.load("2015-01-01", SPEC["periods"]["valid"][1], lib)
+    if a.set == "fund":
+        given, cov = fund_panels(p, lib, a.sec)
+        out = {**study(p, SPEC_FUND, given, ff.FACTORS), "coverage": cov}
+        print(f"有财报的 {cov['companies']} 只;没有的 {len(cov['no_facts'])}:{cov['no_facts']}")
+    else:
+        out = study(p)
     if a.out:
         a.out.write_text(json.dumps(out, ensure_ascii=False, indent=1, default=float) + "\n")
     print(f"信号日 {out['periods']};股票池中位数 {out['pool_median']};用到未来的:{out['lookahead'] or '没有'}")
