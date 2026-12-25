@@ -136,7 +136,7 @@ def main(argv=None) -> int:
     m, sig, _, first, meta = ck.load_all(a.staging, a.cache)
     days, shape, pos = np.array(m.days), m.close.shape, {c: i for i, c in enumerate(m.codes)}
     seg = {g: (days >= P[g][0]) & (days <= P[g][1]) for g in ("train", "valid")}
-    long = st.read_daily(days[0], days[-1], columns=["open", "close"], adjust="qfq", lib=st.get_library(st.LIB_CN, create=False))
+    long = st.read_daily(m.days[0], m.days[-1], columns=["open", "close"], adjust="qfq", lib=st.get_library(st.LIB_CN, create=False))
     o, c = (wide(long[k]).reindex(index=m.days, columns=m.codes) for k in ("open", "close"))
     v = ff.load_versions(staging=a.staging, fields={"income": ["n_income_attr_p", "revenue"]})
     v = v[(v["known_date"] <= hi) & v["end_date"].dt.is_quarter_end].copy()
