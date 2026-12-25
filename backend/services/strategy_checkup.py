@@ -44,15 +44,18 @@ def ranked(score: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     return ok[np.lexsort((rng.random(len(ok)), -score[ok]))]
 
 
-def run_book(m: Market, scores: np.ndarray, n: int, step: int, start: int, first: int, rng: np.random.Generator) -> dict:
-    """→ {ret: 每天收益(成交前为空), picks: [(成交日, 买入的列号)], turnover: 年换手(单边)}。空出来的名额留现金。"""
-    T = len(m.days)
+def run_book(m: Market, scores: np.ndarray, n: Optional[int], step: int, start: int, first: int, rng: np.random.Generator) -> dict:
+    """→ {ret: 每天收益(成交前为空), picks: [(成交日, 买入的列号)], turnover: 年换手(单边)}。空出来的名额留现金。n 为空 = 有分的全买。"""
+    T, everyone = len(m.days), n is None
     ret, picks, traded = np.full(T, np.nan), [], 0.0
     cols, sh, cash, last = np.array([], int), np.array([]), 1.0, 1.0
     trades = list(range(first + start, T, step))
     for k, t in enumerate(trades):
         order = ranked(np.where(m.pool[t - 1], scores[t - 1], np.nan), rng)
-        want = order[m.can_buy[t, order]][:n]
+        want = order[m.can_buy[t, order]]
+        if everyone:
+            n = max(1, len(np.union1d(want, cols[~m.can_sell[t, cols]])))
+        want = want[:n]
         val = sh * m.open[t, cols]
         nav = val.sum() + cash
         stuck = ~m.can_sell[t, cols]
@@ -61,8 +64,8 @@ def run_book(m: Market, scores: np.ndarray, n: int, step: int, start: int, first
         slot = min((nav - kept_val.sum()) / max(1, n - len(kept)), nav / n * 1.5) if len(want) else 0.0
         old = dict(zip(cols[~stuck], val[~stuck]))
         new = np.full(len(want), slot)
-        up = sum(max(0.0, slot - old.get(c, 0.0)) for c in want)
-        down = sum(max(0.0, v - (slot if c in set(want) else 0.0)) for c, v in old.items())
+        up, buys = sum(max(0.0, slot - old.get(c, 0.0)) for c in want), set(want)
+        down = sum(max(0.0, v - (slot if c in buys else 0.0)) for c, v in old.items())
         fee = BUY * up + SELL * down
         traded += (up + down) / 2 / nav
         cash = nav - kept_val.sum() - new.sum() - fee
