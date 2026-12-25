@@ -74,6 +74,16 @@ def test_factors_math_and_financials_excluded():
     assert np.isnan(f["UF07"].iloc[0]["BANK"]) and f["UF01"].iloc[0]["BANK"] == 0.05
 
 
+def test_ep_within_industry():
+    d, c = pd.to_datetime(["2020-01-02", "2020-01-03"]), [f"S{i}" for i in range(8)]
+    raw = {k: pd.DataFrame(1.0, d, c) for k in ("ni", "ni_1y", "rev", "rev_1y", "cfo", "capex", "gp", "cogs", "eq", "assets", "assets_1y", "sh", "sh_1y")}
+    raw["ni"] = pd.DataFrame([range(8), range(8)], d, c, dtype=float)
+    raw["ni"].iloc[1, 0] = np.nan
+    f = uf.factors(raw, pd.DataFrame(1.0, d, c), pd.Series({x: 2834 if i < 5 else 7372 for i, x in enumerate(c)}))["UF15"]
+    assert f.iloc[0, :5].tolist() == [-2, -1, 0, 1, 2]                 # 减去同行业中位数
+    assert f.iloc[0, 5:].isna().all() and f.iloc[1].isna().all()      # 不到 5 家不比
+
+
 def test_client_retries_404_403_and_ua(monkeypatch, tmp_path):
     n = []
 
@@ -93,5 +103,5 @@ def test_client_retries_404_403_and_ua(monkeypatch, tmp_path):
     monkeypatch.delenv("SEC_USER_AGENT", raising=False)
     with pytest.raises(RuntimeError, match="SEC_USER_AGENT"):
         us_sec.user_agent(tmp_path / "none")
-    m = us_sec.cik_map(["AAPL", "SE", "FOXA@21CF", "SBNY", "DIS"], b'{"0":{"ticker":"AAPL","cik_str":320193},"1":{"ticker":"SE","cik_str":1},"2":{"ticker":"DIS","cik_str":1744489},"3":{"ticker":"SBNY","cik_str":9}}')
+    m = us_sec.cik_map(["AAPL", "SE", "XX@OLD", "SBNY", "DIS"], b'{"0":{"ticker":"AAPL","cik_str":320193},"1":{"ticker":"SE","cik_str":1},"2":{"ticker":"DIS","cik_str":1744489},"3":{"ticker":"SBNY","cik_str":9}}')
     assert m == {"AAPL": [320193], "SE": [1373835], "DIS": [1744489, 1001039]}

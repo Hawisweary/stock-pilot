@@ -162,7 +162,9 @@ def factors(raw: dict[str, pd.DataFrame], price_today_basis: pd.DataFrame, sic: 
     ind = x.copy() * np.nan
     for _, cs in grp.groupby(grp):
         y = x[cs.index]
-        ind[cs.index] = (y - y.median(axis=1).to_numpy()[:, None]).where((y.notna().sum(axis=1) >= 5).to_numpy()[:, None])
+        z = y.sub(y.median(axis=1), axis=0)
+        z[y.notna().sum(axis=1) < 5] = np.nan                                # 当天同行业不到 5 家,不比
+        ind[cs.index] = z
     return {
         "UF01": ep, "UF02": eq / mv, "UF03": pos(r["rev"]) / mv, "UF04": nofin(r["cfo"] / mv),
         "UF05": nofin((r["cfo"] - r["capex"]) / mv), "UF06": r["ni"] / eq, "UF07": nofin(gp / at),
