@@ -38,6 +38,7 @@ VIEWS = {
 # 个别实验的账本里没存上面那些数,单独写
 BY_NAME = {"factor_admission": [("t", "单独看的检验值", "", 1.645, lambda m: m.get("t")),
                                 ("resid", "去掉已有因子后还剩", "", 1.645, lambda m: (m.get("resid") or {}).get("t"))]}
+BY_NAME["factor_merged"] = BY_NAME["factor_admission"]
 
 # 每个实验的白话说明。outcome:没通过 / 通过 / 部分通过
 META = {
@@ -96,6 +97,16 @@ META = {
         "rule": "从最强的开始收,和已收下的太像就算重复。单独看两段都要站得住,去掉市值和已收下的因子以后还要有剩",
         "result": "21 个里收下 8 个。其余大多单独看也有用,但说的是同一件事,主要是涨跌幅和均线那几个。",
         "next": "以后做的新因子都先过这一关。现有因子不删,在因子页标出来。"},
+    "factor_merged": {
+        "title": "合成因子有没有新东西", "group": "因子", "outcome": "没通过",
+        "rule": "把低波动、量比、RSI、均线金叉合成一个,和因子库里值得留的 8 个比。过关的条件和那次一样",
+        "result": "平均合成的和量比几乎一样。按预测力加权的单独看不错,但去掉已有的因子就没剩了。",
+        "next": "不收进因子库。"},
+    "strategy_checkup": {
+        "title": "现有策略能不能赚钱", "group": "选股", "outcome": "没通过",
+        "rule": "扣掉费用后要比整个股票池平均买多赚,不算费用时还要比同样只数随便挑的强。两段都要做到",
+        "result": "8 个都没过。追涨的动量和行业轮动差得最多,只有红利防御两段都没输给股票池,但也可能是运气。",
+        "next": "这些策略只当学习和对照,不拿来真买。要不要停掉在用的模拟组合,由你定。"},
 }
 
 
@@ -111,6 +122,11 @@ def label(experiment: str, variant: str) -> str:
             f"20 日跌 {m[1]}% 以上,前 10" if m else re.sub(r"(\d+)日跌幅前(\d+)", r"\1 日跌最多的前 \2", variant))
     if experiment == "exclude_worst":
         return {"模型去掉最差10%": "去掉模型最差的 10%", "模型去掉最差20%": "去掉模型最差的 20%", "高波动去掉10%": "去掉波动最大的 10%(对照)"}[variant]
+    if experiment == "factor_merged":
+        return {"equal": "四个平均", "ic_ir": "按预测力加权"}[variant]
+    if experiment == "strategy_checkup":
+        from scripts.strategy_checkup import LABEL
+        return LABEL[variant]
     if experiment == "factor_admission":
         from scripts.factor_admission import LABEL
         return LABEL[variant]
@@ -158,7 +174,7 @@ def build(root: Path) -> dict:
         variants = []
         for v, seg in mine.items():
             m = {k: json.loads(t["metrics_json"]) for k, t in seg.items()}
-            if name == "factor_admission" and m["train"]["ic"] < 0:       # 方向由前一段定:越低越好的翻过来看
+            if name in ("factor_admission", "factor_merged") and m["train"]["ic"] < 0:       # 方向由前一段定:越低越好的翻过来看
                 for x in m.values():
                     x["t"] = -x["t"]
                     if x.get("resid"):

@@ -46,6 +46,27 @@ SPEC = {
 }
 STEP, LAG = 5, 3
 
+# 合成因子的配方(factor_merge.py):4 个技术因子截面打分后相加。登记过的 187 个合成因子只是这一个配方、按天重复登记
+MERGED = {
+    "name": "factor_merged", "version": 1,
+    "question": "把 20 日低波动、量比、RSI、均线金叉四个合成一个,比因子库里已收下的多出新东西吗?",
+    "universe": SPEC["universe"], "periods": SPEC["periods"], "horizon": 20, "primary_metric": "resid_ic_t",
+    "rule": {**{k: v for k, v in SPEC["rule"].items() if k != "test"},
+             "test": "和 factor_admission v1 同一套判定,比较对象是它收下的 8 个因子。每个因子每天先变成标准分再加权"},
+    "seed": 7,
+    "variants": {"equal": {"weights": "四个都 +1"}, "ic_ir": {"weights": "训练段的 IC 均值 / 标准差,带正负号,之后不变"}},
+    "limits": ["四个原料里有两个(20 日低波动、量比)本来就在收下的名单里", "rolling_optimal(只看最近一段定权重)没评"],
+}
+INPUTS = ("F010", "F011", "F012", "F013")
+
+
+def merged(panels: dict, fwd: pd.DataFrame, train: list) -> dict[str, pd.DataFrame]:
+    from services.factor_oos import daily_rank_ic
+
+    z = {k: panels[k].sub(panels[k].mean(axis=1), axis=0).div(panels[k].std(axis=1), axis=0) for k in INPUTS}
+    ic = {k: daily_rank_ic(panels[k].loc[train], fwd.loc[train]) for k in INPUTS}
+    return {"equal": sum(z.values()), "ic_ir": sum(z[k] * float(ic[k].mean() / ic[k].std()) for k in INPUTS)}
+
 
 # 给人看的名字
 LABEL = {"F009": "20 日涨幅", "F010": "20 日低波动", "F011": "量比(5 日 ÷ 20 日)", "F012": "RSI 超买超卖", "F013": "均线金叉", "F014": "换手 ÷ 20 日平均",
@@ -127,6 +148,7 @@ def main(argv=None) -> int:
     ap.add_argument("--snapshot", type=Path, help="只把这份全库结果整理成页面用的快照")
     ap.add_argument("--staging")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--merged", action="store_true", help="评合成因子的配方(MERGED)")
     ap.add_argument("--formula", help="只评这一个公式,和快照里已收下的因子比")
     ap.add_argument("--qlib", help="qlib 数据目录(--formula 用)")
     a = ap.parse_args(argv)
@@ -163,8 +185,18 @@ def main(argv=None) -> int:
     panels = {k: v.reindex(index=dates, columns=mask.columns).where(mask).replace([np.inf, -np.inf], np.nan) for k, v in panels.items()}
     print(f"因子值备齐,{time.time() - t0:.0f} 秒", flush=True)
 
+    kept = [f["id"] for f in json.loads(fa.PATH.read_text(encoding="utf-8"))["factors"] if f["verdict"] == "收下"] if a.formula or a.merged else []
+    if a.merged:
+        new = merged(panels, fwd[20], seg["train"])
+        res = {}
+        for k, x in new.items():                                    # 两种权重是同一件事的两种写法,各自和库里比,不互相比
+            res[k] = fa.judge({k: x}, fwd[20], seg["train"], seg["valid"], LAG, size=size, admitted={j: panels[j] for j in kept})[k]
+            res[k]["profile"] = fa.profile(x, fwd, dates, res[k]["direction"], STEP)
+            print(k, json.dumps(res[k], ensure_ascii=False, default=float))
+        if a.out:
+            a.out.write_text(json.dumps({"spec": MERGED, "results": res}, ensure_ascii=False, indent=1, default=float) + "\n")
+        return 0
     if a.formula:
-        kept = [f["id"] for f in json.loads(fa.PATH.read_text(encoding="utf-8"))["factors"] if f["verdict"] == "收下"]
         x = formula_panel(a.formula, a.qlib, dates).reindex(columns=mask.columns).where(mask)
         r = fa.judge({"新因子": x}, fwd[20], seg["train"], seg["valid"], LAG, size=size, admitted={k: panels[k] for k in kept})["新因子"]
         if r["verdict"] != "数据不够":

@@ -19,3 +19,12 @@ def experiments():
     from services.experiment_log import load
 
     return load()
+
+
+@router.get("/strategies")
+def strategy_checkup():
+    """策略体检(D3):只靠行情的 8 个策略和整个股票池、和瞎选比。读跟着代码走的快照。"""
+    import json
+    from pathlib import Path
+
+    return json.loads(Path(__file__).resolve().parents[1].joinpath("services", "strategy_checkup.json").read_text(encoding="utf-8"))
