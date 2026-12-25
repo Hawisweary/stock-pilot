@@ -64,16 +64,16 @@ def _confirmed(train: dict, valid: dict) -> bool:
 
 
 def judge(panels: dict[str, pd.DataFrame], fwd: pd.DataFrame, train, valid, lag: int, *, size: Optional[pd.DataFrame] = None,
-          admitted: Optional[dict[str, pd.DataFrame]] = None) -> dict:
+          admitted: Optional[dict[str, pd.DataFrame]] = None, min_stocks: int = MIN_STOCKS) -> dict:
     """panels / fwd:信号日 × 代码;train / valid:两段的信号日;lag:重叠标签的 Newey-West 阶数。
 
-    size:市值(回归时一起去掉);admitted:库里已经收下的因子(评新因子时给)。→ {因子: 结果},按评的先后排。
+    size:市值(回归时一起去掉);admitted:库里已经收下的因子(评新因子时给);min_stocks:每天至少要有几只(美股标普 500 用 300)。→ {因子: 结果},按评的先后排。
     """
     kept = dict(admitted or {})
     ic = {k: daily_rank_ic(x, fwd) for k, x in panels.items()}
     st = {k: {"train": _stat(s, train, lag), "valid": _stat(s, valid, lag)} for k, s in ic.items()}
     cover = {k: int(x.reindex(index=train).notna().sum(axis=1).median()) if len(train) else 0 for k, x in panels.items()}
-    ready = [k for k in panels if cover[k] >= MIN_STOCKS and st[k]["train"]["t"] == st[k]["train"]["t"] and st[k]["valid"]["t"] == st[k]["valid"]["t"]]
+    ready = [k for k in panels if cover[k] >= min_stocks and st[k]["train"]["t"] == st[k]["train"]["t"] and st[k]["valid"]["t"] == st[k]["valid"]["t"]]
     q = bh(pd.Series({k: 2 * norm.sf(abs(st[k]["train"]["t"])) for k in ready}, dtype=float))
     out: dict[str, dict] = {}
     for k in sorted(ready, key=lambda k: -abs(st[k]["train"]["t"])):
@@ -110,7 +110,7 @@ def judge(panels: dict[str, pd.DataFrame], fwd: pd.DataFrame, train, valid, lag:
     return out
 
 
-def profile(x: pd.DataFrame, fwd: dict[int, pd.DataFrame], dates, direction: int, step: int, cost_bps: float = 30.0) -> dict:
+def profile(x: pd.DataFrame, fwd: dict[int, pd.DataFrame], dates, direction: int, step: int, cost_bps: float = 30.0, year: int = 244) -> dict:
     """体检里给人看的几项(不参与判定):几个期限的 IC、逐年、五档收益和单调性、最好一档的换手和扣费超额。"""
     x = x.reindex(index=dates) * direction
     out: dict = {"ic_by_horizon": {h: round(float(daily_rank_ic(x, f).mean()), 4) for h, f in fwd.items()}}
@@ -121,14 +121,14 @@ def profile(x: pd.DataFrame, fwd: dict[int, pd.DataFrame], dates, direction: int
     tier = np.ceil(x.where(ok).rank(axis=1, pct=True) * 5)
     ex = f.where(ok).sub(f.where(ok).mean(axis=1), axis=0)
     g = [float(ex.where(tier == i).mean(axis=1).mean()) for i in range(1, 6)]
-    out["quintile_ann_pct"] = [round(v * 244 / 20 * 100, 1) for v in g]
+    out["quintile_ann_pct"] = [round(v * year / 20 * 100, 1) for v in g]
     out["monotonicity"] = round(float(pd.Series(g).rank().corr(pd.Series(range(5)))), 2)
     k = max(1, round(20 / step))                                   # 隔 20 个交易日看一次名单换了多少
     top = [set(r.index[r == 5]) for _, r in tier.iloc[::k].iterrows()]
     tv = [1 - len(a & b) / len(b) for a, b in zip(top, top[1:]) if a and b]
     out["top_turnover"] = round(float(np.mean(tv)), 2) if tv else None
     if tv:
-        out["top_net_ann_pct"] = round(out["quintile_ann_pct"][-1] - out["top_turnover"] * cost_bps / 1e4 * 244 / 20 * 100, 1)
+        out["top_net_ann_pct"] = round(out["quintile_ann_pct"][-1] - out["top_turnover"] * cost_bps / 1e4 * year / 20 * 100, 1)
     return out
 
 
