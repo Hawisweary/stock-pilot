@@ -603,6 +603,15 @@ def factors_crowding():
     return get_crowding()
 
 
+@router.get("/factors/admission")
+def factor_admission():
+    """因子准入结果(D15):库里的基础因子哪些收下、哪些重复 / 没增量 / 不够稳。读跟着代码走的快照。"""
+    import json
+    from pathlib import Path
+
+    return json.loads(Path(__file__).resolve().parents[1].joinpath("services", "factor_admission.json").read_text(encoding="utf-8"))
+
+
 @router.get("/factors/quality/status")
 async def factor_quality_status():
     """S0 因子数据质量状态（生命周期/披露日历/宽表）"""

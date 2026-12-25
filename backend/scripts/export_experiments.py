@@ -35,6 +35,10 @@ VIEWS = {
                    ("spread", "最好一组比最差一组,20 天多赚", "%", None, lambda m: _sub(m["quintile_excess_pct"][-1], m["quintile_excess_pct"][0]))],
 }
 
+# 个别实验的账本里没存上面那些数,单独写
+BY_NAME = {"factor_admission": [("t", "单独看的检验值", "", 1.645, lambda m: m.get("t")),
+                                ("resid", "去掉已有因子后还剩", "", 1.645, lambda m: (m.get("resid") or {}).get("t"))]}
+
 # 每个实验的白话说明。outcome:没通过 / 通过 / 部分通过
 META = {
     "reversal_a": {
@@ -87,6 +91,11 @@ META = {
         "rule": "扣掉市值、反转、动量、换手、估值以后,还能不能排出之后 20 个交易日的好坏。12 个一起校正,两段都要过",
         "result": "只有应计两段都过。成长因子前一段很强,后一段变弱。",
         "next": "应计已经包含在质量合成因子里,不单独加。"},
+    "factor_admission": {
+        "title": "因子库里哪些值得留", "group": "因子", "outcome": "部分通过",
+        "rule": "从最强的开始收,和已收下的太像就算重复。单独看两段都要站得住,去掉市值和已收下的因子以后还要有剩",
+        "result": "21 个里收下 8 个。其余大多单独看也有用,但说的是同一件事,主要是涨跌幅和均线那几个。",
+        "next": "以后做的新因子都先过这一关。现有因子不删,在因子页标出来。"},
 }
 
 
@@ -102,6 +111,9 @@ def label(experiment: str, variant: str) -> str:
             f"20 日跌 {m[1]}% 以上,前 10" if m else re.sub(r"(\d+)日跌幅前(\d+)", r"\1 日跌最多的前 \2", variant))
     if experiment == "exclude_worst":
         return {"模型去掉最差10%": "去掉模型最差的 10%", "模型去掉最差20%": "去掉模型最差的 20%", "高波动去掉10%": "去掉波动最大的 10%(对照)"}[variant]
+    if experiment == "factor_admission":
+        from scripts.factor_admission import LABEL
+        return LABEL[variant]
     if experiment == BASELINE:
         return variant.replace("前", "预测最好的前 ") + " 只"
     return FIN.get(variant, variant) if experiment == "fin_factors" else variant
@@ -142,10 +154,15 @@ def build(root: Path) -> dict:
         for t in trials:                                           # 后面的盖掉前面的 = 取最后一次
             if t["experiment"] == name and t["version"] == s["version"]:
                 mine.setdefault(t["variant"], {})[t["segment"]] = t
-        views = VIEWS[spec["primary_metric"]]
+        views = BY_NAME.get(name) or VIEWS[spec["primary_metric"]]
         variants = []
         for v, seg in mine.items():
             m = {k: json.loads(t["metrics_json"]) for k, t in seg.items()}
+            if name == "factor_admission" and m["train"]["ic"] < 0:       # 方向由前一段定:越低越好的翻过来看
+                for x in m.values():
+                    x["t"] = -x["t"]
+                    if x.get("resid"):
+                        x["resid"]["t"] = -x["resid"]["t"]
             variants.append({"name": label(name, v), "passed": _passed(seg["valid"], runs) and _passed(seg["train"], runs),
                              "values": {key: [get(m["train"]), get(m["valid"])] for key, _, _, _, get in views}})
         out.append({

@@ -7,6 +7,7 @@ import { SegTabs } from "@/components/PageShell";
 import { BetaShell } from "@/components/BetaShell";
 import { FactorLibrary } from "@/components/factors/FactorLibrary";
 import { DimensionIc } from "@/components/factors/DimensionIc";
+import { FactorAdmission } from "@/components/factors/FactorAdmission";
 import { FactorCorrelation } from "@/components/factors/FactorCorrelation";
 import { FactorCrowding } from "@/components/factors/FactorCrowding";
 import { FactorMaker } from "@/components/factors/FactorMaker";
@@ -18,7 +19,7 @@ import { useToast } from "@/lib/useToast";
 const TABS = [
   { id: "library", label: "因子库" },
   { id: "ic", label: "V5 各维度" },
-  { id: "correlation", label: "哪些重复" },
+  { id: "correlation", label: "哪些值得留" },
   { id: "crowding", label: "拥不拥挤" },
   { id: "make", label: "做新因子" },
 ] as const;
@@ -71,7 +72,7 @@ function Factors() {
           </>
         ))}
       {tab === "ic" && <DimensionIc />}
-      {tab === "correlation" && <FactorCorrelation factors={factors} />}
+      {tab === "correlation" && <><FactorAdmission /><FactorCorrelation factors={factors} /></>}
       {tab === "crowding" && <FactorCrowding />}
       {tab === "make" && <FactorMaker key={raw} start={raw === "merge" ? "merge" : raw === "gp" ? "search" : "formula"} reload={load} />}
     </BetaShell>
