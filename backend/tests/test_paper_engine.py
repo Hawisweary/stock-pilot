@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 from test_portfolio_svc import patch_db, svc  # noqa: E402,F401
 
-from services.paper_engine import Account, Rejected, rebalance, replay, risk_check, rules  # noqa: E402
+from services.paper_engine import Account, Prices, Rejected, rebalance, replay, risk_check, rules  # noqa: E402
 
 D1, D2 = "2026-12-01", "2026-12-02"
 
@@ -21,6 +21,10 @@ def cn(cash=100_000.0):
 
 def us(cash=10_000.0):
     return Account(rules("us"), cash)
+
+
+def quotes(prices, prev=None):
+    return Prices(prices, lambda step: prices, prev_close=prev or {})
 
 
 def test_cn_t1_and_fifo():
@@ -89,8 +93,7 @@ def test_risk_check():
 def test_rebalance_us_market():
     a = us()
     a.buy("OLD", 10, 100, D1)
-    fills, skipped = rebalance(a, [("AAPL", 2), ("MSFT", 1), ("HALT", 1), ("BRK", 1)], D1, {"OLD": 100, "AAPL": 200, "MSFT": 333, "BRK": 700},
-                               {"OLD": 100, "AAPL": 200, "MSFT": 333, "BRK": 700})
+    fills, skipped = rebalance(a, [("AAPL", 2), ("MSFT", 1), ("HALT", 1), ("BRK", 1)], D1, quotes({"OLD": 100, "AAPL": 200, "MSFT": 333, "BRK": 700}))
     assert [f.action for f in fills] == ["SELL", "BUY", "BUY", "BUY"]     # 当天买的也能换掉
     assert fills[1].shares == 12 and skipped == [{"code": "HALT", "reason": "停牌或没有行情"}]
     assert a.cash > 0
@@ -99,8 +102,7 @@ def test_rebalance_us_market():
 def test_rebalance_limit_up_down_cn():
     a = cn()
     a.buy("000001", 1000, 10, D1)
-    fills, skipped = rebalance(a, [("000002", 1)], D2, {"000001": 9.0, "000002": 11.0}, {"000001": 9.0, "000002": 11.0},
-                               {"000001": 10.0, "000002": 10.0})
+    fills, skipped = rebalance(a, [("000002", 1)], D2, quotes({"000001": 9.0, "000002": 11.0}, {"000001": 10.0, "000002": 10.0}))
     assert not fills and {s["reason"] for s in skipped} == {"跌停，卖不出", "涨停，买不进"}
 
 
@@ -162,7 +164,7 @@ def test_same_as_live_rebalance(svc, monkeypatch, seed):  # noqa: F811
     res = svc.build_from_top_n(pf, top_n=len(picks), strategy="sector_rotation" if sector else "composite", pos_style=style)
     assert "error" not in res, res
 
-    fills, skipped = rebalance(acct, picks, today, prices, prices, prev, style=style, trim_to_target=sector)
+    fills, skipped = rebalance(acct, picks, today, quotes(prices, prev), style=style, trim_to_target=sector)
     live = conn.execute("SELECT action, code, shares, price, cash_delta FROM trade_journal WHERE portfolio_id=? ORDER BY id", (pf,)).fetchall()
     assert [(f.action, f.code, f.shares) for f in fills] == [tuple(r[:3]) for r in live], (skipped, res)
     for f, r in zip(fills, live):

@@ -7,6 +7,7 @@ from datetime import date
 from typing import List, Optional
 
 from config import DB_PATH, DUAL_MA_MIN_HOLD_DAYS
+from services import paper_shadow
 from services.trade_pricing import (
     get_effective_trade_date,
     get_market_context,
@@ -215,7 +216,9 @@ def _check_buy_risk(
     cash_after: float,
     settings: dict,
 ) -> str | None:
+    paper_shadow.step("risk", stock_id)
     tv = calc_total_value(portfolio_id, _conn=conn)
+    paper_shadow.step(None)
     if tv <= 0:
         return None
     min_cash = settings.get("min_cash_pct", 5)
@@ -227,17 +230,16 @@ def _check_buy_risk(
         (portfolio_id, stock_id),
     ).fetchone()
     total_sh = int(cur[0] if cur else 0) + add_shares
-    new_tv = cash_after + sum(
-        s * (p or 0)
-        for s, p in conn.execute(
-            """SELECT pp.shares, q.close FROM portfolio_positions pp
+    held = conn.execute(
+            """SELECT pp.shares, q.close, pp.stock_id FROM portfolio_positions pp
                LEFT JOIN (SELECT stock_id, close FROM stock_daily_quotes
                           WHERE (stock_id, trade_date) IN
                           (SELECT stock_id, MAX(trade_date) FROM stock_daily_quotes GROUP BY stock_id)) q
                ON pp.stock_id=q.stock_id WHERE pp.portfolio_id=? AND pp.stock_id!=?""",
             (portfolio_id, stock_id),
         ).fetchall()
-    ) + total_sh * price
+    paper_shadow.others(stock_id, [(r[2], r[1]) for r in held])
+    new_tv = cash_after + sum(r[0] * (r[1] or 0) for r in held) + total_sh * price
     if new_tv > 0 and total_sh * price / new_tv * 100 > max_w + 0.01:
         return f"风控：单票权重不得超过 {max_w}%"
     return None
@@ -885,6 +887,7 @@ def _record_snapshot(conn: sqlite3.Connection, portfolio_id: int) -> None:
     )
 
 
+@paper_shadow.watch("trade")
 def trade(
     portfolio_id: int,
     code: str,
@@ -943,6 +946,8 @@ def trade(
         price_mode=price_mode,  # type: ignore[arg-type]
         as_of_trade_date=as_of_trade_date,
     )
+    paper_shadow.begin(conn, pf, tq.trade_date, settings, action=action, code=code, shares=shares, skip_risk=skip_risk)
+    paper_shadow.quote(code, sid, tq)
     if tq.error:
         _close(conn, external)
         return {"error": tq.error}
@@ -1024,6 +1029,7 @@ def trade(
 
     conn.execute("UPDATE portfolios SET cash=? WHERE id=?", (round(pf["cash"], 2), portfolio_id))
     _record_snapshot(conn, portfolio_id)
+    paper_shadow.end(conn)
     if not external:
         conn.commit()
     _close(conn, external)
@@ -1076,6 +1082,7 @@ def _rebalance_quote_price(
     return float(row[0])
 
 
+@paper_shadow.watch("rebalance")
 def build_from_top_n(
     portfolio_id: int,
     top_n: int = 5,
@@ -1181,6 +1188,8 @@ def build_from_top_n(
         except Exception:
             return False
 
+    paper_shadow.begin(trade_conn, pf, today, settings, targets=[[r["code"], r["score"]] for r in rows],
+                       style=pos_style, trim_to_target=strategy == "sector_rotation")
     try:
         with trade_conn:  # all-or-nothing：任一步失败自动 ROLLBACK
             old_positions = trade_conn.execute(
@@ -1201,6 +1210,7 @@ def build_from_top_n(
                     continue
                 if _dual_ma_hold_blocked(sid):
                     skipped.append({"code": code, "reason": "dual_ma_min_hold"})
+                    paper_shadow.keep(code)
                     continue
                 res = trade(
                     portfolio_id, code, "sell", int(row["shares"]),
@@ -1218,13 +1228,16 @@ def build_from_top_n(
                    WHERE pp.portfolio_id=? AND pp.shares > 0""",
                 (portfolio_id,),
             ).fetchall()
+            paper_shadow.step("trim")
             total_value = calc_total_value(portfolio_id, _conn=trade_conn)
+            paper_shadow.step(None)
             if total_value > 0:
                 for row in holdings:
                     code = row["code"]
                     if code not in target_codes:
                         continue
                     price = _rebalance_quote_price(trade_conn, code, price_col, prefer_date=today)
+                    paper_shadow.size(code, price)
                     if not price or price <= 0:
                         continue
                     shares = int(row["shares"])
@@ -1264,10 +1277,13 @@ def build_from_top_n(
                         })
 
             # ③ 欠配 / 新进目标 → 用现金补仓（不超配的不减不卖）
+            paper_shadow.step("topup")
             total_value = calc_total_value(portfolio_id, _conn=trade_conn)
+            paper_shadow.step(None)
             for r in rows:
                 code = r["code"]
                 price = _rebalance_quote_price(trade_conn, code, price_col, prefer_date=today)
+                paper_shadow.size(code, price)
                 if not price or price <= 0:
                     skipped.append({"code": code, "reason": "无行情"})
                     continue
@@ -1324,6 +1340,7 @@ def build_from_top_n(
                             if stop is not None:
                                 item["turtle_stop_price"] = stop
                     bought.append(item)
+            paper_shadow.end(trade_conn)
     finally:
         trade_conn.close()
 
@@ -1368,6 +1385,7 @@ def calc_total_value(
         ).fetchall()
     ]
     marks = resolve_mark_prices(code_pairs, conn, rt_cache=rt_cache) if code_pairs else {}
+    paper_shadow.marks(marks)
     sid_to_code = {sid: code for code, sid in code_pairs}
     positions = conn.execute(
         "SELECT stock_id, shares FROM portfolio_positions WHERE portfolio_id=?",
@@ -2498,6 +2516,7 @@ def execute_pending_orders_at_open(as_of: str | None = None, *, force: bool = Fa
 
     conn.commit()
     conn.close()
+    paper_shadow.flush()  # 单笔出场单的对比结果:外层事务提交后再写
     turtle_done = [x for x in exit_done if x.get("kind") == "turtle_sell"]
     momentum_done = [x for x in exit_done if x.get("kind") == "momentum_sell"]
     total = len(exit_done) + len(rebalance_done)

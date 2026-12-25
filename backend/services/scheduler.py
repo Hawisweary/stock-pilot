@@ -408,6 +408,7 @@ def start_scheduler(app):
 def run_morning_tasks() -> str:
     """开盘执行待处理自动卖单/调仓。"""
     msg = ""
+    started = datetime.now().isoformat(timespec="seconds")
     try:  # 先处理今天除权的送转 / 分红,再执行待成交单(持仓股数、现金要先对)
         from services.corporate_actions import run_morning
 
@@ -435,6 +436,19 @@ def run_morning_tasks() -> str:
             msg += f"错误{len(r['errors'])}(首个:{first.get('kind')}#{first.get('order_id')} {str(first.get('error'))[:40]}) "
     except Exception as e:
         msg += f"开盘执行:{e} "
+    try:  # D5:新旧引擎并行对比(只比较,不影响成交)
+        from db_util import connect_db
+        from services.paper_shadow import recent
+
+        c = connect_db(ro=True)
+        try:
+            sh = recent(c, started)
+        finally:
+            c.close()
+        if sh["runs"]:
+            msg += f"新旧引擎对比{sh['runs']}次" + (f",不一致{sh['different']}次 " if sh["different"] else ",全部一致 ")
+    except Exception as e:
+        msg += f"引擎对比:{str(e)[:40]} "
     logger.info("[Scheduler] %s", msg.strip())
     return msg
 

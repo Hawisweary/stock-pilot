@@ -30,14 +30,16 @@ class MarketRules:
     def lot(self) -> int:
         return max(1, self.cost.lot_size)
 
-    def blocked(self, action: str, code: str, price: float, prev_close: Optional[float], day: str, is_st: bool = False) -> Optional[str]:
-        """涨停买不进、跌停卖不出;差 1 分钱以内也算(同 trade_pricing.check_limit);没有涨跌停的市场永远返回 None。"""
-        if not self.limits or not prev_close:
+    def blocked(self, action: str, code: str, price: float, prev_close: Optional[float], day: str, is_st: bool = False,
+                band: Optional[tuple] = None) -> Optional[str]:
+        """涨停买不进、跌停卖不出;差 1 分钱以内也算(同 trade_pricing.check_limit);没有涨跌停的市场永远返回 None。
+        band:行情直接给的 (涨停价, 跌停价),优先于按昨收推算。"""
+        if not self.limits or not (band or prev_close):
             return None
-        up, down = self.limits(prev_close, code, day, is_st)
-        if action == "buy" and up is not None and price >= up - 0.01:
+        up, down = band or self.limits(prev_close, code, day, is_st)
+        if action == "buy" and up and price >= up - 0.01:
             return "涨停，买不进"
-        if action == "sell" and down is not None and price <= down + 0.01:
+        if action == "sell" and down and price <= down + 0.01:
             return "跌停，卖不出"
         return None
 
@@ -171,19 +173,52 @@ class Account:
 
 
 def risk_check(acct: Account, code: str, shares: int, price: float, prices: dict[str, float],
-               max_weight_pct: float = 30, min_cash_pct: float = 5) -> Optional[str]:
-    """买单的风控:单只上限、最低现金。通过返回 None,否则返回原因。和 portfolio_svc._check_buy_risk 同口径。"""
+               max_weight_pct: float = 30, min_cash_pct: float = 5, others: Optional[dict[str, float]] = None) -> Optional[str]:
+    """买单的风控:单只上限、最低现金。通过返回 None,否则返回原因。和 portfolio_svc._check_buy_risk 同口径。
+    others:算"买完后占比"时其他持仓用的价,不给就用 prices。"""
     total = acct.value(prices)
     if total <= 0:
         return None
     left = acct.cash + acct.rules.cost.split(shares * price, "buy")[0]
     if left < total * min_cash_pct / 100:
         return f"风控：现金须保留至少 {min_cash_pct:g}%"
+    others = prices if others is None else others
     mine = (acct.shares(code) + shares) * price
-    after = left + sum(x.shares * (prices.get(x.code) or 0) for x in acct.lots if x.code != code) + mine
+    after = left + sum(x.shares * (others.get(x.code) or 0) for x in acct.lots if x.code != code) + mine
     if after > 0 and mine / after * 100 > max_weight_pct + 0.01:
         return f"风控：单票权重不得超过 {max_weight_pct:g}%"
     return None
+
+
+@dataclass
+class Prices:
+    """一次调仓用到的全部价格,都是没加滑点的原始价。"""
+    trade: dict[str, float]                                 # 成交价;没有 = 停牌
+    mark: Callable[[str], dict[str, float]]                 # 算总资产用的价;参数是用在哪一步:trim / topup / risk:<代码>
+    size: Optional[dict[str, float]] = None                 # 算买多少股用的价,不给就用成交价
+    prev_close: dict[str, float] = field(default_factory=dict)
+    band: dict[str, tuple] = field(default_factory=dict)    # 行情直接给的 (涨停价, 跌停价);没有就按昨收推算
+    others: Callable[[str], Optional[dict[str, float]]] = lambda code: None   # 风控算占比时其他持仓用的价
+
+
+def order(acct: Account, action: str, code: str, shares: int, day: str, px: Prices, *, max_weight_pct: float = 30,
+          min_cash_pct: float = 5, skip_risk: bool = False, is_st: bool = False) -> Fill:
+    """下一笔单:停牌 → 涨跌停 → 滑点 → 现金 → 风控 → 成交。不能成交抛 Rejected。"""
+    r, raw = acct.rules, px.trade.get(code)
+    if not raw or raw <= 0:
+        raise Rejected("停牌或没有行情")
+    if why := r.blocked(action, code, raw, px.prev_close.get(code), day, is_st, px.band.get(code)):
+        raise Rejected(why)
+    if action == "sell":
+        return acct.sell(code, shares, round(r.cost.sell_price(raw), 4), day)
+    price = round(r.cost.buy_price(raw), 4)
+    if -r.cost.split(shares * price, "buy")[0] > acct.cash:
+        shares = r.cost.max_affordable_shares(acct.cash, price)
+        if shares < r.lot:
+            raise Rejected("资金不足")
+    if not skip_risk and (why := risk_check(acct, code, shares, price, px.mark(f"risk:{code}"), max_weight_pct, min_cash_pct, px.others(code))):
+        raise Rejected(why)
+    return acct.buy(code, shares, price, day)
 
 
 def target_weights(targets: list[tuple[str, float]], style: str, max_weight_pct: float) -> dict[str, float]:
@@ -195,16 +230,14 @@ def target_weights(targets: list[tuple[str, float]], style: str, max_weight_pct:
     return {c: min(x, max_weight_pct / 100) for c, x in w.items()}
 
 
-def rebalance(acct: Account, targets: list[tuple[str, float]], day: str, prices: dict[str, float], marks: Callable[[], dict[str, float]] | dict[str, float],
-              prev_close: Optional[dict[str, float]] = None, *, style: str = "equal", trim_to_target: bool = False,
+def rebalance(acct: Account, targets: list[tuple[str, float]], day: str, px: Prices, *, style: str = "equal", trim_to_target: bool = False,
               max_weight_pct: float = 30, min_cash_pct: float = 5, keep: Iterable[str] = (), st: Iterable[str] = ()) -> tuple[list[Fill], list[dict]]:
     """把账户调到目标名单,和 portfolio_svc.build_from_top_n 同口径。直接改 acct。→ (成交, 没做成的和原因)
 
-    ① 不在名单里的清仓 → ② 超重的减(trim_to_target:减到目标权重;否则只在超过单只上限时减到上限)→ ③ 欠配的补。
-    prices:当天成交用的原始价(没有 = 停牌);marks:算总资产用的价;prev_close:判断涨跌停;keep:这次不许卖的。
+    ① 不在名单里的清仓 → ② 超重的减(trim_to_target:减到目标权重;否则只在超过单只上限时减到上限)→ ③ 欠配的补。keep:这次不许卖的。
     """
-    r, prev, keep, st = acct.rules, prev_close or {}, set(keep), set(st)
-    mark = marks if callable(marks) else (lambda: marks)
+    r, keep, st = acct.rules, set(keep), set(st)
+    size = px.trade if px.size is None else px.size
     fills: list[Fill] = []
     skipped: list[dict] = []
     weights = target_weights(targets, style, max_weight_pct) if targets else {}
@@ -213,23 +246,8 @@ def rebalance(acct: Account, targets: list[tuple[str, float]], day: str, prices:
     round_lot = lambda n: max(0, int(n / r.lot) * r.lot)  # noqa: E731
 
     def do(action: str, code: str, n: int) -> None:
-        raw = prices.get(code)
-        if not raw or raw <= 0:
-            return skip(code, "停牌或没有行情")
-        why = r.blocked(action, code, raw, prev.get(code), day, code in st)
-        if why:
-            return skip(code, why)
-        px = round((r.cost.buy_price if action == "buy" else r.cost.sell_price)(raw), 4)
-        if action == "buy":
-            if r.cost.split(n * px, "buy")[0] < -acct.cash:
-                n = r.cost.max_affordable_shares(acct.cash, px)
-                if n < r.lot:
-                    return skip(code, "资金不足")
-            why = risk_check(acct, code, n, px, mark(), max_weight_pct, min_cash_pct)
-            if why:
-                return skip(code, why)
         try:
-            fills.append(getattr(acct, action)(code, n, px, day))
+            fills.append(order(acct, action, code, n, day, px, max_weight_pct=max_weight_pct, min_cash_pct=min_cash_pct, is_st=code in st))
         except Rejected as e:
             skip(code, str(e))
 
@@ -243,29 +261,29 @@ def rebalance(acct: Account, targets: list[tuple[str, float]], day: str, prices:
             continue
         do("sell", code, acct.shares(code))
 
-    total = acct.value(mark())
+    total = acct.value(px.mark("trim"))
     for code in [c for c in held if c in weights]:
-        px, n = prices.get(code), acct.shares(code)
+        p, n = size.get(code), acct.shares(code)
         limit = weights[code] if trim_to_target else cap
-        if not px or total <= 0 or n * px / total <= limit + 1e-6:
+        if not p or total <= 0 or n * p / total <= limit + 1e-6:
             continue
-        cut = min(round_lot(n - round_lot(int(total * limit / px))), acct.sellable(code, day))
+        cut = min(round_lot(n - round_lot(int(total * limit / p))), acct.sellable(code, day))
         if cut >= r.lot and not bought_today(code):
             do("sell", code, cut)
 
-    total = acct.value(mark())
+    total = acct.value(px.mark("topup"))
     for code, _ in targets:
-        px = prices.get(code)
-        if not px or px <= 0:
+        p = size.get(code)
+        if not p or p <= 0:
             skip(code, "停牌或没有行情")
             continue
         have, fee = acct.shares(code), 1 + r.cost.commission_rate
-        gap = total * weights[code] - have * px
-        if gap >= px * r.lot * fee:
-            n = round_lot(int(gap / (px * fee)))
+        gap = total * weights[code] - have * p
+        if gap >= p * r.lot * fee:
+            n = round_lot(int(gap / (p * fee)))
         elif have:                                   # 已经持有、只差不到一手:不动
             continue
-        elif px * r.lot > cap * total + 1e-6:
+        elif p * r.lot > cap * total + 1e-6:
             skip(code, "一手就超过单只上限")
             continue
         else:
