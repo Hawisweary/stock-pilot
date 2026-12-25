@@ -124,9 +124,9 @@ def fresh_panel(e: pd.DataFrame, col: str, ready: int, close: pd.DataFrame, wind
     return pd.DataFrame(out, index=close.index, columns=close.columns)
 
 
-def limit_up(close: pd.DataFrame) -> pd.DataFrame:
-    """收盘涨幅到了涨停(按板块,留 0.3 个点误差):这天买不进。"""
-    r = close.pct_change(fill_method=None)
+def limit_up(close: pd.DataFrame, at: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+    """收盘(或 at 给的价格,如开盘价)相对昨收到了涨停(按板块,留 0.3 个点误差):这时买不进。"""
+    r = close.pct_change(fill_method=None) if at is None else at / close.shift(1) - 1
     lim = pd.DataFrame(0.10, index=close.index, columns=close.columns)
     star = [c for c in close.columns if str(c).startswith("688")]
     gem = [c for c in close.columns if str(c).startswith(("300", "301"))]
