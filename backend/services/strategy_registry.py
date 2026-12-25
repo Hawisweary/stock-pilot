@@ -120,6 +120,8 @@ STRATEGIES: dict[str, StrategyMeta] = {
         default_top_n=15,
         default_rebalance="monthly",
         default_min_score=55.0,
+        description="0.4 × 质量分 + 0.3 × 估值分 + 0.3 × 股息率分(股息率 10% 就是满分);质量分不到 50、"
+        "股息率不到 2% 或被一票否决的不选。评分 2026-06 才有历史,回测只能从那时起",
     ),
     "factor_combination": StrategyMeta(
         id="factor_combination",

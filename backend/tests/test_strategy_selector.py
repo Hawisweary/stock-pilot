@@ -120,41 +120,52 @@ def test_select_top_n_v5_smoke():
     assert rows[0].code
 
 
-def test_dividend_defensive_day_scores_picks_low_vol():
-    from services.strategy_selector import dividend_defensive_day_scores
-
-    dates = [f"2024-01-{i:02d}" for i in range(1, 71)]
-    quotes = {}
-    for code, vol_scale in (("HIGH", 0.08), ("LOW", 0.005), ("MID", 0.02)):
-        quotes[code] = {
-            d: {
-                "close": 10 * (1 + vol_scale * j),
-                "high": 10 * (1 + vol_scale * j) * 1.01,
-                "low": 10 * (1 + vol_scale * j) * 0.99,
-                "volume": 1000,
-            }
-            for j, d in enumerate(dates)
-        }
-    dividend_snap = {
-        "HIGH": {"2024-01-01": 6.0, "2024-02-01": 6.0},
-        "LOW": {"2024-01-01": 5.5, "2024-02-01": 5.5},
-        "MID": {"2024-01-01": 5.0, "2024-02-01": 5.0},
-        "OTHER": {"2024-01-01": 4.0, "2024-02-01": 4.0},
-    }
-    available = {c: quotes[c][dates[-1]]["close"] for c in quotes}
-    scores = dividend_defensive_day_scores(
-        available=available,
-        quotes=quotes,
-        dates=dates,
-        di=len(dates) - 1,
-        dt=dates[-1],
-        dividend_snap=dividend_snap,
-        top_n=2,
-        dy_pool=3,
-        min_score=0,
+def _dividend_db():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        """
+        CREATE TABLE stocks (id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active INTEGER);
+        CREATE TABLE comprehensive_scores (stock_id INTEGER, calc_date TEXT, quality_score REAL, val_score REAL,
+                                           veto_status TEXT, composite_score REAL);
+        CREATE TABLE valuation_snapshots (stock_id INTEGER, as_of_date TEXT, dividend_yield REAL, dividend_yield_ttm REAL);
+        """
     )
-    assert "LOW" in scores
-    assert "HIGH" not in scores or scores.get("LOW", 0) >= scores.get("HIGH", 0)
+    # 代码: (质量, 估值, 否决, 股息率)
+    rows = {"600001": (80, 60, "ok", 5.0), "600002": (60, 90, None, 12.0), "600003": (49, 90, "ok", 8.0), "600004": (90, 90, "exclude", 8.0),
+            "600005": (90, 90, "ok", 1.9), "600006": (70, None, "ok", 6.0)}
+    for i, (code, (q, v, veto, dy)) in enumerate(rows.items(), 1):
+        conn.execute("INSERT INTO stocks VALUES (?,?,?,1)", (i, code, code))
+        conn.execute("INSERT INTO comprehensive_scores VALUES (?,'2026-07-01',?,?,?,60)", (i, q, v, veto))
+        conn.execute("INSERT INTO comprehensive_scores VALUES (?,'2026-07-02',NULL,99,'ok',60)", (i,))       # 半行:不能用
+        conn.execute("INSERT INTO valuation_snapshots VALUES (?,'2026-07-01',NULL,?)", (i, dy))
+    conn.execute("INSERT INTO stocks VALUES (7,'600007','停止分红',1)")
+    conn.execute("INSERT INTO comprehensive_scores VALUES (7,'2026-07-01',90,90,'ok',60)")
+    conn.executemany("INSERT INTO valuation_snapshots VALUES (7,?,?,NULL)", [("2026-06-30", 9.0), ("2026-07-01", 0.0)])
+    return conn
+
+
+def _dividend_backtest(conn, dt):
+    from services import strategy_selector as ss
+
+    return ss.compute_backtest_day_scores(
+        strategy="dividend_defensive", quotes={}, dates=[dt], di=0, dt=dt, available={f"60000{i}": 1.0 for i in range(1, 8)}, min_score=0,
+        dividend_snap=ss.load_dividend_yield_snap(conn, "2026-01-01", dt), eligible_snap=ss.load_dividend_quality_snap(conn, "2026-01-01", dt))
+
+
+def test_dividend_defensive_backtest_same_as_paper():
+    """回测和模拟盘同一天选出来的股票、分数一模一样。"""
+    from services.strategy_selector import select_top_n
+
+    conn = _dividend_db()
+    rows, err = select_top_n(conn, strategy="dividend_defensive", top_n=10, min_score=0)
+    live = {r.code: r.score for r in rows}
+    assert err is None and live == {"600002": 81.0, "600001": 65.0, "600006": 46.0}
+    assert _dividend_backtest(conn, "2026-07-02") == live
+
+
+def test_dividend_defensive_backtest_no_future():
+    assert _dividend_backtest(_dividend_db(), "2026-06-30") == {}               # 评分 7-01 才有,之前选不出
 
 
 def test_dividend_defensive_backtest_smoke():

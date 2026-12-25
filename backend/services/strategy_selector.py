@@ -335,6 +335,19 @@ def _select_reversal(
     return [_row_to_selected(r) for r in rows]
 
 
+DIVIDEND_MIN_QUALITY = 50.0   # 红利防御的门槛:质量分;股息率(%)
+DIVIDEND_MIN_YIELD = 2.0
+
+
+def dividend_defensive_score(quality, val, dy, veto: str | None = "") -> Optional[float]:
+    """红利防御的分 = 0.4 × 质量 + 0.3 × 估值 + 0.3 × min(股息率% × 10, 100)。过不了门槛或被一票否决 → None。
+    模拟盘和回测都用这一个(12/24 前回测是"股息率前 10 里挑波动最低的",和模拟盘不是一回事)。"""
+    q, v, d = float(quality or 0), float(val or 0), float(dy or 0)
+    if q < DIVIDEND_MIN_QUALITY or d < DIVIDEND_MIN_YIELD or veto == "exclude":
+        return None
+    return round(0.4 * q + 0.3 * v + 0.3 * min(d * 10, 100), 2)
+
+
 def _select_dividend_defensive(
     conn: sqlite3.Connection,
     min_score: float,
@@ -344,7 +357,7 @@ def _select_dividend_defensive(
     rows = conn.execute(
         f"""
         SELECT s.id AS stock_id, s.code, s.name,
-               cs.quality_score, cs.val_score, vs.dividend_yield
+               cs.quality_score, cs.val_score, cs.veto_status, vs.dividend_yield
         FROM stocks s
         {join_cs}
         LEFT JOIN (
@@ -359,18 +372,14 @@ def _select_dividend_defensive(
               )
         ) vs ON vs.stock_id = s.id
         WHERE s.is_active=1
-          AND COALESCE(cs.quality_score, 0) >= 50
-          AND COALESCE(vs.dividend_yield, 0) >= 2.0
-          AND COALESCE(cs.veto_status, '') != 'exclude'
+          AND cs.quality_score IS NOT NULL
+          AND vs.dividend_yield IS NOT NULL
         """,
     ).fetchall()
     scored: list[SelectedStock] = []
     for r in rows:
-        q = float(r["quality_score"] or 0)
-        v = float(r["val_score"] or 0)
-        dy = float(r["dividend_yield"] or 0)
-        score = round(0.4 * q + 0.3 * v + 0.3 * min(dy * 10, 100), 2)
-        if score >= min_score:
+        score = dividend_defensive_score(r["quality_score"], r["val_score"], r["dividend_yield"], r["veto_status"])
+        if score is not None and score >= min_score:
             scored.append(
                 SelectedStock(int(r["stock_id"]), str(r["code"]), str(r["name"] or ""), score)
             )
@@ -599,10 +608,6 @@ def select_top_n(
     return rows, None
 
 
-DIVIDEND_DEFENSIVE_DY_POOL = 10
-DIVIDEND_DEFENSIVE_VOL_WINDOW = 60
-
-
 def nearest_score_snap(score_snap: dict, code: str, dt: str) -> Optional[float]:
     """回测：取不晚于 dt 的最近因子/V5 分;没有则 None。"""
     if code not in score_snap:
@@ -633,7 +638,7 @@ def load_dividend_yield_snap(
     start_str: str,
     end_str: str,
 ) -> dict[str, dict[str, float]]:
-    """code -> as_of_date -> dividend_yield（用于红利防御回测）。"""
+    """code -> as_of_date -> dividend_yield（用于红利防御回测）。0 也留着:后来不分红了,不能沿用更早的股息率。"""
     snap: dict[str, dict[str, float]] = {}
     rows = conn.execute(
         """SELECT s.code, vs.as_of_date,
@@ -641,8 +646,7 @@ def load_dividend_yield_snap(
            FROM valuation_snapshots vs
            JOIN stocks s ON s.id = vs.stock_id AND s.is_active = 1
            WHERE vs.as_of_date BETWEEN ? AND ?
-             AND COALESCE(vs.dividend_yield, vs.dividend_yield_ttm) IS NOT NULL
-             AND COALESCE(vs.dividend_yield, vs.dividend_yield_ttm) > 0""",
+             AND COALESCE(vs.dividend_yield, vs.dividend_yield_ttm) IS NOT NULL""",
         (start_str, end_str),
     ).fetchall()
     for code, as_of, dy in rows:
@@ -652,61 +656,35 @@ def load_dividend_yield_snap(
     return snap
 
 
-def realized_volatility(
-    quotes: dict,
-    dates: list[str],
-    di: int,
-    code: str,
-    window: int = DIVIDEND_DEFENSIVE_VOL_WINDOW,
-) -> Optional[float]:
-    """年化已实现波动率（仅用到 di 及之前数据）。"""
-    series = quotes.get(code) or {}
-    window_dates = dates[max(0, di - window + 1) : di + 1]
-    closes = [float(series[d]["close"]) for d in window_dates if d in series and series[d].get("close")]
-    if len(closes) < max(20, window // 2):
-        return None
-    rets = [(closes[i] / closes[i - 1]) - 1 for i in range(1, len(closes)) if closes[i - 1] > 0]
-    if len(rets) < 10:
-        return None
-    mean = sum(rets) / len(rets)
-    var = sum((r - mean) ** 2 for r in rets) / len(rets)
-    return math.sqrt(var) * math.sqrt(252)
+def load_dividend_quality_snap(conn: sqlite3.Connection, start: str, end: str) -> dict[str, dict[str, tuple]]:
+    """code -> {评分日: (质量分, 估值分, 一票否决)}。只取质量分非空的行(同 per_stock_latest_quality_join)。"""
+    snap: dict[str, dict[str, tuple]] = {}
+    for code, d, q, v, veto in conn.execute(
+        """SELECT s.code, cs.calc_date, cs.quality_score, cs.val_score, COALESCE(cs.veto_status, '')
+           FROM comprehensive_scores cs JOIN stocks s ON cs.stock_id = s.id AND s.is_active = 1
+           WHERE cs.quality_score IS NOT NULL AND cs.calc_date BETWEEN ? AND ?""",
+        (start, end),
+    ):
+        snap.setdefault(str(code), {})[d] = (q, v, veto)
+    return snap
 
 
 def dividend_defensive_day_scores(
     *,
     available: dict[str, float],
-    quotes: dict,
-    dates: list[str],
-    di: int,
     dt: str,
     dividend_snap: dict[str, dict[str, float]],
-    top_n: int = 5,
-    dy_pool: int = DIVIDEND_DEFENSIVE_DY_POOL,
-    vol_window: int = DIVIDEND_DEFENSIVE_VOL_WINDOW,
-    min_score: float = 50.0,
+    quality_snap: dict[str, dict[str, tuple]],
+    min_score: float = 55.0,
 ) -> dict[str, float]:
-    """股息率 Top N → 低波动 Top top_n（与回测/矩阵归因一致）。"""
-    pool: list[tuple[str, float]] = []
-    for code in available:
-        dy = nearest_dividend_yield(dividend_snap, code, dt)
-        if dy is not None:
-            pool.append((code, dy))
-    pool.sort(key=lambda x: -x[1])
-    top_dy = pool[:dy_pool]
-
-    vol_ranked: list[tuple[str, float, float]] = []
-    for code, dy in top_dy:
-        vol = realized_volatility(quotes, dates, di, code, vol_window)
-        if vol is not None:
-            vol_ranked.append((code, vol, dy))
-    vol_ranked.sort(key=lambda x: x[1])
-
+    """回测单日的红利防御分:每只股票用 dt 当天能看到的最近一次评分和股息率,打分和 _select_dividend_defensive 同一个函数。"""
     out: dict[str, float] = {}
-    for i, (code, vol, dy) in enumerate(vol_ranked[:top_n]):
-        # 低波优先；股息率作 tie-break
-        score = round(100 - i * 3 + min(dy, 8) * 0.5, 2)
-        if score >= min_score:
+    for code in available:
+        qv = nearest_score_snap(quality_snap, code, dt)
+        if qv is None:
+            continue
+        score = dividend_defensive_score(qv[0], qv[1], nearest_dividend_yield(dividend_snap, code, dt), qv[2])
+        if score is not None and score >= min_score:
             out[code] = score
     return out
 
@@ -909,12 +887,9 @@ def compute_backtest_day_scores(
     if meta.kind == "defensive" and dividend_snap is not None:
         return dividend_defensive_day_scores(
             available=available,
-            quotes=quotes,
-            dates=dates,
-            di=di,
             dt=dt,
             dividend_snap=dividend_snap,
-            top_n=top_n,
+            quality_snap=eligible_snap or {},
             min_score=min_score,
         )
 

@@ -126,7 +126,7 @@ export function StrategyCheck() {
           ))}
         </div>
         <p className="mt-3 px-2 text-xs leading-relaxed text-muted-foreground">
-          前一段（{span(d.periods.train)}）、后一段（{span(d.periods.valid)}）是扣费后每年赚多少。两段都要比股票池平均多，还要明显比随便挑的强，才算过关。红利防御和反转的历史测法比模拟盘少了质量分的条件。V5 评分的策略 2026 年 6 月才有历史，没测。
+          前一段（{span(d.periods.train)}）、后一段（{span(d.periods.valid)}）是扣费后每年赚多少。两段都要比股票池平均多，还要明显比随便挑的强，才算过关。高股息是红利防御的简化版，反转也少了质量分的条件，因为历史上没有这些分。V5 评分的策略 2026 年 6 月才有历史，没测。
         </p>
       </Panel>
     </Split>

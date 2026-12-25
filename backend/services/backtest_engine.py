@@ -23,7 +23,7 @@ from services.trading_rules import (
 )
 from services.strategies.turtle import turtle_atr, turtle_should_exit
 from services.strategy_registry import effective_v5_strategy, normalize_strategy_id
-from services.strategy_selector import backtest_excluded_codes, compute_backtest_day_scores, load_dividend_yield_snap, load_reversal_eligible_snap, v5_exclude_kinds
+from services.strategy_selector import backtest_excluded_codes, compute_backtest_day_scores, load_dividend_quality_snap, load_dividend_yield_snap, load_reversal_eligible_snap, v5_exclude_kinds
 from services.v5_score_query import load_composite_snap_mode, load_score_snap_range, resolve_score_spec
 from services.v5_scorer import v5_tech_mode
 
@@ -250,7 +250,7 @@ def run_backtest(
 
     score_snap: Dict[str, Dict[str, float]] = {}
     dividend_snap: Dict[str, Dict[str, float]] = {}
-    eligible_snap: Dict[str, Dict[str, float]] = {}  # 反转策略:当时能不能选(质量分 / 一票否决)
+    eligible_snap: Dict[str, Dict[str, float]] = {}  # 反转:当时能不能选(质量分 / 一票否决);红利防御:当时的(质量分, 估值分, 一票否决)
     factor_factor_id: Optional[str] = None
     strategy_label = strategy
     score_spec = resolve_score_spec(score_strategy)
@@ -328,11 +328,14 @@ def run_backtest(
         conn.close()
         strategy_label = "行业轮动"
     elif strategy == "dividend_defensive":
-        dividend_snap = load_dividend_yield_snap(conn, start_str, end_str)
+        dividend_snap = _memo(("dividend_yield", start_str, end_str), lambda: load_dividend_yield_snap(conn, start_str, end_str))
+        eligible_snap = _memo(("dividend_quality", start_str, end_str), lambda: load_dividend_quality_snap(conn, start_str, end_str))
         conn.close()
         strategy_label = "红利防御"
         if not dividend_snap:
             return {"error": "红利防御回测无股息率快照，请先同步 valuation_snapshots"}
+        if not eligible_snap:
+            return {"error": "红利防御要看质量分和估值分，这段时间没有评分历史"}
     elif strategy == "reversal":
         eligible_snap = _memo(("reversal_ok", start_str, end_str),
                               lambda: load_reversal_eligible_snap(conn, start_str, end_str))
@@ -541,9 +544,7 @@ def run_backtest(
                 del holdings[code]
 
         min_di = lookback if strategy in ("momentum", "volume_stability", "low_volatility", "turtle") else 1
-        if strategy == "dividend_defensive":
-            min_di = 60
-        elif strategy in ("dual_ma", "reversal"):
+        if strategy in ("dual_ma", "reversal"):
             min_di = 20
 
         if strategy == "turtle" and sig_di >= min_di:
@@ -776,7 +777,7 @@ def run_backtest(
         if bench_missing:
             result["benchmark_note"] = f"{bench_missing}这段时间的行情取不到，改成和等权比"
         snap_start = (_snap_first_date(score_snap if (use_factor_scores or strategy == "dual_ma") else None)
-                      or _snap_first_date(dividend_snap) or _snap_first_date(eligible_snap))
+                      or max(filter(None, (_snap_first_date(dividend_snap), _snap_first_date(eligible_snap))), default=None))
         execd = ex.summary(daily_values, top_n, initial_cash, result.get("final_value") or initial_cash)
         result["execution"] = execd
         result["params"]["st_names_from"] = st_names_from   # none = 没有历史名称,ST 的 5% 涨跌停没生效
@@ -964,10 +965,8 @@ def _recent_trade_dates(n: int) -> list[str]:
 
 
 def warmup_days(strategy: str, lookback: int = 20) -> int:
-    """回测开头几天不交易(和 run_backtest 里 min_di 一致):动量 / 量能 / 低波 / 海龟要先攒 lookback 天,红利 60,双均线 / 反转 20。"""
+    """回测开头几天不交易(和 run_backtest 里 min_di 一致):动量 / 量能 / 低波 / 海龟要先攒 lookback 天,双均线 / 反转 20。"""
     key = normalize_strategy_id(strategy)
-    if key == "dividend_defensive":
-        return 60
     if key in ("dual_ma", "reversal"):
         return 20
     if key in ("momentum", "volume_stability", "low_volatility", "turtle"):

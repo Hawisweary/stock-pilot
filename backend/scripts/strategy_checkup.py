@@ -38,11 +38,11 @@ SPEC = {
                  "dual_ma": {"n": 10, "step": 5}, "reversal": {"n": 10, "step": 5}, "dividend_defensive": {"n": 10, "step": 20},
                  "sector_rotation": {"n": 10, "step": 20}, "turtle": {"n": 5, "step": 1}},
     "limits": ["反转没加质量分 ≥ 40 的条件,双均线没按 V5 综合分排先后(历史上没有这些分),同分的随机买",
-               "红利防御用回测的写法(股息率前 10);模拟盘的写法要用质量分和估值分,历史上没有", "动量没加熊市门槛;前 5 名几乎总是过得去",
+               "红利防御只测了股息率前 10(当时回测的写法,页面上叫高股息);模拟盘的写法要用质量分和估值分,历史上没有,回测 12/24 已改成和模拟盘一样", "动量没加熊市门槛;前 5 名几乎总是过得去",
                "股票池去掉了 ST、上市不满一年和成交最少的两成,比线上的选股范围窄", "验证段只有两年", "V5 各维度的策略 2026-06 才有评分历史,没评"],
 }
 LABEL = {"momentum": "动量", "volume_stability": "量能平稳", "low_volatility": "低波动", "dual_ma": "双均线", "reversal": "反转",
-         "dividend_defensive": "红利防御", "sector_rotation": "行业轮动", "turtle": "海龟"}
+         "dividend_defensive": "高股息", "sector_rotation": "行业轮动", "turtle": "海龟"}
 DRAWS, TURTLE_DRAWS = 1000, 200
 
 
@@ -60,7 +60,7 @@ def snapshot(d: dict) -> dict:
             "train": {x: r["train"][x] for x in keep}, "valid": {x: r["valid"][x] for x in keep}, "nav": [round(v * 100, 2) for v in nav[k]]}
            for k, r in d["results"].items()]
     return {"periods": {g: P[g] for g in ("train", "valid")}, "months": nav["month"], "pool": [round(v * 100, 2) for v in nav["pool"]],
-            "strategies": sorted(out, key=lambda x: -x["nav"][-1]), "limits": d["spec"]["limits"]}
+            "strategies": sorted(out, key=lambda x: -x["nav"][-1]), "limits": SPEC["limits"]}
 
 
 def _ma_chunk(job) -> pd.DataFrame:

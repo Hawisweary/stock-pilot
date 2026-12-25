@@ -65,4 +65,4 @@ def test_walk_forward_adds_warmup_for_momentum(monkeypatch):
     monkeypatch.setattr("services.beta_health.attach_meta", lambda d: d)
     r = be.run_walk_forward(train_days=60, test_days=20, strategy="momentum")
     assert seen["days"] == 40 and r["test_period"] == "t20~t39" and r["test_return_pct"] == 19.0
-    assert be.warmup_days("composite") == 0 and be.warmup_days("dividend_defensive") == 60
+    assert be.warmup_days("composite") == 0 and be.warmup_days("dividend_defensive") == 0
