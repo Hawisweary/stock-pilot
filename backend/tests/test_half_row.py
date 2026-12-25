@@ -19,6 +19,7 @@ def conn():
         CREATE TABLE comprehensive_scores (id INTEGER PRIMARY KEY, stock_id INTEGER, calc_date TEXT, composite_v5 REAL,
             quality_score REAL, veto_status TEXT, v5_breakdown_json TEXT, fundamental_score REAL, val_score REAL);
         CREATE TABLE factor_values (stock_id INTEGER, factor_id TEXT, date TEXT, value REAL);
+        CREATE TABLE stock_daily_quotes (stock_id INTEGER, trade_date TEXT, close REAL);
     """)
     for i in range(1, 13):
         c.execute("INSERT INTO stocks VALUES (?,?,?,1,'电子')", (i, f"{600000 + i}", f"股{i}"))
@@ -33,6 +34,15 @@ def conn():
 def test_reversal_skips_half_row(conn):
     got = ss._select_reversal(conn, 20.0, 10)
     assert len(got) == 10
+
+
+def test_reversal_skips_below_one_yuan(conn):
+    conn.executemany("INSERT INTO stock_daily_quotes VALUES (?,?,?)", [
+        (12, "2026-12-17", 1.2), (12, "2026-12-18", 0.56),      # 跌得最多,但收盘已经低于 1 元
+        (11, "2026-12-17", 0.9), (11, "2026-12-18", 1.0),       # 回到 1 元,可以选
+        (10, "2026-12-19", 0.5)])                               # 因子日期之后的价格不看
+    got = [r.code for r in ss._select_reversal(conn, 20.0, 3)]
+    assert got == ["600011", "600010", "600009"]
 
 
 def test_v5_top_n_uses_last_day_with_v5(conn):

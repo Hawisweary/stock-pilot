@@ -42,6 +42,14 @@ def test_ranks_biggest_drop_and_needs_known_quality():
     assert _scores(q, {}) == {}
 
 
+def test_below_one_yuan_uses_raw_price():
+    q = {"LOW": _series(-1), "SPLIT": _series(-1), "OK": _series(-1)}
+    for s, px, k in (("LOW", 0.9, 1.0), ("SPLIT", 0.9, 0.1), ("OK", 5.0, 1.0)):   # SPLIT:复权价 0.9,真实价 9 元
+        q[s][DATES[29]].update(close=px, adj_ratio=k)
+    ok = {DATES[0]: 1.0}
+    assert set(_scores(q, {c: ok for c in q})) == {"SPLIT", "OK"}
+
+
 def test_eligible_snap_skips_half_rows():
     conn = sqlite3.connect(":memory:")
     conn.executescript(

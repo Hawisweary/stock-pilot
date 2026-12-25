@@ -305,6 +305,9 @@ def _select_low_volatility(
     )
 
 
+REVERSAL_MIN_PRICE = 1.0  # 收盘价(未复权)低于 1 元的不买:连续 20 个交易日低于 1 元会退市
+
+
 def _select_reversal(
     conn: sqlite3.Connection,
     min_score: float,
@@ -328,9 +331,11 @@ def _select_reversal(
           AND fv.value IS NOT NULL AND fv.value >= ?
           AND COALESCE(cs.quality_score, 0) >= 40
           AND COALESCE(cs.veto_status, '') != 'exclude'
+          AND COALESCE((SELECT q.close FROM stock_daily_quotes q WHERE q.stock_id = s.id AND q.trade_date <= ? AND q.close > 0
+                        ORDER BY q.trade_date DESC LIMIT 1), ?) >= ?
         ORDER BY fv.value DESC LIMIT ?
         """,
-        (dt, min_score, top_n),
+        (dt, min_score, dt, REVERSAL_MIN_PRICE, REVERSAL_MIN_PRICE, top_n),
     ).fetchall()
     return [_row_to_selected(r) for r in rows]
 
@@ -870,6 +875,9 @@ def compute_backtest_day_scores(
         # 和模拟盘 _select_reversal 一致:min_score 是"至少跌了百分之几";当时还没有质量分的不选
         out = {}
         for code in available:
+            bar = quotes.get(code, {}).get(dt) or {}
+            if bar.get("close") and float(bar["close"]) / float(bar.get("adj_ratio") or 1) < REVERSAL_MIN_PRICE:
+                continue
             sc = reversal_backtest_score(quotes.get(code, {}), dates, di)
             if sc is not None and sc >= min_score and nearest_score_snap(eligible_snap or {}, code, dt):
                 out[code] = sc
