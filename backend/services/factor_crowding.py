@@ -52,6 +52,12 @@ def week_ends(dates: pd.DatetimeIndex) -> pd.DatetimeIndex:
     return pd.DatetimeIndex(s.groupby(dates.to_period("W-SUN")).last().to_numpy())
 
 
+def basic_ready_day(pb: pd.Series, min_rows: int = 1000) -> pd.Timestamp:
+    """估值(daily_basic)已经齐了的最近一天;pb 索引是 (日期, 代码)。"""
+    n = pb.dropna().groupby(level=0).size()
+    return n[n >= min_rows].index.max()
+
+
 def factor_values(close: pd.DataFrame, ret: pd.DataFrame, turn20: pd.DataFrame, basic: dict, at: pd.DatetimeIndex) -> dict:
     c = close.ffill()
     m20 = (c / c.shift(20) - 1).loc[at]
@@ -135,6 +141,8 @@ def load(start: str = START, end: Optional[str] = None, lib=None, staging: Optio
     lo = pd.Timestamp(start) - pd.Timedelta(days=400)
     ctx = rc.load_context(start, end, lib=lib, staging=staging)
     pool = ctx.pool.mask
+    ready = basic_ready_day(st.read_panel(st.BASIC, pool.index[-1] - pd.Timedelta(days=40), end, columns=["pb"], lib=lib)["pb"])
+    pool = pool.loc[:ready]                      # 当天的估值要到第二天的每日任务才补上,最后一周只取到估值齐了的那天
     at, cols = week_ends(pool.index), pool.columns
     pool = pool.loc[at]
     source = ctx.source

@@ -46,6 +46,17 @@ def test_week_ends():
     assert list(fc.week_ends(d)) == [d[1], d[3]]                      # 最后一周不满也取最新一天
 
 
+def test_basic_ready_day_skips_missing_last_day():
+    """行情有、估值还没到的那天不能当"现在"(12/24 主机上 9 个因子因此全空)。"""
+    days, codes = pd.to_datetime(["2026-12-22", "2026-12-23", "2026-12-24"]), [f"{i:06d}.SZ" for i in range(1200)]
+    pb = pd.Series(2.0, index=pd.MultiIndex.from_product([days, codes]))
+    assert fc.basic_ready_day(pb) == days[2]
+    pb.loc[days[2]] = np.nan
+    assert fc.basic_ready_day(pb) == days[1] == fc.basic_ready_day(pb.loc[days[:2]])
+    pb.loc[(days[2], codes[0])] = 2.0
+    assert fc.basic_ready_day(pb) == days[1]
+
+
 def _panel(n_days=90, n=600):
     rng = np.random.default_rng(2)
     days, codes = pd.bdate_range("2020-01-01", periods=n_days), [f"{i:06d}.SZ" for i in range(n)]
