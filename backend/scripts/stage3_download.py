@@ -25,6 +25,9 @@ ArcticDB(阶段 2 / D7)建好之前先把原始数据落盘,之后由导入脚�
   index_weight/{指数}/YYYYMM.parquet      沪深 300、中证 500、中证 800、中证 1000 月度成分和权重(P10)
   namechange/YYYY.parquet                 历史名称变更(含 ST / *ST,P5)
 
+业绩预告 / 快报(--sets alerts):
+  alerts/{forecast,express}/YYYYMMDD.parquet   按报告期整市场拉;ann_date 是这次公告日,first_ann_date 是首次公告日
+
 主机上运行时避让调度任务:有调度子进程(run_scheduled_job)在跑,或临近开盘 / 每日 / 夜间 / 技术面重试
 任务的开始时刻,就暂停,不和它们抢 Tushare 每分钟额度。原始数据只在本地使用,不外发(Tushare 条款)。
 """
@@ -47,7 +50,7 @@ import config  # noqa: E402
 CN = ZoneInfo("Asia/Shanghai")
 DEFAULT_OUT = Path(config.DATA_DIR) / "staging" / "tushare"
 DAILY_SETS = ("daily", "adj_factor", "daily_basic")
-ALL_SETS = ("base", "fin", "sw", "index_weight", "namechange")
+ALL_SETS = ("base", "fin", "sw", "index_weight", "namechange", "alerts")
 INDEXES = ("000300.SH", "000905.SH", "000906.SH", "000852.SH")  # 沪深 300、中证 500、中证 800、中证 1000
 
 # 默认不返回的字段(Tushare 文档"默认显示 = N",2026-12-02 核对);请求时与默认列合并成全字段
@@ -261,6 +264,28 @@ def download_fin(pro, out: Path, end: str, respect: bool) -> dict:
     return stats
 
 
+def download_alerts(pro, out: Path, end: str, respect: bool) -> dict:
+    """业绩预告、业绩快报,2014 年报起。最近 3 个报告期还会有新公告,每次重拉。"""
+    periods, stats = quarter_ends("20141231", end), {}
+    nxt = [q for q in quarter_ends(end, f"{int(end[:4]) + 1}1231") if q > end][:1]                      # 预告会早于报告期末,多取一期
+    for name in ("forecast", "express"):
+        st = {"written": 0, "skipped": 0, "empty": [], "rows": 0}
+        for p in dict.fromkeys(periods + nxt):
+            path = out / "alerts" / name / f"{p}.parquet"
+            if path.exists() and p not in periods[-3:] + nxt:
+                st["skipped"] += 1
+                continue
+            df = fetch_all(getattr(pro, f"{name}_vip"), respect, period=p)
+            if df.empty:
+                st["empty"].append(p)
+                continue
+            st["rows"] += write_parquet(df, path)
+            st["written"] += 1
+        log(f"[业绩预告 / 快报] {name}:新写 {st['written']} 期 {st['rows']} 行 / 跳过 {st['skipped']} / 空 {st['empty']}")
+        stats[name] = st
+    return stats
+
+
 def download_sw(pro, out: Path, respect: bool) -> dict:
     import pandas as pd
 
@@ -395,6 +420,8 @@ def main() -> int:
         summary["sw"] = download_sw(pro, out, respect)
     if "index_weight" in sets:
         summary["index_weight"] = download_index_weight(pro, out, end, respect)
+    if "alerts" in sets:
+        summary["alerts"] = download_alerts(pro, out, end, respect)
     if "namechange" in sets:
         summary["namechange"] = download_namechange(pro, out, end, respect)
     summary["secs"] = round(time.time() - t0)

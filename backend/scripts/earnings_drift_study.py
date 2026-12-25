@@ -47,7 +47,11 @@ def events(v: pd.DataFrame) -> pd.DataFrame:
     for c in ("known_date", "end_date"):
         v[c] = v[c].astype("datetime64[ns]")
     first = v.dropna(subset=["n_income_attr_p"]).groupby(["ts_code", "end_date"], as_index=False)["known_date"].min()
-    first = first[(first["known_date"] - first["end_date"]).dt.days.between(1, 200)]
+    return surprise(v, first[(first["known_date"] - first["end_date"]).dt.days.between(1, 200)])
+
+
+def surprise(v: pd.DataFrame, first: pd.DataFrame) -> pd.DataFrame:
+    """first:哪只股票、哪期、哪天公布 → 加上净利 / 营收超预期和用到的波动(sd_np),只用那天已经公布的版本。"""
     e = first.sort_values("end_date").drop_duplicates(["ts_code", "known_date"], keep="last").sort_values("known_date", kind="stable").reset_index(drop=True)
     right, qn = v.sort_values("known_date", kind="stable"), e["end_date"].dt.quarter.to_numpy()
     X = {c: [] for c in ("n_income_attr_p", "revenue")}
@@ -65,6 +69,7 @@ def events(v: pd.DataFrame) -> pd.DataFrame:
         sd = np.where(n >= SUE_MIN, pd.DataFrame(past).std(ddof=1).to_numpy(), np.nan)
         with np.errstate(all="ignore"):
             e[name] = np.where(sd > 0, d[0] / sd, np.nan)
+        e[name.replace("sue", "sd")] = sd
     return e
 
 
@@ -77,13 +82,15 @@ def reactions(e: pd.DataFrame, open_: pd.DataFrame, close: pd.DataFrame) -> pd.D
     return _measure(e, open_, close, pos)
 
 
-def ordinary_days(e: pd.DataFrame, open_: pd.DataFrame, close: pd.DataFrame, shift: int = 30, clear: int = 5) -> pd.DataFrame:
-    """对照:同一批股票挪到公布日之后 shift 个交易日,前后 clear 天内没有任何财报公布,再量同样的跳空和两日涨幅。"""
+def ordinary_days(e: pd.DataFrame, open_: pd.DataFrame, close: pd.DataFrame, shift: int = 30, clear: int = 5,
+                  avoid: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+    """对照:同一批股票挪到公布日之后 shift 个交易日,前后 clear 天内没有任何财报公布(avoid 里的也避开),再量同样的跳空和两日涨幅。"""
     real = np.zeros(close.shape, bool)
     pos = {c: i for i, c in enumerate(close.columns)}
-    j = e["ts_code"].map(pos).to_numpy(int)
+    known = e if avoid is None else pd.concat([e, avoid])
+    j = known["ts_code"].map(pos).to_numpy(int)
     for k in range(-clear, clear + 1):
-        t = e["t0"].to_numpy() + k
+        t = known["t0"].to_numpy() + k
         ok = (t >= 0) & (t < len(close))
         real[t[ok], j[ok]] = True
     f = e.assign(t0=e["t0"] + shift)
@@ -155,10 +162,58 @@ def path(e: pd.DataFrame, col: str, ready: int, close: pd.DataFrame, pool: pd.Da
     return out
 
 
-def main() -> None:
+class Evaluator:
+    """信号 → 两段的 IC、残差 IC、五档超额。fwd 已去掉买入日涨停的。"""
+
+    def __init__(self, s, periods: dict, h: int, min_stocks: int, cost_bps: float):
+        from services import d2_eval as de
+
+        self.de, self.min_stocks, self.cost = de, min_stocks, cost_bps / 100
+        self.base, self.extra = de.baseline_factors(s.close, s.basic, s.industry, s.dates)
+        self.fwd = de.forward_returns(s.close, h, 1).where(~limit_up(s.close).shift(-1, fill_value=False)).reindex(index=s.dates)
+        days = list(s.close.index)
+        at = {d: i for i, d in enumerate(days)}
+        self.seg = {g: [d for d in s.dates if lo <= d and at[d] + h + 1 < len(days) and days[at[d] + h + 1] <= hi] for g, (lo, hi) in periods.items() if hi}
+
+    def _resid(self, x: pd.DataFrame):
+        x = x.where((x.notna() & self.fwd.notna()).sum(axis=1) >= self.min_stocks)
+        return x, self.de.rank_ic_series(self.de.residualize(x, self.base, self.extra), self.fwd)
+
+    def short(self, x: pd.DataFrame) -> dict:
+        ric = self._resid(x)[1]
+        return {g: {"n": int(ric.reindex(ds).notna().sum()), "resid_ic": round(float(ric.reindex(ds).mean()), 4), "resid_ic_t": round(self.de.nw_t(ric.reindex(ds).dropna(), 3), 2)}
+                for g, ds in self.seg.items()}
+
+    def full(self, x: pd.DataFrame) -> dict:
+        x, ric = self._resid(x)
+        ic, res = self.de.rank_ic_series(x, self.fwd), {}
+        for g, ds in self.seg.items():
+            i, r = ic.reindex(ds).dropna(), ric.reindex(ds).dropna()
+            f = self.fwd.loc[ds].where(x.loc[ds].notna())
+            tier = np.ceil(x.loc[ds].where(f.notna()).rank(axis=1, pct=True) * 5)
+            ex = f.sub(f.mean(axis=1), axis=0)
+            five = [round(float(ex.where(tier == n).mean(axis=1).mean() * 100), 3) for n in range(1, 6)]
+            res[g] = {"n": len(i), "coverage": int(x.loc[i.index].notna().sum(axis=1).median()) if len(i) else 0, "ic": round(float(i.mean()), 4), "ic_t": round(self.de.nw_t(i, 3), 2),
+                      "resid_ic": round(float(r.mean()), 4), "resid_ic_t": round(self.de.nw_t(r, 3), 2), "quintile_excess_pct": five,
+                      "top_net_pct": round(five[4] - self.cost, 3), "by_year": {y: round(float(b.mean()), 3) for y, b in r.groupby(pd.Index(r.index).str[:4])}}
+        return res
+
+
+def judge(results: dict, rule: dict, extra_tests: int = 0) -> None:
+    """就地加上 q 和 verdict。extra_tests:同一个问题以前还试过几个,按 p = 1 一起校正(只会更严)。"""
     from scipy.stats import norm
 
-    from services import d2_eval as de
+    t = {k: r["train"]["resid_ic_t"] for k, r in results.items()}
+    p = pd.Series({**{k: float(norm.sf(x)) if x == x else 1.0 for k, x in t.items()}, **{f"_{i}": 1.0 for i in range(extra_tests)}})
+    q = bh(p)
+    for k, r in results.items():
+        a, b = r["train"], r["valid"]
+        r["q"] = round(float(q[k]), 4)
+        ranks = q[k] < rule["q"] and a["resid_ic"] > 0 and b["resid_ic_t"] > rule["t_valid"]
+        r["verdict"] = "没过" if not ranks else "收下" if min(a["top_net_pct"], b["top_net_pct"]) > 0 else "只会排序"
+
+
+def main() -> None:
     from services import fin_factors as ff
     from services import study_inputs as si
 
@@ -178,41 +233,19 @@ def main() -> None:
     z = {k: s.clean(fresh_panel(e, c, r, s.close, w).reindex(index=s.dates), neutral=True) for k, (c, r) in cols.items()}
     pair = SPEC["variants"]["净利超预期+两日涨幅"]["mean_z"]
     z["净利超预期+两日涨幅"] = (z[pair[0]] + z[pair[1]]) / 2
-    base, extra = de.baseline_factors(s.close, s.basic, s.industry, s.dates)
-    fwd = de.forward_returns(s.close, h, 1).where(~limit_up(s.close).shift(-1, fill_value=False)).reindex(index=s.dates)
-    days = list(s.close.index)
-    at = {d: i for i, d in enumerate(days)}
-    seg = {g: [d for d in s.dates if lo <= d and at[d] + h + 1 < len(days) and days[at[d] + h + 1] <= hi] for g, (lo, hi) in P.items() if hi}
-    out: dict = {"spec": SPEC, "meta": {**s.meta, "events": len(e)}, "results": {}, "paths": {}}
-    for k, x in z.items():
-        x = x.where((x.notna() & fwd.notna()).sum(axis=1) >= SPEC["min_stocks"])
-        ic, ric = de.rank_ic_series(x, fwd), de.rank_ic_series(de.residualize(x, base, extra), fwd)
-        res = out["results"][k] = {}
-        for g, ds in seg.items():
-            i, r = ic.reindex(ds).dropna(), ric.reindex(ds).dropna()
-            f = fwd.loc[ds].where(x.loc[ds].notna())
-            tier = np.ceil(x.loc[ds].where(f.notna()).rank(axis=1, pct=True) * 5)
-            ex = f.sub(f.mean(axis=1), axis=0)
-            five = [round(float(ex.where(tier == n).mean(axis=1).mean() * 100), 3) for n in range(1, 6)]
-            res[g] = {"n": len(i), "coverage": int(x.loc[i.index].notna().sum(axis=1).median()) if len(i) else 0, "ic": round(float(i.mean()), 4), "ic_t": round(de.nw_t(i, 3), 2),
-                      "resid_ic": round(float(r.mean()), 4), "resid_ic_t": round(de.nw_t(r, 3), 2), "quintile_excess_pct": five,
-                      "top_net_pct": round(five[4] - SPEC["cost_bps"] / 100, 3), "by_year": {y: round(float(b.mean()), 3) for y, b in r.groupby(pd.Index(r.index).str[:4])}}
-        if k in cols:
-            out["paths"][k] = {g: path(e, *cols[k], s.close, s.pool.mask, P[g][0], P[g][1]) for g in seg}
+    ev = Evaluator(s, P, h, SPEC["min_stocks"], SPEC["cost_bps"])
+    seg = ev.seg
+    out: dict = {"spec": SPEC, "meta": {**s.meta, "events": len(e)}, "results": {k: ev.full(x) for k, x in z.items()},
+                 "paths": {k: {g: path(e, *cols[k], s.close, s.pool.mask, P[g][0], P[g][1]) for g in seg} for k in cols}}
     # 事后加的诊断,不参与判定:平常日子的跳空 / 两日涨幅是不是也一样
     fake = ordinary_days(e, s.px["open"], s.close)
     out["ordinary_days"] = {"note": "看过结果后加的对照,不参与判定", "events": len(fake)}
     for k in ("公布两日涨幅", "公布当天跳空"):
         x = s.clean(fresh_panel(fake, *cols[k], s.close, w).reindex(index=s.dates), neutral=True)
-        x = x.where((x.notna() & fwd.notna()).sum(axis=1) >= SPEC["min_stocks"])
-        ric = de.rank_ic_series(de.residualize(x, base, extra), fwd)
-        out["ordinary_days"][k] = {g: {"n": int(ric.reindex(ds).notna().sum()), "resid_ic": round(float(ric.reindex(ds).mean()), 4), "resid_ic_t": round(de.nw_t(ric.reindex(ds).dropna(), 3), 2)} for g, ds in seg.items()}
+        out["ordinary_days"][k] = ev.short(x)
     print("对照", json.dumps(out["ordinary_days"], ensure_ascii=False))
-    q = bh(pd.Series({k: float(norm.sf(r["train"]["resid_ic_t"])) for k, r in out["results"].items()}))
+    judge(out["results"], SPEC["rule"])
     for k, r in out["results"].items():
-        r["q"] = round(float(q[k]), 4)
-        ranks = q[k] < SPEC["rule"]["q"] and r["train"]["resid_ic"] > 0 and r["valid"]["resid_ic_t"] > SPEC["rule"]["t_valid"]
-        r["verdict"] = "没过" if not ranks else "收下" if min(r[g]["top_net_pct"] for g in seg) > 0 else "只会排序"
         print(k, json.dumps(r, ensure_ascii=False))
         print("   路径", json.dumps(out["paths"].get(k), ensure_ascii=False))
     if a.out:
