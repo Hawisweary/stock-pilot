@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from scripts import forecast_exclude_study as fx
+from scripts.strategy_variants import compare
 from services import strategy_checkup as sc
 
 F = {"worst": 0.2, "keep_days": 6, "window_days": 50, "min_events": 5}
@@ -51,7 +52,7 @@ def test_buy_everyone_matches_equal_weight_and_blocking_loser_helps():
     block[:, 0] = True
     b = sc.run_book(m, np.where(block, np.nan, s), None, 20, 0, 1, np.random.default_rng(0))
     assert all(0 not in p and len(p) == 9 for _, p in b["picks"])
-    assert fx.compare(b["ret"], a["ret"])["diff_ann_pct"] == pytest.approx(24, abs=8)      # 每天 −1% 的那只占十分之一
+    assert compare(b["ret"], a["ret"])["diff_ann_pct"] == pytest.approx(24, abs=8)      # 每天 −1% 的那只占十分之一
 
 
 def test_random_control_finds_real_loser_only():

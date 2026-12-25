@@ -21,9 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import earnings_alerts_study as ea  # noqa: E402
 from scripts import earnings_drift_study as ed  # noqa: E402
 from scripts import strategy_checkup as ck  # noqa: E402
+from scripts.strategy_variants import BOOKS, POOL, Books, blocked_share, compare, cut  # noqa: E402
 from services import strategy_checkup as sc  # noqa: E402
 
-BOOKS = {k: v for k, v in ck.SPEC["variants"].items() if k != "turtle"}
 SPEC = {
     "name": "forecast_exclude", "version": 1,
     "question": "选股前先去掉业绩预告最差的一批股票,扣掉费用后,已有策略和整个股票池平均买会不会比不去掉时多赚?",
@@ -99,23 +99,16 @@ def random_pool_gain(m: sc.Market, d: pd.DataFrame, shape: tuple, pos: dict, fir
     return out
 
 
-def compare(a: np.ndarray, b: np.ndarray) -> dict:
-    from services.d2_eval import nw_t
-
-    d = (a - b)[np.isfinite(a) & np.isfinite(b)]
-    return {"diff_ann_pct": round(float(d.mean() * 24400), 2), "t": round(nw_t(d, 20), 2)}
-
-
-def judge(res: dict, rule: dict) -> None:
+def judge(res: dict, rule: dict, targets=tuple(SPEC["targets"])) -> None:
     """res[标记][对象][段] → 就地加 q、pass、verdict。"""
     from scipy.stats import norm
 
     from services.factor_admission import bh
 
-    ts = {(v, o): res[v][o]["train"]["t"] for v in res for o in SPEC["targets"]}
+    ts = {(v, o): res[v][o]["train"]["t"] for v in res for o in targets}
     q = bh(pd.Series({f"{v}|{o}": float(norm.sf(t)) for (v, o), t in ts.items()}))
     for v, r in res.items():
-        for o in SPEC["targets"]:
+        for o in targets:
             a, b = r[o]["train"], r[o]["valid"]
             r[o]["q"] = round(float(q[f"{v}|{o}"]), 4)
             r[o]["pass"] = bool(q[f"{v}|{o}"] < rule["q"] and a["diff_ann_pct"] > 0 and b["diff_ann_pct"] > 0 and b["t"] > rule["t_valid"])
@@ -146,29 +139,18 @@ def main(argv=None) -> int:
     e = ed.reactions(ea.event_sets(v, al[al["known_date"] <= hi])["预告"], o, c)
     print(f"数据 {time.time() - t0:.0f} 秒,预告 {len(e)} 份", flush=True)
 
-    everyone = np.where(np.isfinite(m.close), 0.0, np.nan)
-    sig = {k: sig[k] for k in BOOKS} | {"股票池": everyone}
-    plan = {k: (x["n"], x["step"], range(5) if x["step"] == 5 else range(0, 20, 5)) for k, x in BOOKS.items()} | {"股票池": (None, 20, range(0, 20, 5))}
-    jitter = {off: np.random.default_rng(SPEC["seed"] + off).random(shape) * 1e-9 for off in range(0, 20) if off < 5 or off % 5 == 0}   # 同分的先后固定,去掉前后才可比
-
-    def book(k, block=None):
-        n, step, offs = plan[k]
-        bs = [sc.run_book(m, np.where(block, np.nan, sig[k] + jitter[x]) if block is not None else sig[k] + jitter[x], n, step, x, first, np.random.default_rng(0)) for x in offs]
-        return np.nanmean([b["ret"] for b in bs], axis=0), bs
-
-    base = {k: book(k) for k in plan}
-    out: dict = {"spec": SPEC, "meta": {**meta, "forecasts": len(e)}, "base": {k: {g: sc.summary(np.where(q, r, np.nan), np.where(q, base["股票池"][0], np.nan)) for g, q in seg.items()} for k, (r, _) in base.items()}, "results": {}}
+    bk = Books(m, sig, first, SPEC["seed"])
+    base = {k: bk.run(k) for k in bk.plan}
+    out: dict = {"spec": SPEC, "meta": {**meta, "forecasts": len(e)}, "base": {k: {g: sc.summary(cut(r, q), cut(base[POOL][0], q)) for g, q in seg.items()} for k, (r, _) in base.items()}, "results": {}}
     for name, cfg in SPEC["variants"].items():
         block, d = flags(e, cfg["col"], shape, pos)
-        alt = {k: book(k, block) for k in plan}
-        cut = lambda x, q: np.where(q, x, np.nan)  # noqa: E731
-        each = {k: {g: compare(cut(alt[k][0], q), cut(base[k][0], q)) for g, q in seg.items()} for k in plan}
+        alt = {k: bk.run(k, lambda x: np.where(block, np.nan, x)) for k in bk.plan}
+        each = {k: {g: compare(cut(alt[k][0], q), cut(base[k][0], q)) for g, q in seg.items()} for k in bk.plan}
         for k in BOOKS:
-            tr = [(t - 1, cs) for b in base[k][1] for t, cs in b["picks"] if days[t] >= P["train"][0]]
-            each[k]["picks_blocked_pct"] = round(100 * sum(block[t, cs].sum() for t, cs in tr) / max(1, sum(len(cs) for _, cs in tr)), 1)
+            each[k]["picks_blocked_pct"] = blocked_share(days, P["train"][0], base[k][1], block)
         avg = {g: compare(np.mean([cut(alt[k][0], q) for k in BOOKS], axis=0), np.mean([cut(base[k][0], q) for k in BOOKS], axis=0)) for g, q in seg.items()}
         share = {g: round(100 * float((block & m.pool)[q].sum() / m.pool[q].sum()), 1) for g, q in seg.items()}
-        out["results"][name] = {"策略平均": avg, "股票池": each.pop("股票池"), "each": each, "pool_blocked_pct": share, "flagged": int(d["bad"].sum()), "random": random_pool_gain(m, d, shape, pos, first, seg)}
+        out["results"][name] = {"策略平均": avg, "股票池": each.pop(POOL), "each": each, "pool_blocked_pct": share, "flagged": int(d["bad"].sum()), "random": random_pool_gain(m, d, shape, pos, first, seg)}
     judge(out["results"], SPEC["rule"])
     for k, r in out["results"].items():
         print(k, json.dumps(r, ensure_ascii=False))
