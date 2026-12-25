@@ -213,3 +213,16 @@ def test_drop_stale_rows():
                       "volume": [1e6, 1, 0, 2e5, 0], "dividend": [0, 0, 0.3, 0, 0], "split": 1.0}, index=idx)
     out = imp.drop_stale(d)
     assert list(out.index.strftime("%m-%d")) == ["01-02", "01-06", "01-07"]
+
+
+def test_yf_spinoff_double_count_fixed(tmp_path):
+    """分拆日同时记了拆股和分红:分红清零,后复权涨跌只剩真实的;同一天的 Tiingo 数据不动。"""
+    idx = pd.to_datetime(["2016-06-30", "2016-07-01", "2016-07-05"])
+    raw = pd.DataFrame({"Date": idx, "Open": 1.0, "High": 1.0, "Low": 1.0, "Close": [68.0, 68.77, 71.28], "Adj Close": 1.0, "Volume": 1e6,
+                        "Dividends": [0, 0, 24.56], "Stock Splits": [0, 0, 1.319]})
+    (tmp_path / "prices_yf").mkdir()
+    (tmp_path / "prices_tiingo").mkdir()
+    raw.to_parquet(tmp_path / "prices_yf" / "DHR.parquet")
+    df, notes = imp.assemble("DHR", [("DHR", None)], [("2016-01-01", None)], tmp_path)
+    adj = df["close"] * imp.adj_factor(df)
+    assert adj.iloc[-1] / adj.iloc[-2] - 1 == pytest.approx(71.28 / 68.77 - 1) and "分拆记录错误" in notes[-1]

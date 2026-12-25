@@ -184,6 +184,12 @@ def update(lib, uri=None, dry_run: bool = False, download=None, sleep=None) -> d
            "fetched": len(frames), "attempts": attempts, "no_history": no_hist,
            "days": [d.strftime("%Y-%m-%d") for d in keep], "rows_by_day": {d.strftime("%Y-%m-%d"): got[d] for d in keep},
            "short": short}
+    if keep:                                           # 同一天既有拆股又有分红:多半是分拆被 yfinance 记了两遍,要人看
+        x = pd.concat(daily)
+        x = x[x.index.get_level_values(0).isin(keep) & (x["split"] != 1) & (x["dividend"] > 0)]
+        if len(x):
+            out["check_events"] = [f"{c} {d:%Y-%m-%d} 拆股 {r.split:g} 分红 {r.dividend:g}:核对后写进 us_universe.YF_EVENT_FIXES"
+                                   for (d, c), r in zip(x.index, x.itertuples())]
     if keep and not dry_run:
         dd = pd.concat(daily).sort_index()
         aa = pd.concat(adj).sort_index()

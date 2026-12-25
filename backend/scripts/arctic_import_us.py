@@ -146,6 +146,11 @@ def assemble(inst: str, wins, windows: list[tuple[str, str | None]], staging: Pa
         return pd.DataFrame(), notes
     df = pd.concat(parts).reset_index().sort_values(["date", "prio"])
     df = df.drop_duplicates("date", keep="first").set_index("date").drop(columns="prio")
+    for i, day, col, v in uu.YF_EVENT_FIXES:
+        t = pd.Timestamp(day)
+        if i == inst and t in df.index and str(df.at[t, "src"]).startswith("yf:"):
+            notes.append(f"{day} {col} {float(df.at[t, col]):g} → {v:g}(分拆记录错误)")
+            df.at[t, col] = v
     return df, notes
 
 

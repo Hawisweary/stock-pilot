@@ -141,3 +141,13 @@ def test_yfinance_log_errors_sampled(tmp_path):
 
     r = us.update(lib, uri=uri, download=dl, sleep=lambda s: None)
     assert r["yf_errors"] == ["YFRateLimitError('Too Many Requests. Rate limited.')"]
+
+
+def test_same_day_split_and_dividend_is_flagged(tmp_path):
+    """公司分拆那天 yfinance 可能把同一件事既记拆股又记分红:照常追加,但报出来让人核对。"""
+    uri, lib = _lib(tmp_path)
+    y = _yf()
+    assert "check_events" not in us.update(lib, uri=uri, download=lambda t, s: _yf(), dry_run=True)
+    y.loc[NEW[-1], ("AAA", "Dividends")] = 5.0
+    r = us.update(lib, uri=uri, download=lambda t, s: y)
+    assert r["appended_days"] == 3 and len(r["check_events"]) == 1 and r["check_events"][0].startswith("AAA 2026-12-02")
