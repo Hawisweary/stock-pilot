@@ -21,8 +21,12 @@ type Indices = { calendar_date: string; as_of_trade_date: string; indices: Index
 type Erp = { erp_pct: number; pct_10y: number; date: string };
 type Earn = { code: string; name: string; report_label: string; disclosure_date: string; days_until: number };
 
+type Agenda = { events: { date: string; kind: string; level: number; title: string; held: boolean; time_utc: string | null }[] };
+
 const RANGES = [{ id: 60, label: "近 3 月" }, { id: 0, label: "全部" }];
 const EARN_WITHIN = 30;
+const EVENT_WITHIN = 14;
+const plusDays = (d: string, n: number) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 const get = <T,>(path: string): Promise<T> => fetch(`/api${path}`).then((r) => { if (!r.ok) throw new Error(`${path} ${r.status}`); return r.json(); });
 
 function marketPhrase(v: number) {
@@ -43,6 +47,7 @@ export default function HomePage() {
   const [mkt, setMkt] = useState<Indices | null>(null);
   const [erp, setErp] = useState<Erp | null>(null);
   const [earn, setEarn] = useState<Earn[]>([]);
+  const [events, setEvents] = useState<Agenda["events"]>([]);
   const [hs300, setHs300] = useState<{ date: string; close: number }[]>([]);
   const [failed, setFailed] = useState(false);
   const [range, setRange] = useState<number>(0);
@@ -61,6 +66,14 @@ export default function HomePage() {
     get<{ kline?: { date: string; close: number }[] }>("/market/indices/kline?code=sh000300&period=daily&days=250").then((d) => setHs300(d.kline ?? [])).catch(() => {});
   }, []);
   useEffect(load, [load]);
+
+  // 两周内的大事:重要的宏观数据、央行会议、长假,还有持仓公司的事
+  const today = home?.today;
+  useEffect(() => {
+    if (!today) return;
+    get<Agenda>(`/calendar/agenda?start=${today}&end=${plusDays(today, EVENT_WITHIN)}`)
+      .then((d) => setEvents(d.events.filter((e) => e.date >= today && (e.level >= 3 || (e.held && e.level >= 2))))).catch(() => {});
+  }, [today]);
 
   const idx300 = mkt?.indices.find((i) => i.code === "sh000300");
   const title = useMemo(() => {
@@ -104,8 +117,11 @@ export default function HomePage() {
     const e = new Map<string, string[]>();
     for (const x of earn) if (x.days_until <= EARN_WITHIN) e.set(x.disclosure_date, [...(e.get(x.disclosure_date) ?? []), `${x.name}${x.report_label}`]);
     for (const [date, names] of e) rows.push({ date, text: `${names.slice(0, 3).join("、")}${names.length > 3 ? `等 ${names.length} 份` : ""}披露`, href: "/calendar" });
-    return rows.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
-  }, [home, earn]);
+    const v = new Map<string, string[]>();
+    for (const x of events) if (!(x.kind === "company" && x.title.includes("披露"))) v.set(x.date, [...(v.get(x.date) ?? []), x.title]);
+    for (const [date, names] of v) rows.push({ date, text: `${names.slice(0, 2).join("、")}${names.length > 2 ? `等 ${names.length} 件` : ""}`, href: "/calendar" });
+    return rows.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
+  }, [home, earn, events]);
 
   const gap = chart?.a.length && chart.b.length ? chart.a[chart.a.length - 1].value - chart.b[chart.b.length - 1].value : null;
   const ahead = chart?.a.length && gap != null && gap >= 0;
@@ -146,7 +162,7 @@ export default function HomePage() {
         <Panel title="接下来" actions={<Link href="/calendar" className="ml-auto text-[13px] text-primary hover:underline">看日历</Link>}>
           {!home ? <Skeleton className="h-16 w-full" /> : upcoming.length
             ? <Timeline items={upcoming.map((u) => ({ when: u.date === home.today ? "今天" : cn(u.date), text: u.text, href: u.href, now: u.date === home.today }))} />
-            : <p className="text-sm text-muted-foreground">最近 30 天没有调仓，也没有自选股披露财报</p>}
+            : <p className="text-sm text-muted-foreground">最近没有调仓、大事和自选股财报</p>}
         </Panel>
         {erp && (
           <Panel title="现在股票贵不贵" sub={`沪深 300 和过去十年比，比 ${cheap >= 50 ? cheap : 100 - cheap}% 的时候${cheap >= 50 ? "便宜" : "贵"}`}

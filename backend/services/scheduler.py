@@ -1107,6 +1107,17 @@ def run_daily_tasks():
         msg += f"宏观:{e} "
 
     try:
+        _dlog(_fh, "▶ 事件日历")
+        from services.event_calendar import run_daily as _ev_daily
+
+        _ev = _ev_daily()
+        _dlog(_fh, f"· {_ev}")
+        msg += f"事件日历({_ev}) "
+    except Exception as e:
+        _fail("事件日历", e)
+        msg += f"事件日历:{str(e)[:60]} "
+
+    try:
         from services.batch_score_guard import can_run_sync
         from services.comprehensive import sync_all_dimensions
         from services.score_gap_scanner import scan_gaps

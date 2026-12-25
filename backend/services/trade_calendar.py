@@ -1,18 +1,27 @@
-"""本地交易日历读取（数据来自 trade_calendar 表，由 scripts/tushare_sync_trade_calendar.py 同步）。
+"""本地交易日历读取（数据来自 trade_calendar 表；每日任务里的 refresh_if_short 自动补下一年）。
 
 进程内缓存一份 set，避免每次判断交易日都查库；trade_calendar 数据极少变动
 （交易所日历一旦公布基本不回溯修改），缓存过期风险可忽略。
+
+2026-12-25:表只到 2026-12-31,以前过了最后一天会把每一天都当休市(待成交单不执行、下个交易日算到 30 天后)。
+现在:问到表覆盖不到的日期,先重读一次库(最多 10 分钟一次),还没有就按周一到周五判断并记一条警告。
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
+import time
 from datetime import date, timedelta
 
 import config
 
+logger = logging.getLogger(__name__)
+REFRESH_WITHIN_DAYS = 60  # 日历离用完不到这么多天就去取下一年
+_RELOAD_SECS = 600
 _lock = threading.Lock()
 _open_dates: set[str] | None = None
+_reloaded_at = 0.0
 
 
 def _load() -> set[str]:
@@ -40,7 +49,37 @@ def is_trading_day(d: date) -> bool:
     open_dates = _load()
     if not open_dates:
         return d.weekday() < 5
-    return d.isoformat() in open_dates
+    iso = d.isoformat()
+    if iso in open_dates:
+        return True
+    if iso <= _covers_to(open_dates):
+        return False
+    open_dates = _reload()  # 日历覆盖不到这天:可能每日任务刚补了下一年
+    if open_dates and iso <= _covers_to(open_dates):
+        return iso in open_dates
+    return d.weekday() < 5
+
+
+def _covers_to(open_dates: set[str]) -> str:
+    """日历覆盖到哪天。交易所按整年公布,所以是最后一个交易日那一年的年底。"""
+    return f"{max(open_dates)[:4]}-12-31"
+
+
+def _reload() -> set[str]:
+    """重读一次日历(最多每 _RELOAD_SECS 秒一次);读不到就保留原来的。"""
+    global _open_dates, _reloaded_at
+    now = time.monotonic()
+    old = _open_dates or set()
+    if _reloaded_at and now - _reloaded_at < _RELOAD_SECS:
+        return old
+    _reloaded_at = now
+    _open_dates = None
+    new = _load()
+    if not new or (old and max(new) <= max(old)):
+        _open_dates = old
+        logger.warning("交易日历只到 %s,之后按周一到周五判断(不认节假日)", _covers_to(old) if old else "空")
+        return old
+    return new
 
 
 def next_trading_day(d: date, max_days: int = 30) -> date:
@@ -60,7 +99,9 @@ def trading_days_back(end: str, n: int, conn: sqlite3.Connection | None = None) 
     "n 个交易日前"就算错。日历表为空或覆盖不到时按行情表里的日期(以前的做法),两样都没有才按工作日。"""
     open_dates = _load()
     end = str(end)[:10]
-    if open_dates:
+    if open_dates and end > _covers_to(open_dates):
+        open_dates = _reload()
+    if open_dates and end <= _covers_to(open_dates):  # 超出日历末尾时走下面,按行情表里的日期数
         days = sorted(x for x in open_dates if x <= end)
         if len(days) >= n and min(open_dates) <= days[-n]:
             return days[-n:]
@@ -105,3 +146,21 @@ def invalidate_cache() -> None:
     global _open_dates
     with _lock:
         _open_dates = None
+
+
+def refresh_if_short(conn: sqlite3.Connection, today: date, fetch=None, within: int = REFRESH_WITHIN_DAYS) -> str:
+    """日历离用完不到 within 天就去 Tushare 取到明年底,只增不改历史。交易所一般 11–12 月公布下一年,没公布就明天再试。"""
+    last = conn.execute("SELECT MAX(cal_date) FROM trade_calendar").fetchone()[0]
+    if last and last >= (today + timedelta(days=within)).isoformat():
+        return ""
+    if fetch is None:
+        from services.tushare_adapter import fetch_trade_calendar as fetch
+    start = date.fromisoformat(last) + timedelta(days=1) if last else date(today.year - 2, 1, 1)
+    rows = fetch(start.strftime("%Y%m%d"), f"{today.year + 1}1231")
+    if not rows:
+        return f"交易日历只到 {last},交易所还没公布下一年"
+    conn.executemany(
+        "INSERT INTO trade_calendar (cal_date, is_open) VALUES (?,?) ON CONFLICT(cal_date) DO UPDATE SET is_open=excluded.is_open", rows)
+    conn.commit()
+    invalidate_cache()
+    return f"交易日历补到 {max(r[0] for r in rows)}"

@@ -23,7 +23,7 @@ export const NAV: NavSection[] = [
   {
     id: "today", label: "今日", icon: Sun, pages: [
       { href: "/", label: "概览", question: "今天市场怎样、组合怎样、有没有要处理的事。", keywords: "首页 dashboard 今天 提醒 市场状态 评分分布" },
-      { href: "/calendar", label: "日历", question: "这几天有哪些会影响持仓的事件。", keywords: "财报 披露 日历 宏观 交易日 休市 业绩预告" },
+      { href: "/calendar", label: "日历", question: "这几天有哪些会影响持仓的事件。", keywords: "财报 披露 日历 宏观 交易日 休市 业绩预告 非农 CPI GDP PMI 美联储 议息 LPR 解禁 交割 除权" },
     ],
   },
   {

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date, timedelta
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 import config
 from services.financial_calendar import ensure_calendar_ready
 
@@ -152,3 +152,21 @@ def get_upcoming(limit: int = Query(10, ge=1, le=50)):
             for r in rows
         ]
     }
+
+
+@router.get("/agenda")
+def get_agenda(
+    start: date = Query(..., description="开始日期"),
+    end: date = Query(..., description="结束日期,最多一年"),
+):
+    """统一事件日历:宏观数据、央行会议、休市、交割、持仓和自选公司的事件。只读。"""
+    from db_util import connect_db
+    from services.event_calendar import agenda
+
+    if not 0 <= (end - start).days <= 370:
+        raise HTTPException(400, "日期范围要在一年以内,开始不能晚于结束")
+    conn = connect_db(ro=True)
+    try:
+        return agenda(conn, start.isoformat(), end.isoformat())
+    finally:
+        conn.close()

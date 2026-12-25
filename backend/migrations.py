@@ -1315,6 +1315,22 @@ MIGRATIONS: list[tuple[int, str]] = [
         -- D5:模拟组合属于哪个市场(cn_a / us),已有组合全部是 A 股
         ALTER TABLE portfolios ADD COLUMN market TEXT NOT NULL DEFAULT 'cn_a'
     """),
+    (67, """
+        -- D18:宏观数据发布日程和数值。local_date = 发布地当地日期,time_utc = UTC 时刻,数值按原单位(百分数 / 个 / 元)
+        CREATE TABLE IF NOT EXISTS macro_events (
+            key        TEXT NOT NULL,
+            local_date TEXT NOT NULL,
+            time_utc   TEXT,
+            period     TEXT,
+            actual     REAL,
+            previous   REAL,
+            forecast   REAL,
+            source     TEXT NOT NULL,
+            updated_at TEXT DEFAULT (datetime('now')),
+            PRIMARY KEY (key, local_date)
+        );
+        CREATE INDEX IF NOT EXISTS idx_macro_events_date ON macro_events(local_date)
+    """),
 ]
 
 
