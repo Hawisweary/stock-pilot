@@ -52,6 +52,31 @@ SPEC_FUND = {
 }
 
 
+SPEC_A158 = {
+    **SPEC, "name": "us_alpha158_admission", "version": 1,
+    "question": "标普 500 里,qlib Alpha158 的 157 个量价特征(没有成交均价,去掉 VWAP0),一个个过同一套准入还剩几个?",
+    "variants": {"all157": {"features": "qlib 0.9.7 Alpha158 去掉 VWAP0", "expected_direction": None}},
+    "limits": SPEC["limits"] + ["157 个一起校正,单个特征要很强才能过", "很多特征只是同一个量换了窗口,靠'重复'一步去掉"],
+}
+
+
+def a158_panels(folder: Path, dates) -> dict:
+    """只取信号日。→ {特征名: 日期 × 股票}"""
+    x = pd.concat([pd.read_parquet(f, filters=[("trade_date", "in", list(dates))]) for f in sorted((folder / "feat").glob("part_*.parquet"))])
+    u = x.unstack("ts_code")
+    return {c: u[c].astype("float64") for c in x.columns}
+
+
+def signal_days(days: pd.DatetimeIndex, spec: dict) -> dict:
+    """两段各自的信号日:每 STEP 天一个,前瞻收益要整段落在本段里。"""
+    seg = {}
+    for g in ("train", "valid"):
+        lo, hi = (pd.Timestamp(x) for x in spec["periods"][g])
+        inside = [i for i, d in enumerate(days) if d >= lo and i + 21 < len(days) and days[i + 21] <= hi]
+        seg[g] = [days[i] for i in inside[::STEP]]
+    return seg
+
+
 def _company(job) -> tuple:
     from services import us_sec
 
@@ -85,12 +110,7 @@ def fund_panels(p: uf.Panel, lib, sec_dir: Path, workers: int = 4) -> tuple[dict
 
 def study(p: uf.Panel, SPEC: dict = SPEC, given: dict | None = None, names: dict = uf.FACTORS) -> dict:
     """given:算好的因子面板(财报类);不给就从行情算,并做截断重算的未来数据检查。"""
-    P, days = SPEC["periods"], p.close.index
-    seg = {}
-    for g in ("train", "valid"):                                    # 前瞻收益要整段落在本段里
-        lo, hi = (pd.Timestamp(x) for x in P[g])
-        inside = [i for i, d in enumerate(days) if d >= lo and i + 21 < len(days) and days[i + 21] <= hi]
-        seg[g] = [days[i] for i in inside[::STEP]]
+    seg = signal_days(p.close.index, SPEC)
     dates = seg["train"] + seg["valid"]
     mask = uf.pool(p).reindex(index=dates)
     fwd = {h: uf.forward_returns(p, h).reindex(index=dates).where(mask) for h in (5, 20, 60)}
@@ -105,7 +125,7 @@ def study(p: uf.Panel, SPEC: dict = SPEC, given: dict | None = None, names: dict
         leak += [f"{k}@{d:%Y-%m-%d}" for k in panels if not np.allclose(part[k].loc[d].where(mask.loc[d]), panels[k].loc[d], equal_nan=True, rtol=1e-6)]
     corr = fa.corr_matrix(panels, seg["train"])
     for k, r in res.items():
-        r["name"], r["expected"] = names[k]
+        r["name"], r["expected"] = names.get(k, (k, None))
         if r["verdict"] != "数据不够":
             r["profile"] = fa.profile(panels[k], fwd, dates, r["direction"], STEP, COST_BPS, 252)
     return {"spec": SPEC, "periods": {g: [str(d[0].date()), str(d[-1].date()), len(d)] for g, d in seg.items()},
@@ -120,8 +140,9 @@ def main(argv=None) -> int:
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--uri", help="美股库地址,默认 config.ARCTIC_URI")
-    ap.add_argument("--set", choices=["price", "fund"], default="price")
+    ap.add_argument("--set", choices=["price", "fund", "a158"], default="price")
     ap.add_argument("--sec", type=Path, help="SEC 财报目录(--set fund)")
+    ap.add_argument("--features", type=Path, help="us_alpha158_features.py 的输出目录(--set a158)")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
     t0 = time.time()
@@ -131,6 +152,9 @@ def main(argv=None) -> int:
         given, cov = fund_panels(p, lib, a.sec)
         out = {**study(p, SPEC_FUND, given, ff.FACTORS), "coverage": cov}
         print(f"有财报的 {cov['companies']} 只;没有的 {len(cov['no_facts'])}:{cov['no_facts']}")
+    elif a.set == "a158":
+        seg = signal_days(p.close.index, SPEC_A158)
+        out = study(p, SPEC_A158, a158_panels(a.features, seg["train"] + seg["valid"]), {})
     else:
         out = study(p)
     if a.out:
