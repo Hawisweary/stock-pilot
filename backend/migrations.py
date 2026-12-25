@@ -1311,6 +1311,10 @@ MIGRATIONS: list[tuple[int, str]] = [
             created_at  TEXT DEFAULT (datetime('now'))
         )
     """),
+    (66, """
+        -- D5:模拟组合属于哪个市场(cn_a / us),已有组合全部是 A 股
+        ALTER TABLE portfolios ADD COLUMN market TEXT NOT NULL DEFAULT 'cn_a'
+    """),
 ]
 
 

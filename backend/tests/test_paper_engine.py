@@ -114,6 +114,12 @@ def test_replay_flags_problems():
     assert {"不是整手", "费用对不上", "卖超", "现金变负"} <= {i["kind"] for i in issues}
 
 
+def test_replay_skips_manual_notes():
+    note = {"id": 1, "action": "BUY", "code": "000001", "shares": 100, "price": 10, "trade_date": D1, "cash_delta": None}
+    a, issues = replay([note], "cn_a", 1_000)
+    assert a.cash == 1_000 and not a.lots and not issues
+
+
 @pytest.mark.parametrize("seed", range(40))
 def test_same_as_live_rebalance(svc, monkeypatch, seed):  # noqa: F811
     """同一个账户、同一份目标名单:新引擎和 portfolio_svc.build_from_top_n 的成交、现金、持仓、成本必须一样。"""

@@ -202,13 +202,14 @@ async def sync_turtle(
 async def create_portfolio(
     name: str = "默认组合",
     cash: float = 100000,
+    market: str = "cn_a",
     x_portfolio_owner: Optional[str] = Header(default=None),
 ):
     from services.portfolio_svc import create_portfolio as svc_create
 
     if cash <= 0:
         raise HTTPException(status_code=400, detail="初始资金须大于 0")
-    return svc_create(name, cash, owner_id=x_portfolio_owner or "default")
+    return _raise_if_error(svc_create(name, cash, owner_id=x_portfolio_owner or "default", market=market))
 
 
 @router.get("/portfolios/{portfolio_id}")

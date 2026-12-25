@@ -43,6 +43,8 @@ class MarketRules:
 
 
 CURRENCY = {"cn_a": "CNY", "us": "USD"}
+MARKET_NAME = {"cn_a": "A 股", "us": "美股"}
+OPEN_MARKETS = ("cn_a",)                       # 现在能建账户的市场;美股等 D1 有评分和策略再开
 
 
 def rules(market: str) -> MarketRules:
@@ -283,8 +285,10 @@ def replay(rows: Iterable[dict], market: str, initial_cash: float) -> tuple[Acco
     r = rules(market)
     acct, issues = Account(r, float(initial_cash)), []
     for x in rows:
+        if x["cash_delta"] is None:                       # 手工备注(/journal),不动现金和持仓
+            continue
         act, code, n, px, day = str(x["action"]).upper(), x["code"], int(x["shares"]), float(x["price"]), x["trade_date"]
-        delta = float(x["cash_delta"] or 0)
+        delta = float(x["cash_delta"])
         bad = lambda kind, detail="": issues.append({"id": x.get("id"), "day": day, "code": code, "action": act, "kind": kind, "detail": detail})  # noqa: E731,B023
         cost = None
         if act in ("BUY", "SELL"):

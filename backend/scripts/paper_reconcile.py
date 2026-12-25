@@ -15,10 +15,10 @@ import config
 from services.paper_engine import replay
 
 
-def check(conn: sqlite3.Connection, pid: int, market: str = "cn_a") -> dict:
+def check(conn: sqlite3.Connection, pid: int) -> dict:
     p = conn.execute("SELECT * FROM portfolios WHERE id=?", (pid,)).fetchone()
     rows = [dict(r) for r in conn.execute("SELECT * FROM trade_journal WHERE portfolio_id=? ORDER BY id", (pid,))]
-    acct, issues = replay(rows, market, p["initial_cash"])
+    acct, issues = replay(rows, p["market"] if "market" in p.keys() else "cn_a", p["initial_cash"])
     db = {r[0]: (int(r[1]), float(r[2])) for r in conn.execute(
         "SELECT s.code, x.shares, x.avg_cost FROM portfolio_positions x JOIN stocks s ON s.id=x.stock_id WHERE x.portfolio_id=? AND x.shares>0", (pid,))}
     mine = {c: (v["shares"], v["avg_cost"]) for c, v in acct.positions().items()}

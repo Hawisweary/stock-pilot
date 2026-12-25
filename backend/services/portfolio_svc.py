@@ -39,6 +39,8 @@ from services.pnl_metrics import (
 
 
 def _ensure_tables(conn: sqlite3.Connection) -> None:
+    if conn.execute("PRAGMA query_only").fetchone()[0]:  # 只读连接改不了表;新列还没加时读的地方按默认值处理
+        return
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS portfolios (
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, initial_cash REAL, cash REAL, created_at TEXT
@@ -179,6 +181,7 @@ def _ensure_portfolio_settings_cols(conn: sqlite3.Connection) -> None:
         ("default_sector_window", "default_sector_window INTEGER DEFAULT 5"),
         ("default_per_sector", "default_per_sector INTEGER DEFAULT 2"),
         ("skip_next_rebalance", "skip_next_rebalance INTEGER DEFAULT 0"),
+        ("market", "market TEXT NOT NULL DEFAULT 'cn_a'"),
     ]:
         if col not in cols:
             conn.execute(f"ALTER TABLE portfolios ADD COLUMN {ddl}")
@@ -431,14 +434,34 @@ def _sell_from_lots(
         raise ValueError("持仓不足")
 
 
-def create_portfolio(name: str, initial_cash: float = 100000, owner_id: str = "default") -> dict:
+def _market_fields(pf: dict) -> dict:
+    """组合属于哪个市场、用什么货币(D5)。列还没加上时按 A 股。"""
+    from services.paper_engine import CURRENCY
+
+    m = pf.get("market") or "cn_a"
+    return {"market": m, "currency": CURRENCY.get(m, "CNY")}
+
+
+def _not_cn(pf: dict | sqlite3.Row) -> str | None:
+    """这个文件里的取价、选股、成交都是 A 股的;别的市场的账户走进来就拒绝。"""
+    from services.paper_engine import MARKET_NAME
+
+    m = _market_fields(dict(pf))["market"]
+    return None if m == "cn_a" else f"这是{MARKET_NAME.get(m, m)}账户，不能走 A 股的成交流程"
+
+
+def create_portfolio(name: str, initial_cash: float = 100000, owner_id: str = "default", market: str = "cn_a") -> dict:
+    from services.paper_engine import MARKET_NAME, OPEN_MARKETS
+
+    if market not in OPEN_MARKETS:
+        return {"error": f"{MARKET_NAME[market]}账户还没开放" if market in MARKET_NAME else f"没有这个市场：{market}"}
     conn = connect_db(write=True)
     conn.row_factory = sqlite3.Row
     _ensure_tables(conn)
     today = date.today().strftime("%Y-%m-%d")
     conn.execute(
-        "INSERT INTO portfolios (name, initial_cash, cash, created_at, owner_id) VALUES (?,?,?,?,?)",
-        (name, initial_cash, initial_cash, today, owner_id),
+        "INSERT INTO portfolios (name, initial_cash, cash, created_at, owner_id, market) VALUES (?,?,?,?,?,?)",
+        (name, initial_cash, initial_cash, today, owner_id, market),
     )
     pid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
     conn.execute(
@@ -447,7 +470,7 @@ def create_portfolio(name: str, initial_cash: float = 100000, owner_id: str = "d
     )
     conn.commit()
     conn.close()
-    return {"id": pid, "name": name, "cash": initial_cash, "total_value": initial_cash}
+    return {"id": pid, "name": name, "cash": initial_cash, "total_value": initial_cash, **_market_fields({"market": market})}
 
 
 # 实时行情 TTL 缓存：腾讯接口偶发超时(5-8秒)会拖垮组合页每次加载,
@@ -511,6 +534,7 @@ def get_portfolios(rt_cache: dict[str, dict] | None = None) -> list:
     conn.row_factory = sqlite3.Row
     rows = [dict(r) for r in conn.execute("SELECT * FROM portfolios ORDER BY created_at DESC").fetchall()]
     for r in rows:
+        r.update(_market_fields(r))
         r["total_value"] = calc_total_value(r["id"], _conn=conn, rt_cache=rt_cache)
     conn.close()
     return rows
@@ -843,6 +867,7 @@ def get_portfolio(portfolio_id: int, rt_cache: dict[str, dict] | None = None) ->
     pf["journal_stats"] = journal_stats
     pf["history"] = history
     pf["settings"] = _portfolio_settings(pf)
+    pf.update(_market_fields(pf))
     return pf
 
 
@@ -881,6 +906,9 @@ def trade(
         _close(conn, external)
         return {"error": "组合不存在"}
     pf = dict(pf)
+    if err := _not_cn(pf):
+        _close(conn, external)
+        return {"error": err}
     settings = _portfolio_settings(pf)
 
     action = action.lower().strip()
@@ -1072,6 +1100,9 @@ def build_from_top_n(
     if not pf:
         conn.close()
         return {"error": "组合不存在"}
+    if err := _not_cn(pf):
+        conn.close()
+        return {"error": err}
 
     sell_codes_hint: set[str] = set()
     reduce_inds: list[str] = []
@@ -2207,7 +2238,7 @@ def queue_scheduled_rebalances() -> dict:
     _ensure_tables(conn)
     rows = conn.execute(
         """SELECT * FROM portfolios
-           WHERE rebalance_schedule IN ('weekly','monthly')
+           WHERE rebalance_schedule IN ('weekly','monthly') AND market='cn_a'
              AND COALESCE(default_strategy, '') != 'turtle'"""
     ).fetchall()
 
