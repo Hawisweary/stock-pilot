@@ -29,8 +29,10 @@ FIELDS: dict[str, tuple] = {
     **dict.fromkeys(("open", "high", "low", "close", "vwap"), PRICE), "volume": SHARE, "amount": YUAN,
     **dict.fromkeys(("change", "factor", "limit_up", "limit_down", "limit_up_open", "limit_down_open"), NONE)}
 
-SAME_1 = {"Abs"}                            # 单位不变
-PURE_1 = {"Sign", "Log", "Not"}             # 结果没有单位
+CROSS_PURE = {"CSRank", "CSZ", "IndRank", "Neutral"}   # 自定义算子(services/qlib_ops.py):和当天其他股票比,结果没有单位
+CROSS_SAME = {"IndMean"}                              # 行业平均,单位不变
+SAME_1 = {"Abs"} | CROSS_SAME                            # 单位不变
+PURE_1 = {"Sign", "Log", "Not"} | CROSS_PURE             # 结果没有单位
 PAIR = {"Greater": "same", "Less": "same", "Gt": "bool", "Ge": "bool", "Lt": "bool", "Le": "bool", "Eq": "bool", "Ne": "bool",
         "And": "bool", "Or": "bool", "Add": "same", "Sub": "same", "Mul": "mul", "Div": "div"}
 ROLL_SAME = {"Mean", "Sum", "Std", "Max", "Min", "Med", "Mad", "Slope", "Resi", "WMA", "EMA", "Delta"}
@@ -237,9 +239,8 @@ def _name(u: Unit) -> str:
 
 def to_qlib(formula: str) -> str:
     """$adj_close → $close(导出的 $close 就是复权价)。$close 在旧引擎里是不复权价,对应 $close/$factor。
-    差别:旧引擎的 Std 除以 n,qlib 除以 n−1;截面排名 Rank(x) 在 qlib 里是单只股票的滚动排名,不能照搬。"""
-    if re.search(r"\bRank\(", formula):
-        raise ValueError("Rank 在旧引擎里是当天全市场排名,qlib 没有对应算子;先算出原值再用 research_clean.rank01")
-    out = formula.replace("$adj_close", "\0")
+    差别:旧引擎的 Std 除以 n,qlib 除以 n−1;旧引擎的 Rank(x) 是当天全市场排名(0–100),
+    换成自定义算子 CSRank(x)(当天股票池内排名,0–1);qlib 自己的 Rank(x, n) 是单只股票和自己过去 n 天比。"""
+    out = re.sub(r"\bRank\(", "CSRank(", formula).replace("$adj_close", "\0")
     out = re.sub(r"\$(close|open|high|low)\b", r"($\1/$factor)", out)
     return re.sub(r"\$volume\b", "($volume*$factor)", out).replace("\0", "$close")

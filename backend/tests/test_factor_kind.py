@@ -21,7 +21,7 @@ def test_list_factors_filters_base():
     conn.executemany("INSERT INTO factor_registry (factor_id,name,category,formula) VALUES (?,?,?,?)",
                      list(BUILTIN_FACTORS) + [("F900", "tech_multi_equal", "合成", "{}"), ("F009_N", "x", "中性化", "{}")])
     base = [r["factor_id"] for r in list_factors(conn, "base")]
-    assert base == [f"F{i:03d}" for i in range(9, 32) if i != 15]
+    assert base == [f"F{i:03d}" for i in range(9, 33) if i != 15]
     assert len(list_factors(conn)) == len(BUILTIN_FACTORS) + 2
 
 

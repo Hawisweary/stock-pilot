@@ -16,7 +16,9 @@ def init(provider_uri: str) -> None:
     """kernels=1:macOS 上 qlib 的多进程会卡住不返回;要并行就开多个独立进程、各跑一批股票。"""
     import qlib
 
-    qlib.init(provider_uri=provider_uri, region="cn", kernels=1, logging_level=logging.ERROR)
+    from services.qlib_ops import OPS
+
+    qlib.init(provider_uri=provider_uri, region="cn", kernels=1, logging_level=logging.ERROR, custom_ops=OPS)
 
 
 def cost_kwargs(cm) -> dict:

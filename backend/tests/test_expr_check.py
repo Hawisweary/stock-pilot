@@ -49,8 +49,13 @@ def test_old_expression_factors():
     assert all(x.ok for x in r)
     assert [bool(x.warnings) for x in r] == [False, True, False, False, True]     # 两个是价格,股票之间不能比
     assert to_qlib("$close/$adj_close") == "($close/$factor)/$close"
-    with pytest.raises(ValueError):
-        to_qlib("Rank($adj_close)")
+    assert to_qlib("Rank($adj_close)") == "CSRank($close)" and check("CSRank($close)").ok
+
+
+def test_cross_section_ops():
+    assert not check("CSRank($close)").warnings and "价格" in check("$close-IndMean($close)").warnings[0]
+    assert check("Mean(Neutral($close/Ref($close, 20)-1), 5)").lookback == 24
+    assert not check("CSRank(Ref($close, -5))").ok and not check("IndRank($close, 5)").ok and not check("CSZ(3)+$close").ok
 
 
 # ── 和 qlib 真算的结果核对 ──

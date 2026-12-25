@@ -18,6 +18,8 @@ features/<sh600519>/<字段>.day.bin)。
   历史区间)、创业板 2020-08-24 起 20%(之前 10%)、科创板 20%、北交所 30%;上市前 5 个交易日不标(无涨跌幅限制)
 - `--fin` 另加 10 个按公告日的财务因子 `$fin_roe`、`$fin_np_g` …(services/fin_factors.py 的 FACTORS):每天只用当天已公布的财报,
   所以不需要 qlib 自己的 PIT 目录和 `$$` 写法
+- `--pool` 另加 `$pool`(当天在不在统一股票池,1/0)、`$ind`(当天的申万一级行业编号,没有为 -1;名称见 export_meta.json)、
+  `$log_mv`(ln 总市值):自定义算子 CSRank / IndRank / Neutral …(services/qlib_ops.py)要用
 股票池 `all`:ArcticDB 里全部股票(含已退市),起止日 = 该股在库里第一天 / 最后一天。
 
 开发机 2024 年起(706 天、5686 只)导出 10 秒;qlib 读回复权价和 ArcticDB 后复权价比值恒定;
@@ -134,7 +136,8 @@ def write_instrument(feat_dir: Path, part: pd.DataFrame, cal_pos: dict, names=tu
     return dates.iloc[0].strftime("%Y-%m-%d"), dates.iloc[-1].strftime("%Y-%m-%d")
 
 
-def export(out: str, start=None, end=None, lib=None, chunk: int = 500, staging: str | None = None, fin: bool = False) -> dict:
+def export(out: str, start=None, end=None, lib=None, chunk: int = 500, staging: str | None = None, fin: bool = False,
+           pool: bool = False) -> dict:
     t0 = time.time()
     lib = lib or st.get_library(st.LIB_CN, create=False)
     from services import cn_reference as ref
@@ -161,6 +164,16 @@ def export(out: str, start=None, end=None, lib=None, chunk: int = 500, staging: 
         v = ff.load_versions(lib, staging if staging and not lib.has_symbol("fin_income") else None)
         events, names_out = ff.compute(v), names_out + list(ff.QLIB_FIELDS)
         del v
+    ctx, ind_names = None, []
+    if pool:
+        from services import research_clean as rc
+
+        ctx = rc.load_context(cal[0].strftime("%Y-%m-%d"), cal[-1].strftime("%Y-%m-%d"), lib=lib, staging=staging)
+        ind_names = sorted(pd.unique(ctx.industry.to_numpy().ravel()[ctx.industry.notna().to_numpy().ravel()]))
+        num = {n: i for i, n in enumerate(ind_names)}
+        ind_no = ctx.industry.apply(lambda c: c.map(num)).fillna(-1)
+        pool_panels = {"pool": ctx.pool.mask.astype("float32"), "ind": ind_no, "log_mv": ctx.log_mv}
+        names_out = names_out + list(pool_panels)
     inst_lines, rows, flags = [], 0, {"limit_up": 0, "limit_down": 0}
     for k in range(0, len(codes), chunk):
         cs = codes[k:k + chunk]
@@ -168,10 +181,13 @@ def export(out: str, start=None, end=None, lib=None, chunk: int = 500, staging: 
                             columns=["open", "high", "low", "close", "pre_close", "volume", "amount", "change_pct"], lib=lib)
         adj = st.read_panel(st.ADJ, start, end, codes=cs, columns=["adj_factor"], lib=lib)["adj_factor"]
         fields = build_fields(raw, adj, names)
-        if events is not None:
-            for k_, p in ff.panels(events, pd.DatetimeIndex(cal), cs).items():
-                at = (fields["trade_date"].map(cal_pos).to_numpy(int), fields["ts_code"].map({c: i for i, c in enumerate(cs)}).to_numpy(int))
-                fields[f"fin_{k_}"] = p.to_numpy()[at]
+        more = {f"fin_{k_}": p for k_, p in ff.panels(events, pd.DatetimeIndex(cal), cs).items()} if events is not None else {}
+        if ctx is not None:
+            more.update({k_: p.reindex(index=cal, columns=cs) for k_, p in pool_panels.items()})
+        if more:
+            at = (fields["trade_date"].map(cal_pos).to_numpy(int), fields["ts_code"].map({c: i for i, c in enumerate(cs)}).to_numpy(int))
+            for k_, p in more.items():
+                fields[k_] = p.to_numpy(float)[at]
         rows += len(fields)
         flags["limit_up"] += int(fields["limit_up"].sum())
         flags["limit_down"] += int(fields["limit_down"].sum())
@@ -182,7 +198,7 @@ def export(out: str, start=None, end=None, lib=None, chunk: int = 500, staging: 
     (tmp / "instruments" / "all.txt").write_text("\n".join(inst_lines) + "\n")
     meta = {"source": "ArcticDB cn_market daily + adj_factor + namechange", "fields": names_out,
             "calendar": [cal[0].strftime("%Y-%m-%d"), cal[-1].strftime("%Y-%m-%d")], "days": len(cal),
-            "instruments": len(inst_lines), "rows": rows, "limit_flags": flags, "st_names_from": names_src,
+            "instruments": len(inst_lines), "rows": rows, "limit_flags": flags, "st_names_from": names_src, "industries": ind_names,
             "exported_at": pd.Timestamp.now(tz="Asia/Shanghai").isoformat(timespec="seconds")}
     (tmp / "export_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
     if outp.exists():
@@ -219,13 +235,14 @@ def main(argv=None) -> int:
     ap.add_argument("--uri", default=None)
     ap.add_argument("--staging", default=None, help="ArcticDB 没有 namechange 时从这个下载目录读(如 data/staging/tushare)")
     ap.add_argument("--fin", action="store_true", help="另加按公告日的财务因子($fin_…)")
+    ap.add_argument("--pool", action="store_true", help="另加股票池、行业、市值(自定义算子要用)")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     lib = st.get_library(st.LIB_CN, uri=a.uri, create=False)
     if a.check:
         print(json.dumps(check(a.out, lib=lib), ensure_ascii=False))
         return 0
-    print(json.dumps(export(a.out, a.start, a.end, lib=lib, staging=a.staging, fin=a.fin), ensure_ascii=False))
+    print(json.dumps(export(a.out, a.start, a.end, lib=lib, staging=a.staging, fin=a.fin, pool=a.pool), ensure_ascii=False))
     return 0
 
 

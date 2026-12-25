@@ -41,6 +41,7 @@ BUILTIN_FACTORS = [
     ("F029", "margin_chg_5d", "融资", "margin/shift(5)-1"),
     ("F030", "margin_chg_20d", "融资", "margin/shift(20)-1"),
     ("F031", "ma_crossover_filtered", "趋势", "MA5/MA20+ADX+迟滞"),
+    ("F032", "quality_composite", "质量", "应计 / 现金转化 / 应收异常 / 存货异常 / 研发资本化 的 z 分数平均(按公告日)"),
 ]
 
 

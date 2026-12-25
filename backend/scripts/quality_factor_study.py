@@ -29,7 +29,6 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -39,91 +38,16 @@ import config  # noqa: E402
 from services import arctic_store as st  # noqa: E402
 from services import cn_fundamentals as cf  # noqa: E402
 from services import d2_eval as de  # noqa: E402
-
-FIELDS = {
-    "income": ["n_income", "revenue", "oper_cost", "rd_exp"],
-    "cashflow": ["n_cashflow_act"],
-    "balancesheet": ["total_assets", "accounts_receiv", "notes_receiv", "inventories", "r_and_d"],
-}
-METRICS = ("accruals", "cash_conv", "ar_gap", "inv_gap", "rd_cap")
-FINANCIAL_COMP = {"2", "3", "4"}
-STALE_DAYS = 400
-
+from services import fin_factors as ff  # noqa: E402
+from services.quality_factor import FIELDS, METRICS, combine, metrics_on, pit_snapshot  # noqa: E402
 
 def load_versions(lib, fields_by_stmt: dict | None = None) -> pd.DataFrame:
-    """几张表全部版本,按 (ts_code, end_date, known_date) 合并成一张宽表;只留合并报表。
-    fields_by_stmt 默认 FIELDS;利润表必须在里面(comp_type 从利润表取)。"""
-    frames = []
-    for stmt, fields in (fields_by_stmt or FIELDS).items():
-        sym = cf.symbol_for(stmt)
-        cols = ["end_date", "report_type", "comp_type", "update_flag", *fields]
-        df = lib.read(sym, columns=cols).data.reset_index()
-        df = df[df["report_type"].astype(str).isin(cf.DEFAULT_REPORT_TYPES)]
-        df = df.sort_values(["ts_code", "end_date", "known_date", "update_flag", "report_type"], kind="mergesort")
-        df = df.drop_duplicates(["ts_code", "end_date", "known_date"], keep="last")
-        keep = ["ts_code", "end_date", "known_date", *fields] + (["comp_type"] if stmt == "income" else [])
-        frames.append(df[keep].set_index(["ts_code", "end_date", "known_date"]))
-    v = pd.concat(frames, axis=1).sort_index()
-    # 三张表公告日可能不同:同一报告期内按公告日向前填(后公告的表补上先公告的值)
-    v = v.groupby(level=["ts_code", "end_date"]).ffill()
-    return v.reset_index()
-
-
-def pit_snapshot(v: pd.DataFrame, day: pd.Timestamp) -> pd.DataFrame:
-    """截至 day 已公告:每个 (股票, 报告期) 的最新版本。索引 (ts_code, end_date)。"""
-    s = v[v["known_date"] <= day]
-    return s.groupby(["ts_code", "end_date"], sort=False).tail(1).set_index(["ts_code", "end_date"])
-
-
-def _yoy(cur: pd.Series, prev: pd.Series) -> pd.Series:
-    return (cur / prev.where(prev > 0) - 1).where(cur.notna())
-
-
-def metrics_on(snap: pd.DataFrame, day: pd.Timestamp) -> pd.DataFrame:
-    """一个时点快照 → 每只股票的 5 个指标(索引 6 位代码)。"""
-    if snap.empty:
-        return pd.DataFrame(columns=METRICS)
-    latest_end = snap.reset_index().groupby("ts_code")["end_date"].max()
-    latest_end = latest_end[latest_end >= day - pd.Timedelta(days=STALE_DAYS)]
-    ends = pd.DatetimeIndex(latest_end.values)
-    idx = pd.MultiIndex.from_arrays([latest_end.index, ends], names=["ts_code", "end_date"])
-    cur = snap.reindex(idx)
-    prev_idx = pd.MultiIndex.from_arrays([latest_end.index, ends - pd.DateOffset(years=1)], names=idx.names)
-    prev = snap.reindex(prev_idx)
-    prev.index = idx
-    ye_idx = pd.MultiIndex.from_arrays([latest_end.index, pd.to_datetime([f"{d.year - 1}-12-31" for d in ends])],
-                                       names=idx.names)
-    ye = snap.reindex(ye_idx)
-    ye.index = idx
-
-    months = pd.Series(ends.month, index=idx).astype(float)
-    ann = 12.0 / months
-    avg_ta = pd.concat([cur["total_assets"], ye["total_assets"]], axis=1).mean(axis=1)
-    ni, ocf = cur["n_income"], cur["n_cashflow_act"]
-    out = pd.DataFrame(index=idx)
-    out["accruals"] = -((ni - ocf) / avg_ta.where(avg_ta > 0) * ann)
-    out["cash_conv"] = (ocf / ni.where(ni > 0)).clip(-5, 5)
-    ar = cur["accounts_receiv"].fillna(0) + cur["notes_receiv"].fillna(0)
-    ar_p = prev["accounts_receiv"].fillna(0) + prev["notes_receiv"].fillna(0)
-    ar_has = cur["accounts_receiv"].notna() & prev["accounts_receiv"].notna()
-    out["ar_gap"] = -(_yoy(ar, ar_p) - _yoy(cur["revenue"], prev["revenue"])).where(ar_has).clip(-5, 5)
-    out["inv_gap"] = -(_yoy(cur["inventories"], prev["inventories"]) - _yoy(cur["oper_cost"], prev["oper_cost"])).clip(-5, 5)
-    d_dev = cur["r_and_d"].fillna(0) - prev["r_and_d"].fillna(0)
-    rd = cur["rd_exp"]
-    denom = rd + d_dev.clip(lower=0)
-    out["rd_cap"] = -(d_dev.clip(lower=0) / denom.where(denom > 0)).where(rd > 0)
-    comp = cur["comp_type"].astype(str)
-    out = out[~comp.isin(FINANCIAL_COMP).values]
-    out.index = [str(t)[:6] for t in out.index.get_level_values("ts_code")]
-    out = out[~out.index.duplicated(keep="last")]   # 同一 6 位代码两个后缀(如迁板)只留一个
-    return out.replace([np.inf, -np.inf], np.nan)
+    return ff.load_versions(lib, fields=fields_by_stmt or FIELDS)
 
 
 def composite(panels: dict[str, pd.DataFrame], s, neutral: bool = False) -> pd.DataFrame:
     """5 个指标各自清洗(股票池 → 去极值 → z 分数)后取平均,至少 3 个有值。"""
-    z = [s.clean(panels[m], neutral=neutral) for m in METRICS]
-    cnt = sum(x.notna().astype(int) for x in z)
-    return sum(x.fillna(0) for x in z) / cnt.where(cnt >= 3)
+    return combine([s.clean(panels[m], neutral=neutral) for m in METRICS])
 
 
 def metric_panels(v: pd.DataFrame, s) -> dict[str, pd.DataFrame]:
