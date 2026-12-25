@@ -48,6 +48,7 @@ BY_NAME["forecast_exclude"] = BY_NAME["worst_exclude"] = [
     ("pool", "整个股票池每年多赚", "%", None, lambda m: m["股票池"]["diff_ann_pct"])]
 BY_NAME["moneyflow"] = [("t", "检验值", "", 1.645, lambda m: m.get("resid_ic_t")),
                         ("best", "最好一组扣费后,每次多赚", "%", None, lambda m: m.get("best_net_pct"))]
+BY_NAME["regime"] = [("t", "检验值", "", 1.645, lambda m: m["t"]), ("gain", "每年多赚", "%", None, lambda m: m["gain"])]
 BY_NAME["delay_cost"] = [(f"d{k}", f"晚 {k} 天,每年差多少", "%", None, lambda m, k=k: m[f"晚{k}天"]["diff_ann_pct"]) for k in (1, 2, 5)]
 FLIP = ("factor_admission", "factor_merged", "us_factor_admission", "us_factor_admission_fund", "us_alpha158_admission")   # 越低越好的翻过来看
 SHOW = {"us_alpha158_admission": 20}                # 做法太多的只列前一段最强的几种,总数记在 tried
@@ -139,6 +140,11 @@ META = {
         "rule": "资金流先去掉同期涨跌和市值这些,再看能不能排出之后 1、5、20 个交易日的好坏。方向由前一段定,15 种一起校正,扣掉手续费后两段都要赚",
         "result": "大单加超大单净流入,2022 年以前流入多的略好,2023 年起反过来,流入多的更差。按主动买卖算的净流入两段方向一致,但最好的一组 20 天只多赚约 0.15%,付不起手续费。",
         "next": "不拿来选股。V5 的资金面用了这个指标,留给以后裁决 V5 时参考。"},
+    "regime": {
+        "title": "看市场状态调仓位、换策略", "group": "仓位和风控", "outcome": "没通过",
+        "rule": "每天只用当时知道的数据判断上涨、震荡、下跌、高波动。调仓位的跟同样平均仓位但不动的比,换策略的跟 7 个策略平均比。一起校正,两段都要多赚",
+        "result": "四种判断方法都没过,均线、动量、机器学习这些对照也没过。现在线上用的规则,前一段每年多赚 2.3%,后一段少赚 5.8%。按状态换策略,没有稳定强过干脆不看状态。",
+        "next": "市场状态只用来描述现在的环境,不拿来定仓位或选策略。不看状态那一行两段都多赚,是因为 7 个策略的平均被动量拖垮了,跟股票池平均比没有优势,不算通过。"},
     "earnings_drift": {
         "title": "财报公布后会不会继续涨", "group": "因子", "outcome": "没通过",
         "rule": "公布后 20 个交易日,超预期最多的一组扣掉手续费后还要多赚。两段都要过",
