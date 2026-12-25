@@ -74,6 +74,25 @@ def reactions(e: pd.DataFrame, open_: pd.DataFrame, close: pd.DataFrame) -> pd.D
     e = e[e["ts_code"].isin(pos)].copy()
     e["t0"] = dates.searchsorted(e["known_date"])
     e = e[(e["t0"] >= 1) & (e["t0"] < len(dates))].reset_index(drop=True)
+    return _measure(e, open_, close, pos)
+
+
+def ordinary_days(e: pd.DataFrame, open_: pd.DataFrame, close: pd.DataFrame, shift: int = 30, clear: int = 5) -> pd.DataFrame:
+    """对照:同一批股票挪到公布日之后 shift 个交易日,前后 clear 天内没有任何财报公布,再量同样的跳空和两日涨幅。"""
+    real = np.zeros(close.shape, bool)
+    pos = {c: i for i, c in enumerate(close.columns)}
+    j = e["ts_code"].map(pos).to_numpy(int)
+    for k in range(-clear, clear + 1):
+        t = e["t0"].to_numpy() + k
+        ok = (t >= 0) & (t < len(close))
+        real[t[ok], j[ok]] = True
+    f = e.assign(t0=e["t0"] + shift)
+    f = f[f["t0"] < len(close)]
+    f = f[~real[f["t0"].to_numpy(), f["ts_code"].map(pos).to_numpy(int)]].reset_index(drop=True)
+    return _measure(f, open_, close, pos)
+
+
+def _measure(e: pd.DataFrame, open_: pd.DataFrame, close: pd.DataFrame, pos: dict) -> pd.DataFrame:
     C, O = close.to_numpy(float), open_.reindex(index=close.index, columns=close.columns).to_numpy(float)
     t, j = e["t0"].to_numpy(), e["ts_code"].map(pos).to_numpy(int)
     med = lambda x: np.nanmedian(x, axis=1)  # noqa: E731
@@ -121,7 +140,7 @@ def path(e: pd.DataFrame, col: str, ready: int, close: pd.DataFrame, pool: pd.Da
     keep = (day >= lo) & (day <= hi)
     d, t, day = d[keep], t[keep], day[keep]
     j = d["ts_code"].map(pos).to_numpy(int)
-    P = pool.reindex(index=close.index, method="ffill").reindex(columns=close.columns).fillna(False).to_numpy(bool)
+    P = pool.astype(float).reindex(index=close.index, method="ffill").reindex(columns=close.columns).fillna(0).to_numpy() > 0
     keep = P[t, j]
     d, t, j, day = d[keep], t[keep], j[keep], day[keep]
     season = pd.Series(day).str[:7].to_numpy()
@@ -180,6 +199,15 @@ def main() -> None:
                       "top_net_pct": round(five[4] - SPEC["cost_bps"] / 100, 3), "by_year": {y: round(float(b.mean()), 3) for y, b in r.groupby(pd.Index(r.index).str[:4])}}
         if k in cols:
             out["paths"][k] = {g: path(e, *cols[k], s.close, s.pool.mask, P[g][0], P[g][1]) for g in seg}
+    # 事后加的诊断,不参与判定:平常日子的跳空 / 两日涨幅是不是也一样
+    fake = ordinary_days(e, s.px["open"], s.close)
+    out["ordinary_days"] = {"note": "看过结果后加的对照,不参与判定", "events": len(fake)}
+    for k in ("公布两日涨幅", "公布当天跳空"):
+        x = s.clean(fresh_panel(fake, *cols[k], s.close, w).reindex(index=s.dates), neutral=True)
+        x = x.where((x.notna() & fwd.notna()).sum(axis=1) >= SPEC["min_stocks"])
+        ric = de.rank_ic_series(de.residualize(x, base, extra), fwd)
+        out["ordinary_days"][k] = {g: {"n": int(ric.reindex(ds).notna().sum()), "resid_ic": round(float(ric.reindex(ds).mean()), 4), "resid_ic_t": round(de.nw_t(ric.reindex(ds).dropna(), 3), 2)} for g, ds in seg.items()}
+    print("对照", json.dumps(out["ordinary_days"], ensure_ascii=False))
     q = bh(pd.Series({k: float(norm.sf(r["train"]["resid_ic_t"])) for k, r in out["results"].items()}))
     for k, r in out["results"].items():
         r["q"] = round(float(q[k]), 4)

@@ -57,6 +57,14 @@ def test_reaction_and_availability():
     assert p.iloc[:t + 1].isna().all() and p.iloc[t + 1:t + 6].notna().all() and p.iloc[t + 6:].isna().all()   # 第二天收盘才知道
 
 
+def test_ordinary_days_avoid_real_reports():
+    days = pd.bdate_range("2022-01-03", periods=120).strftime("%Y-%m-%d")
+    close = pd.DataFrame(10.0, index=days, columns=["000001", "000002", "600000"])
+    e = pd.DataFrame({"ts_code": ["000001", "000001", "000002"], "t0": [20, 52, 20]})      # 000001 挪到第 50 天,离第 52 天的财报太近
+    f = ed.ordinary_days(e, close, close)
+    assert sorted(zip(f["ts_code"], f["t0"])) == [("000001", 82), ("000002", 50)] and (f["gap"] == 0).all()
+
+
 def test_limit_up_by_board():
     days = ["2020-08-20", "2020-08-21", "2020-08-24", "2020-08-25"]
     c = pd.DataFrame({"600000": [10, 11, 12.1, 12.2], "300001": [10, 11, 12.1, 14.52], "688001": [10, 11, 13.2, 13.2]}, index=days, dtype=float)
