@@ -1339,34 +1339,6 @@ export const api = {
     );
   },
 
-  getStrategyRegimeMatrix: (autoRefresh = false) =>
-    request<Record<string, unknown>>(
-      `/v5/strategy-regime-matrix${autoRefresh ? "?auto_refresh=true" : ""}`,
-    ),
-
-  refreshStrategyRegimeMatrix: (lookbackDays = 730, backtestDays = 500) =>
-    request<Record<string, unknown>>(
-      `/v5/strategy-regime-matrix/refresh?lookback_days=${lookbackDays}&backtest_days=${backtestDays}`,
-      { method: "POST" },
-    ),
-
-  getCurrentRecommendation: (refresh = false) =>
-    request<Record<string, unknown>>(
-      refresh ? "/v5/recommendations/current?refresh=true" : "/v5/recommendations/current",
-    ),
-
-  generateRecommendation: (refreshMatrix = false) =>
-    request<Record<string, unknown>>(
-      `/v5/recommendations/generate?refresh_matrix=${refreshMatrix ? "true" : "false"}`,
-      { method: "POST" },
-    ),
-
-  getRecommendationMonitoring: (days = 365) =>
-    request<Record<string, unknown>>(`/v5/recommendations/monitoring?days=${days}`),
-
-  getRecommendationSwitches: (limit = 20) =>
-    request<{ switches: Record<string, unknown>[] }>(`/v5/recommendations/switches?limit=${limit}`),
-
   getVolatilityForecast: (tradeDate?: string) =>
     request<{
       trade_date: string;

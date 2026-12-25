@@ -25,7 +25,7 @@ def test_pipeline_skips_matrix_when_disabled():
             "recommendation": {"primary": {"strategy": "composite"}},
         }
 
-        result = run_regime_l2_l3_pipeline(conn, refresh_matrix=False)
+        result = run_regime_l2_l3_pipeline(conn, refresh_matrix=False, recommend=True)
 
     assert result["ok"] is True
     assert result["matrix_refreshed"] is False
@@ -51,8 +51,21 @@ def test_pipeline_refreshes_matrix_when_enabled():
             "recommendation": {"primary": {"strategy": "composite"}},
         }
 
-        result = run_regime_l2_l3_pipeline(conn, refresh_matrix=True)
+        result = run_regime_l2_l3_pipeline(conn, refresh_matrix=True, recommend=True)
 
     assert result["matrix_refreshed"] is True
     mock_l2.assert_called_once()
     conn.close()
+
+
+def test_default_only_updates_regime():
+    """D25:推荐停掉以后,每日和每周任务只更新市场状态。"""
+    with patch("services.regime_pipeline.sync_regime", return_value={"trade_date": "2026-12-25", "regime_bucket_csi800": "oscillation"}), patch(
+        "services.regime_pipeline.generate_and_persist_recommendation",
+    ) as l3, patch("services.regime_pipeline.refresh_strategy_regime_matrix") as l2:
+        r = run_regime_l2_l3_pipeline(None, refresh_matrix=True)
+    l2.assert_not_called()
+    l3.assert_not_called()
+    assert r["ok"] and r["regime_bucket"] == "oscillation" and r["matrix_refreshed"] is False
+    with patch("services.regime_pipeline.sync_regime", return_value={"error": "无指数数据"}):
+        assert run_regime_l2_l3_pipeline(None)["ok"] is False

@@ -454,3 +454,26 @@ def test_daily_recompute_equals_one_pass_and_never_looks_ahead():
         live.append(conn.execute("SELECT regime FROM market_regime_daily ORDER BY trade_date DESC LIMIT 1").fetchone()[0])
     assert live == want
     assert [r[0] for r in conn.execute("SELECT regime_csi800 FROM market_regime_daily ORDER BY trade_date")] == want
+
+
+def test_history_recompute_script_previews_applies_and_restores(tmp_path, capsys):
+    import sqlite3
+
+    from scripts import recompute_regime_persistence as rp
+
+    db, csv_path = tmp_path / "x.db", tmp_path / "before.csv"
+    conn = sqlite3.connect(db)
+    conn.execute(f"CREATE TABLE market_regime_daily (trade_date TEXT PRIMARY KEY, {', '.join(c + (' INT' if 'agreement' in c else ' TEXT') for c in rp.COLS)}, price_vs_ma60 REAL, price_vs_ma60_csi800 REAL, updated_at TEXT)")
+    raw = ["oscillation"] * 6 + ["strong_trend_up"] * 8
+    conn.executemany("INSERT INTO market_regime_daily (trade_date, regime, regime_csi800, regime_raw, regime_csi800_raw) VALUES (?,?,?,?,?)", [(f"d{i:02d}", s, s, s, s) for i, s in enumerate(raw)])
+    conn.commit()
+    old = conn.execute(rp.Q).fetchall()
+    assert rp.main(["--db", str(db)]) == 0
+    assert "要改 4 天" in capsys.readouterr().out and conn.execute(rp.Q).fetchall() == old
+    assert rp.main(["--db", str(db), "--apply", "--backup", str(csv_path)]) == 0
+    assert "和预演一致:是" in capsys.readouterr().out
+    assert [r[1] for r in conn.execute(rp.Q)] == ["oscillation"] * 10 + ["strong_trend_up"] * 4
+    rp.main(["--db", str(db)])
+    assert "要改 0 天" in capsys.readouterr().out
+    rp.main(["--db", str(db), "--restore", str(csv_path)])
+    assert conn.execute(rp.Q).fetchall() == old

@@ -20,7 +20,6 @@ import { MarketOpsButtons } from "@/components/MarketOpsButtons";
 import { IndustryBoardsCard } from "@/components/IndustryBoardsCard";
 import { TradeCalendarCard } from "@/components/TradeCalendarCard";
 import { MarketRegimeTimelineCard } from "@/components/MarketRegimeTimelineCard";
-import { StrategyRecommendationCard } from "@/components/StrategyRecommendationCard";
 import { MarketBreadthCard } from "@/components/MarketBreadthCard";
 import { VolTemperatureCard } from "@/components/VolTemperatureCard";
 import { ErpCard } from "@/components/ErpCard";
@@ -125,7 +124,6 @@ export default function MarketPage() {
       {tab === "regime" && (
         <>
           <MarketRegimeTimelineCard />
-          <StrategyRecommendationCard />
           <Two><ErpCard /><VolTemperatureCard /></Two>
         </>
       )}

@@ -85,7 +85,7 @@ def main() -> int:
 
             print("[refresh] L2 + L3…")
             pipe = run_regime_l2_l3_pipeline(
-                conn, skip_regime=True, refresh_matrix=True,
+                conn, skip_regime=True, refresh_matrix=True, recommend=True,
             )
             print(json.dumps(pipe, ensure_ascii=False, indent=2))
         conn.close()

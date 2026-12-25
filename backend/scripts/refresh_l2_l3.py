@@ -32,6 +32,7 @@ def main() -> None:
         refresh_matrix=not args.skip_matrix,
         lookback_days=args.lookback_days,
         backtest_days=args.backtest_days,
+        recommend=True,
     )
 
     l2 = (result.get("steps") or {}).get("l2_matrix") or {}

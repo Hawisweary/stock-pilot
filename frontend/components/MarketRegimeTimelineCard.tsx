@@ -2,6 +2,7 @@
 
 // 市场状态:一条色带看三年里怎么变,右边是现在的读数;历史段落、第二种判断方法和可靠性收在下面
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Panel, Split, Switch } from "@/components/PageShell";
 import { cnDate } from "@/components/Shapes";
 import { signed, tone } from "@/components/backtest/fmt";
@@ -94,7 +95,10 @@ export function MarketRegimeTimelineCard() {
             <li key={b} className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-[3px]" style={{ background: REGIME_COLOR[b], opacity: 0.8 }} />{h.bucket_labels?.[b]} <span className="num">{h.distribution_pct?.[b] ?? 0}%</span></li>
           ))}
         </ul>
-        <details className="mb-5 mt-4 text-sm">
+        <p className="mt-4 max-w-[62ch] text-sm leading-relaxed">
+          这里只说明现在是什么行情。按它调仓位、换策略都测过，没有用。<Link className="whitespace-nowrap text-primary hover:underline" href="/qlib#log">看实验记录</Link>
+        </p>
+        <details className="mb-5 mt-3 text-sm">
           <summary className="cursor-pointer text-muted-foreground hover:text-foreground">这套分法可不可靠，以前每段趋势多长</summary>
           <div className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-x-9 gap-y-5 md:grid-cols-2">
             <div>

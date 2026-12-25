@@ -13,14 +13,14 @@ interface V5Data {
   veto_status?: string;
   veto_reasons?: string[];
   market_regime_label?: string;
-  regime_guidance?: { regime_label?: string; max_position?: number };
+  regime_guidance?: { regime_label?: string };
   tiers?: Tiers;
   labels?: Record<string, string>;
   missing_dims?: string[];
   effective_weights?: Record<string, number>;
   breakdown?: {
     tiers?: Tiers; veto_reasons?: string[]; missing_dims?: string[]; effective_weights?: Record<string, number>;
-    market_regime_label?: string; regime_guidance?: { regime_label?: string; max_position?: number };
+    market_regime_label?: string; regime_guidance?: { regime_label?: string };
   };
 }
 
@@ -77,7 +77,6 @@ export function V5ScorePanel({ stockId }: { stockId: number }) {
   const reasons = data.veto_reasons ?? b.veto_reasons ?? [];
   const veto = data.veto_status ?? "ok";
   const regime = data.market_regime_label ?? b.market_regime_label ?? data.regime_guidance?.regime_label;
-  const maxPos = (data.regime_guidance ?? b.regime_guidance)?.max_position;
   const dims = [...DIMS].sort((x, y) => (weights[y] ?? 0) - (weights[x] ?? 0));
 
   return (
@@ -107,7 +106,7 @@ export function V5ScorePanel({ stockId }: { stockId: number }) {
         ))}
       </ul>
       <p className="mt-2 text-xs text-muted-foreground">
-        {data.calc_date && <>{cnDate(data.calc_date)}的评分。</>}{regime && <>大盘现在是“{regime}”{maxPos != null && `，建议总仓位不超过 ${Math.round(maxPos * 100)}%`}。</>}
+        {data.calc_date && <>{cnDate(data.calc_date)}的评分。</>}{regime && <>大盘现在是“{regime}”。</>}
       </p>
       <ValuationPercentileBar stockId={stockId} />
     </section>
